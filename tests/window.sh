@@ -15,8 +15,11 @@ fail() { echo "FAIL: $*"; exit 1; }
 # Wait for something to become true, for up to ten seconds.
 until_ok() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep .1; done; return 1; }
 shot() { [ -z "$shots" ] || { mkdir -p "$shots"; ffmpeg -loglevel error -y -f x11grab -video_size 1920x1080 -i :97 -frames:v 1 "$shots/$1.png"; }; }
-# Click at a place given in desk units (the window is 1440 wide, 9/14 of 2240, and starts at 240,135).
-click() { xdotool mousemove $(( 240 + $1 * 9 / 14 )) $(( 135 + $2 * 9 / 14 )) click 1; sleep .15; }
+# Click at a place given in desk units. The window is 1440 wide and starts at 240,135. A page is
+# 1600 units wide, the whole desk 2320.
+page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; sleep .15; }
+click() { xdotool mousemove $(( 240 + $1 * 18 / 29 )) $(( 135 + $2 * 18 / 29 )) click 1; sleep .15; }
+twice() { xdotool mousemove $(( 240 + $1 * 18 / 29 )) $(( 135 + $2 * 18 / 29 )) click --repeat 2 --delay 40 1; }
 say() { # a tool for Claude, then its arguments
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'
@@ -36,14 +39,27 @@ xdotool windowfocus "$(xdotool search --name '^Sue-No-Decks$')" # no window mana
 sleep 1; shot 1-asks
 [ ! -e "$work/My Song/.sue-no-decks.toml" ] || fail "it made a dotfile without asking"
 xdotool search --name '^Sue-No-Decks$' getwindowgeometry | grep -q 1440x810 || fail "not three quarters of the screen"
-click 905 537
+page 585 357
 until_ok test -e "$work/My Song/.sue-no-decks.toml" || fail "YES did nothing"
 until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
 until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" || fail "the size was not written down"
 
-click 200 1000; xdotool type --delay 5 'Hold the line'; click 392 1163 # then the CHORUS key
+# Someone who has never seen it: the first page, a job, and a line that always says what is next.
+until_ok has deck_status '{}' '"page": "start"' || fail "it doesn't begin at the start"
+until_ok has deck_status '{}' 'What do you want to do?' || fail "the first page doesn't ask"
+sleep .3; shot 0-start
+page 260 300; until_ok has deck_status '{}' '"page": "make"' || fail "the MAKE A SONG card did nothing"
+until_ok has deck_status '{}' 'Say what the song should sound like' || fail "it doesn't say what to do first"
+page 300 199; xdotool type --delay 5 'slow blues'; until_ok has deck_status '{}' '"style": "slow blues"' || fail "typing the sound did nothing"
+until_ok has deck_status '{}' 'Sign in to Suno' || fail "it doesn't go on to signing in"
+page 1000 216; until_ok has deck_status '{}' 'Write the words' || fail "I WRITE THEM doesn't ask for words"
+page 899 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
+until_ok has deck_status '{}' 'Double-click a sound' || fail "an empty cutting page doesn't say how to begin"
+page 1493 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
+
+click 207 1045; xdotool type --delay 5 'Hold the line'; click 406 1208 # then the CHORUS key
 until_ok has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
-click 532 886; until_ok has deck_status '{}' '"industrial"' || fail "a style key did nothing"
+click 551 931; until_ok has deck_status '{}' '"industrial"' || fail "a style key did nothing"
 ffmpeg -loglevel error -f lavfi -i 'sine=220:duration=3' -af volume=0.5 "$work/My Song/tone.mp3"
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' 'tone.mp3' || fail "the MP3 didn't load"
@@ -52,7 +68,7 @@ say deck_audio '{"deck":"b","action":"splice"}' | grep -q '"seconds": 1.0' || fa
 # The tape: mark a cut on the graph, keep it, find it in the list, and put it back on a deck.
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' '"seconds": 3.' || fail "the MP3 didn't load again"
-click 220 243; xdotool key i; click 610 243; xdotool key o k # a quarter and three quarters along
+click 228 288; xdotool key i; click 632 288; xdotool key o k # a quarter and three quarters along
 kept() { ls "$work/My Song/samples/"*.wav; } # a function, so the * is looked up again on every try
 until_ok kept || fail "KEEP CUT kept nothing: $(say deck_status | grep -A3 '"a"') $(say deck_console | tail -6)"
 until_ok ffprobe -v error "$work/My Song/samples/"*.wav || fail "the sample can't be read"
@@ -61,21 +77,21 @@ python3 -c "import sys; sys.exit(not 1.2 < $long < 1.8)" || fail "the cut is $lo
 has deck_status '{}' '"seconds": 3.' || fail "keeping a cut changed the sound on the deck"
 # A folder that is double-clicked opens once: the sound beside the inner folder is then the second row.
 mkdir -p "$work/My Song/AA/inner"; cp "$work/My Song/tone.mp3" "$work/My Song/AA/second.mp3"
-click 935 199; until_ok shows '/My Song' || fail "PROJECT did nothing"
+click 968 244; until_ok shows '/My Song' || fail "PROJECT did nothing"
 sleep 2.5 # it looks for new files every so often
-xdotool mousemove 905 283 click --repeat 2 --delay 40 1; until_ok shows '/AA' || fail "a double-clicked folder went to $(say deck_status | grep '"folder"')"
-click 1035 254; until_ok has deck_status '{}' '"picked": "second.mp3"' || fail "the second row wasn't picked"
-click 902 581
+twice 1072 275; until_ok shows '/AA' || fail "a double-clicked folder went to $(say deck_status | grep '"folder"')"
+click 1072 299; until_ok has deck_status '{}' '"picked": "second.mp3"' || fail "the second row wasn't picked"
+click 934 626
 until_ok has deck_status '{}' 'second.mp3' || fail "a double-clicked folder didn't open just once"
-click 1001 199; until_ok shows '/samples' || fail "SAMPLES did nothing"
-xdotool mousemove 905 283 click --repeat 2 --delay 40 1 # SAMPLES, then the first file twice
+click 1037 244; until_ok shows '/samples' || fail "SAMPLES did nothing"
+twice 1072 275 # SAMPLES, then the first file twice
 until_ok has deck_status '{}' 'tone at 0m0' || fail "the sample didn't go from the list to the deck"
 say deck_audio '{"deck":"b","action":"lay","from":0.5}' | grep -q '"seconds": \(1.9\|2.[0-3]\)' || fail "overlay"
 has deck_library '{"search":"kept"}' '"hear": "HERE"' || fail "the library doesn't know what is on this computer"
 say deck_library '{"pick":"s-1","action":"deck_b"}' >/dev/null
 until_ok has deck_status '{}' 's-1.mp3' || fail "a library song didn't reach the deck"
 say deck_audio '{"deck":"b","action":"reverse"}' >/dev/null # left unsaved, for the end
-click 1739 198 # the first song in the list
+click 1801 243 # the first song in the list
 until_ok has deck_status '{}' 'Far Song' || fail "clicking a song didn't pick it"
 has deck_fire '{}' '[DECK]' || fail "it fired with nothing patched"
 has deck_tools '{}' 'Not signed in' || fail "it claims to have tools without a sign-in"

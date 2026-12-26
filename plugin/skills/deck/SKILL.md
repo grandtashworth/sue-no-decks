@@ -20,6 +20,10 @@ The desk is a window the person is looking at. Everything you do with the `deck_
 - For parts, tab, notation or MIDI, use `split_and_score`, or `score` for one instrument. Both are free and local, where Suno charges credits. Splitting can take four times as long as the music lasts: look at `listening` in `deck_status`, and don't poll more than once a minute.
 - Always say the score is a draft by ear, and that a person should check it.
 
+## Pages
+
+The desk has a page for each job, and `deck_status` gives the `page` the person is on and what the desk tells them to do `next`. When they are lost, answer in those terms: name the page's key and the numbered step, not Suno's tools. Patching a Suno tool turns the desk to WHOLE DESK, so they can see it.
+
 ## Rules
 
 - A song marked `1 DL` can't be played here without using a download. Only the person can agree to that. Offer its `url`, which plays free in a browser.

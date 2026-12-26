@@ -6,6 +6,7 @@ mod ear;
 mod editor;
 mod explain;
 mod install;
+mod pages;
 mod paint;
 mod sound;
 mod suno;
@@ -39,7 +40,7 @@ Sue-No-Decks: a one-window audio desk for Suno
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo]
+             [--size WxH] [--demo] [--page 0-7]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
@@ -53,6 +54,7 @@ struct View {
     frame: Pixmap,
     shown: Vec<Widget>,
     gate: bool,
+    page: pages::Page,
 }
 
 type Patch = (u32, u32, u32, u32);
@@ -60,9 +62,9 @@ type Patch = (u32, u32, u32, u32);
 impl View {
     fn new(app: &App, fonts: &Fonts, w: u32, h: u32) -> Option<View> {
         fonts.clear();
-        let desk = Desk::new(w, h);
+        let desk = Desk::new(w, h, app.page);
         let back = desk.chrome(app, Pixmap::new(w, h)?, fonts);
-        Some(View { desk, frame: back.clone(), back, shown: Vec::new(), gate: app.project.is_none() })
+        Some(View { desk, frame: back.clone(), back, shown: Vec::new(), gate: app.project.is_none(), page: app.page })
     }
 
     /// Bring the frame up to date. `None` means all of it changed.
@@ -134,8 +136,9 @@ impl Shell {
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return Ok(()) };
         let size = window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return Ok(()) };
-        let stale =
-            self.view.as_ref().is_none_or(|v| (v.frame.width(), v.frame.height()) != (w.get(), h.get()) || v.gate != self.app.project.is_none());
+        let stale = self.view.as_ref().is_none_or(|v| {
+            (v.frame.width(), v.frame.height()) != (w.get(), h.get()) || v.gate != self.app.project.is_none() || v.page != self.app.page
+        });
         // While the edge is being dragged the last picture is stretched, which keeps up with the
         // hand. The desk is drawn again, sharp, as soon as the size settles.
         if stale
@@ -159,7 +162,13 @@ impl Shell {
         self.resized = None;
         if stale {
             surface.resize(w, h).map_err(|e| e.to_string())?;
+            let was = self.view.as_ref().map(|v| v.desk.scale);
             self.view = View::new(&self.app, &self.fonts, w.get(), h.get());
+            // Pages have scales of their own, and the mouse hasn't moved.
+            if let (Some(a), Some(b)) = (was, self.view.as_ref().map(|v| v.desk.scale)) {
+                self.mouse = (self.mouse.0 * a / b, self.mouse.1 * a / b);
+                self.app.hover = None;
+            }
         }
         let Some(view) = &mut self.view else { return Ok(()) };
         let changed = view.update(&self.app, &self.fonts);
@@ -477,9 +486,11 @@ impl Shell {
                     NamedKey::Delete => e.erase(if ctrl { Go::WordRight } else { Go::Right }),
                     NamedKey::Enter if !e.single => e.insert("\n"),
                     NamedKey::Tab => {
-                        let order = [Field::Title, Field::Script, Field::Style, Field::Search, Field::Patch];
+                        let order = [Field::Title, Field::Script, Field::Style, Field::Wish, Field::Search, Field::Patch]
+                            .map(|f| self.field_at(f).is_some().then_some(f));
+                        let order: Vec<Field> = order.into_iter().flatten().collect();
                         let i = order.iter().position(|o| *o == f).unwrap_or(0);
-                        self.app.focus = Some(order[(i + if shift { 4 } else { 1 }) % 5]);
+                        self.app.focus = order.get((i + if shift { order.len().saturating_sub(1) } else { 1 }) % order.len().max(1)).copied();
                     }
                     NamedKey::Space => e.insert(" "),
                     _ => {}
@@ -686,14 +697,15 @@ fn main() {
         Some("install") => return install::install().unwrap_or_else(|f| fail(f)),
         Some("--version" | "-V") => return println!("sue-no-decks {version}"),
         Some("--help" | "-h") => return print!("{HELP}"),
-        Some(a) if !["--project", "--snapshot", "--size", "--demo"].contains(&a) => fail(format!("I don't know \"{a}\".\n\n{HELP}")),
+        Some(a) if !["--project", "--snapshot", "--size", "--demo", "--page"].contains(&a) => fail(format!("I don't know \"{a}\".\n\n{HELP}")),
         _ => {}
     }
     if let Some(file) = after("--snapshot") {
         let size = after("--size").unwrap_or_else(|| "1600x900".into());
         let size = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
         let (w, h) = size.unwrap_or_else(|| fail("--size looks like 1600x900"));
-        return install::snapshot(&file, w, h, args.iter().any(|a| a == "--demo")).unwrap_or_else(|f| fail(f));
+        return install::snapshot(&file, w, h, args.iter().any(|a| a == "--demo"), after("--page").and_then(|p| p.parse().ok()).unwrap_or(0))
+            .unwrap_or_else(|f| fail(f));
     }
     let folder = after("--project").map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
     let folder: PathBuf = folder.canonicalize().unwrap_or_else(|e| fail(format!("{}: {e}", folder.display())));

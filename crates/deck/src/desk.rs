@@ -4,6 +4,7 @@
 use crate::app::{Act, App, Field, KNOBS, Op, PLACES, Wire};
 use crate::editor::{Editor, wrap};
 use crate::explain::{Note, explain, hear};
+use crate::pages::{CARDS, CHANGES, Change, PAGES, Page, SING, Sing};
 use crate::paint::{Face, Fonts, Painter, Rect, Rgb, blend, ink};
 use decks_core::audio::RATE;
 use decks_core::files::Kind;
@@ -13,12 +14,11 @@ use std::cell::RefCell;
 use tiny_skia::Pixmap;
 
 /// The desk is never narrower or lower than this, in its own units.
-const WIDE: f32 = 2240.0;
-const HIGH: f32 = 1260.0;
-
-pub fn scale(w: u32, h: u32) -> f32 {
-    (w as f32 / WIDE).min(h as f32 / HIGH)
-}
+const WIDE: f32 = 2320.0;
+const HIGH: f32 = 1305.0;
+/// A page with one job on it has room to be larger.
+const PAGE_WIDE: f32 = 1600.0;
+const PAGE_HIGH: f32 = 900.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tone {
@@ -69,6 +69,16 @@ pub enum Look {
         at: f32,
     },
     Note(Option<Note>),
+    /// What to do now.
+    Next(String),
+    /// A large key: what it does, a sentence about it, and what it costs.
+    Card {
+        title: String,
+        text: String,
+        tag: String,
+        lit: bool,
+        dead: bool,
+    },
     Knob {
         name: &'static str,
         value: String,
@@ -146,19 +156,20 @@ pub struct Desk {
     pub w: f32,
     pub h: f32,
     pub scale: f32,
+    page: Page,
     peaks: RefCell<[(u64, usize, Vec<f32>); 2]>,
 }
 
 impl Desk {
-    pub fn new(w: u32, h: u32) -> Desk {
-        let scale = scale(w, h);
-        Desk { w: w as f32 / scale, h: h as f32 / scale, scale, peaks: RefCell::default() }
+    pub fn new(w: u32, h: u32, page: Page) -> Desk {
+        let (wide, high) = if page == Page::Whole { (WIDE, HIGH) } else { (PAGE_WIDE, PAGE_HIGH) };
+        let scale = (w as f32 / wide).min(h as f32 / high);
+        Desk { page, w: w as f32 / scale, h: h as f32 / scale, scale, peaks: RefCell::default() }
     }
 
-    /// The two halves of the desk: this computer, and Suno.
     /// Sound on this computer, words for Suno, and Suno itself.
     fn zones(&self) -> [Rect; 3] {
-        let all = Rect::new(8.0, 112.0, self.w - 16.0, self.h - 120.0);
+        let all = Rect::new(8.0, 157.0, self.w - 16.0, self.h - 165.0);
         let mut right = all;
         let mut left = right.left((self.w - 16.0) * 0.56);
         left.w -= 5.0;
@@ -172,6 +183,9 @@ impl Desk {
         if app.project.is_none() {
             let (w, h) = (820.0, 560.0);
             return vec![Plate { at: Rect::new((self.w - w) / 2.0, (self.h - h) / 2.0, w, h), name: "" }];
+        }
+        if self.page != Page::Whole {
+            return self.page_plates();
         }
         let [here, words, suno] = self.zones();
         let console = Rect::new(suno.x, suno.y + suno.h + 6.0, suno.w, self.h - 8.0 - (suno.y + suno.h + 6.0));
@@ -217,24 +231,317 @@ impl Desk {
             return out;
         }
         self.head(app, &mut out);
-        out.push(Widget {
-            at: Rect::new(8.0, 76.0, self.w - 16.0, 32.0),
-            act: Act::Nothing,
-            look: Look::Note(app.hover.and_then(|a| explain(app, a))),
-        });
+        let bar = Rect::new(8.0, 74.0, self.w - 16.0, 42.0);
+        for (i, (p, name)) in PAGES.into_iter().enumerate() {
+            let tone = if p == Page::Whole { Tone::Amber } else { Tone::Green };
+            out.push(key(bar.cell(i, PAGES.len(), 1).inset(2.0), Act::Page(p), name, app.page == p, tone, false));
+        }
+        let note = if app.page == Page::Whole {
+            Rect::new(8.0, 119.0, self.w - 16.0, 32.0)
+        } else {
+            let at = Rect::new(8.0, 119.0, self.w - 16.0, 40.0);
+            out.push(Widget { at, act: Act::Nothing, look: Look::Next(app.next().1) });
+            Rect::new(8.0, self.h - 40.0, self.w - 16.0, 32.0)
+        };
+        out.push(Widget { at: note, act: Act::Nothing, look: Look::Note(app.hover.and_then(|a| explain(app, a))) });
+        if app.page != Page::Whole {
+            self.page(app, fonts, &plates, &mut out);
+            return out;
+        }
         self.script(app, fonts, Self::room(&plates[0]), &mut out);
         self.style(app, fonts, Self::room(&plates[1]), &mut out);
         for d in 0..2 {
-            Self::deck(app, d, Self::room(&plates[2 + d]), &mut out);
+            Self::deck(app, d, Self::room(&plates[2 + d]), &whole(d), 10, &mut out);
         }
         Self::rack(app, Self::room(&plates[4]), &mut out);
-        self.songs(app, fonts, plates[5].at.inset(8.0), &mut out);
+        self.songs(app, fonts, plates[5].at.inset(8.0), 140.0, &mut out);
         Self::suno(app, Self::room(&plates[6]), &mut out);
         self.patch(app, fonts, Self::room(&plates[7]), &mut out);
         self.console(app, fonts, Self::room(&plates[8]), &mut out);
-        self.files(app, fonts, plates[9].at.inset(8.0), &mut out);
+        self.files(app, fonts, plates[9].at.inset(8.0), 92.0, &mut out);
         Self::score(app, Self::room(&plates[10]), &mut out);
         out
+    }
+
+    /// The plates of a page with one job on it. Their numbers are the order to work in.
+    fn page_plates(&self) -> Vec<Plate> {
+        let mut all = Rect::new(8.0, 164.0, self.w - 16.0, self.h - 164.0 - 44.0);
+        // What the desk and Suno say has a place on every page.
+        let console = (all.bottom(66.0), "");
+        let (w, h) = (all.w, all.h);
+        let mut out = match self.page {
+            Page::Make => {
+                let style = all.left(w * 0.42);
+                let mut top = all.top(h * 0.58);
+                let words = top.left(top.w * 0.56);
+                vec![(style, "1  WHAT SHOULD IT SOUND LIKE?"), (words, "2  WHO WRITES THE WORDS?"), (top, "3  MAKE IT"), (all, "4  LISTEN")]
+            }
+            Page::Songs => vec![(all.left(w * 0.68), "1  PICK A SONG"), (all, "2  WHAT DO YOU WANT TO DO?")],
+            Page::Change => {
+                let songs = all.left(w * 0.52);
+                let what = all.top(h * 0.60);
+                vec![(songs, "1  PICK A SONG"), (what, "2  WHAT SHOULD CHANGE?"), (all, "3  MAKE IT")]
+            }
+            Page::Cut => {
+                let files = all.left(w * 0.32);
+                let a = all.top(h / 2.0);
+                vec![(files, "1  PICK A SOUND"), (a, "2  CUT OUT WHAT YOU LIKE (DECK A)"), (all, "3  YOUR MIX (DECK B)")]
+            }
+            Page::Notes => {
+                let files = all.left(w * 0.36);
+                let a = all.top(h * 0.60);
+                vec![
+                    (files, "1  PICK A SONG     4  OPEN THE NOTES"),
+                    (a, "2  LISTEN, AND MARK A PART IF YOU LIKE (DECK A)"),
+                    (all, "3  WRITE IT DOWN"),
+                ]
+            }
+            Page::Voice => {
+                let a = all.top(h * 0.46);
+                let rack = all.top(all.h * 0.48);
+                let make = all.left(w * 0.56);
+                vec![(a, "1  RECORD (DECK A)"), (rack, "2  CLEAN IT UP"), (make, "3  MAKE MY SUNO VOICE"), (all, "OR USE IT AS IT IS")]
+            }
+            _ => vec![],
+        };
+        out.push(console);
+        out.into_iter().map(|(r, name)| Plate { at: r.inset(3.0), name }).collect()
+    }
+
+    fn page(&self, app: &App, fonts: &Fonts, plates: &[Plate], out: &mut Vec<Widget>) {
+        let at = |i: usize| Self::room(&plates[i]);
+        let words = |at, text: String, size, color| Widget {
+            at,
+            act: Act::Nothing,
+            look: Look::Words { text, face: Face::Mono, size, color, middle: false },
+        };
+        let on = |d, name, op| (name, Act::Deck(d, op));
+        // Mark the step the person is at.
+        let step = app.next().0;
+        let mark = match (self.page, step) {
+            (Page::Notes, 4) => Some(0),
+            (_, 0) => None,
+            (_, n) => Some(n - 1),
+        };
+        if let Some(p) = mark.and_then(|i| plates.get(i)) {
+            let r = Rect::new(p.at.x + p.at.w - 128.0, p.at.y + 6.0, 112.0, 19.0);
+            out.push(Widget {
+                at: r,
+                act: Act::Nothing,
+                look: Look::Words { text: "< DO THIS".into(), face: Face::Bold, size: 15.0, color: ink::AMBER, middle: true },
+            });
+        }
+        match self.page {
+            Page::Start => {
+                let mut all = Rect::new(8.0, 168.0, self.w - 16.0, self.h - 168.0 - 116.0);
+                all.top(4.0);
+                for (i, (p, text, tag)) in CARDS.into_iter().enumerate() {
+                    let title = PAGES.iter().find(|x| x.0 == p).map_or("", |x| x.1);
+                    let look = Look::Card { title: title.into(), text: text.into(), tag: tag.into(), lit: false, dead: false };
+                    out.push(Widget { at: all.cell(i, 3, 2).inset(8.0), act: Act::Page(p), look });
+                }
+            }
+            Page::Make => {
+                self.style(app, fonts, at(0), out);
+                let mut r = at(1);
+                let who = r.top(36.0);
+                for (i, (s, name)) in SING.into_iter().enumerate() {
+                    out.push(key(who.cell(i, 3, 1).inset(2.0), Act::Sing(i), name, app.sing == s, Tone::Green, false));
+                }
+                r.top(4.0);
+                if app.sing == Sing::Mine {
+                    self.script(app, fonts, r, out);
+                } else {
+                    let text = if app.sing == Sing::Suno {
+                        "Suno makes up the words and a title from what you say in 1. So say there what the song is about as well: \"a slow blues about a harbour where nobody works any more\"."
+                    } else {
+                        "Only instruments, nobody sings."
+                    };
+                    r.top(8.0);
+                    out.push(words(r, text.into(), 16.0, ink::DIM));
+                }
+                Self::make(app, at(2), "MAKE THE SONG", out);
+                self.songs(app, fonts, at(3), 0.0, out);
+            }
+            Page::Songs => {
+                self.songs(app, fonts, at(0), 0.0, out);
+                let r = at(1);
+                let song = app.picked();
+                let how = song.map(|s| hear(app, s));
+                let web = how == Some("1 DL");
+                let need = "Suno only gives the sound to other programs after a download. Press KEEP IT HERE first.";
+                let playing = app.player.as_ref().is_some_and(|p| p.deck == 2);
+                let get = if web && app.locked.is_some() && app.locked == app.song {
+                    "Press again to use one of your plan's downloads."
+                } else if web {
+                    "Asks Suno first. It uses one of your plan's downloads, and only on a second press."
+                } else if how == Some("HERE") {
+                    "This song is already on this computer."
+                } else {
+                    "You downloaded it before, so it costs nothing."
+                };
+                let cards = [
+                    (
+                        if web { Act::SongOpen } else { Act::SongPlay },
+                        if playing { "PAUSE" } else { "LISTEN" },
+                        if web { "Opens it on Suno's site, where it plays free." } else { "Plays it here." },
+                        false,
+                    ),
+                    (Act::Take(Page::Change), "CHANGE IT", "Another style, longer, or mixed with another song.", false),
+                    (Act::SongGet, "KEEP IT HERE", get, how == Some("HERE")),
+                    (Act::Take(Page::Cut), "CUT IT UP", if web { need } else { "Puts it on deck A for cutting and remixing." }, web),
+                    (Act::Take(Page::Notes), "GET ITS NOTES", if web { need } else { "Guitar tab, sheet music and MIDI." }, web),
+                ];
+                for (i, (act, title, text, dead)) in cards.into_iter().enumerate() {
+                    let dead = dead || song.is_none();
+                    out.push(Widget {
+                        at: r.cell(i, 1, 5).inset(4.0),
+                        act,
+                        look: Look::Card { title: title.into(), text: text.into(), tag: String::new(), lit: false, dead },
+                    });
+                }
+            }
+            Page::Change => {
+                self.songs(app, fonts, at(0), 0.0, out);
+                let mut r = at(1);
+                let keys = r.top((r.h * 0.62).min(190.0));
+                for (i, (c, title, text)) in CHANGES.into_iter().enumerate() {
+                    let look = Look::Card { title: title.into(), text: text.into(), tag: String::new(), lit: app.change == c, dead: false };
+                    out.push(Widget { at: keys.cell(i, 2, 2).inset(3.0), act: Act::Change(i), look });
+                }
+                r.top(6.0);
+                if app.change == Change::Tell {
+                    let hint = "What should be different? For example: slower, with a cello, and let a woman sing it.";
+                    out.push(self.text(r, Field::Wish, &app.wish, app.focus == Some(Field::Wish), hint, fonts));
+                }
+                Self::make(app, at(2), "MAKE IT", out);
+            }
+            Page::Cut => {
+                self.files(app, fonts, at(0), 0.0, out);
+                let a = [
+                    on(0, "PLAY", Op::Play),
+                    on(0, "CUT STARTS", Op::In),
+                    on(0, "CUT ENDS", Op::Out),
+                    on(0, "HEAR CUT", Op::PlayCut),
+                    on(1, "ADD TO MIX", Op::Splice),
+                    on(0, "UNDO", Op::Undo),
+                    on(0, "MARK ALL", Op::All),
+                    on(0, "ERASE CUT", Op::Cut),
+                    on(0, "KEEP CUT", Op::Keep),
+                    on(1, "LAY OVER MIX", Op::Lay),
+                ];
+                Self::deck(app, 0, at(1), &a, 5, out);
+                let b = [
+                    on(1, "PLAY", Op::Play),
+                    on(1, "UNDO", Op::Undo),
+                    on(1, "FADE IN", Op::FadeIn),
+                    on(1, "FADE OUT", Op::FadeOut),
+                    on(1, "SAVE", Op::Save),
+                    on(1, "ERASE CUT", Op::Cut),
+                    on(1, "LEVEL", Op::Level),
+                    on(1, "REVERSE", Op::Reverse),
+                    on(1, "START AGAIN", Op::Eject),
+                    ("SEND TO SUNO", Act::Send(1)),
+                ];
+                Self::deck(app, 1, at(2), &b, 5, out);
+            }
+            Page::Notes => {
+                self.files(app, fonts, at(0), 0.0, out);
+                let a = [
+                    on(0, "PLAY", Op::Play),
+                    on(0, "CUT STARTS", Op::In),
+                    on(0, "CUT ENDS", Op::Out),
+                    on(0, "HEAR CUT", Op::PlayCut),
+                    on(0, "MARK ALL", Op::All),
+                ];
+                Self::deck(app, 0, at(1), &a, 5, out);
+                Self::score(app, at(2), out);
+            }
+            Page::Voice => {
+                let a = [
+                    on(0, "REC MIC", Op::Rec),
+                    on(0, "PLAY", Op::Play),
+                    on(0, "CUT STARTS", Op::In),
+                    on(0, "CUT ENDS", Op::Out),
+                    on(0, "ERASE CUT", Op::Cut),
+                    on(0, "TRIM", Op::Trim),
+                    on(0, "UNDO", Op::Undo),
+                    on(0, "SAVE", Op::Save),
+                ];
+                Self::deck(app, 0, at(0), &a, 8, out);
+                Self::rack(app, at(1), out);
+                Self::make(app, at(2), "OPEN SUNO'S VOICE PAGE", out);
+                let mut r = at(3);
+                let send = r.bottom(40.0).inset(2.0);
+                out.push(key(send, Act::Send(0), "SEND THE RECORDING TO SUNO", false, Tone::Blue, app.decks[0].clip.is_empty()));
+                out.push(words(
+                    r,
+                    "Puts the recording in your Suno songs, so you can pick it in CHANGE A SONG and build a song around it.".into(),
+                    14.0,
+                    ink::DIM,
+                ));
+            }
+            Page::Whole => {}
+        }
+        if let Some(p) = plates.last() {
+            self.console(app, fonts, p.at.inset(6.0), out);
+        }
+    }
+
+    /// What will be sent, what it costs, and the two keys that do it.
+    fn make(app: &App, mut r: Rect, name: &str, out: &mut Vec<Widget>) {
+        let mut words = |at, text: String, face, size, color| {
+            out.push(Widget { at, act: Act::Nothing, look: Look::Words { text, face, size, color, middle: false } })
+        };
+        if app.wire != Wire::On {
+            let k = r.bottom(46.0).inset(2.0);
+            words(r, "Suno makes this one, so it needs you to sign in first. The deck never sees your password.".into(), Face::Mono, 15.0, ink::DIM);
+            let label = if app.wire == Wire::Waiting { "WAITING FOR SUNO" } else { "SIGN IN TO SUNO" };
+            return out.push(key(k, Act::SignIn, label, app.wire == Wire::Waiting, Tone::Amber, false));
+        }
+        let wide = r.w > 560.0;
+        let keys = r.bottom(if wide { 46.0 } else { 88.0 });
+        r.bottom(4.0);
+        let recipe = app.recipe();
+        let price = match &recipe {
+            Some(Ok((i, args))) => {
+                let p = price::of(&app.tools[*i], &app.costs, &app.ledger);
+                let why = r.bottom(if wide { 40.0 } else { 62.0 });
+                let told = app.told(args);
+                let high = (r.h / told.len().max(1) as f32).min(44.0);
+                for (k, v) in told {
+                    let mut row = r.top(high);
+                    words(row.left(66.0), k.into(), Face::Bold, 14.0, ink::BRIGHT);
+                    let room = ((row.w / 8.6) as usize).max(4) * if high >= 40.0 { 2 } else { 1 };
+                    words(row, cut(&v, room), Face::Mono, 14.0, ink::TEXT);
+                }
+                let why_text = if app.page == Page::Voice {
+                    "Suno's page opens in your browser. There you make the voice and show that it is yours.".into()
+                } else {
+                    p.why.clone()
+                };
+                words(why, why_text, Face::Mono, 13.5, if p.kind == Cost::Spends { ink::AMBER } else { ink::DIM });
+                Some(p)
+            }
+            Some(Err((_, need))) => {
+                words(r, need.clone(), Face::Mono, 16.0, ink::DIM);
+                None
+            }
+            None => None,
+        };
+        let ready = price.is_some();
+        let free = price.as_ref().is_some_and(|p| p.kind == Cost::Free);
+        let (cols, rows) = if wide { (2, 1) } else { (1, 2) };
+        let arm = if app.armed { "UNLOCKED" } else { "FIRST: UNLOCK" };
+        out.push(key(keys.cell(0, cols, rows).inset(2.0), Act::Arm, arm, app.armed, Tone::Amber, !ready || app.firing));
+        let go = ready && app.armed && !app.firing;
+        let label = if app.firing { "SENDING".into() } else { format!("THEN: {name}") };
+        let tag = price.filter(|_| !free).map_or(String::new(), |p| p.tag);
+        out.push(Widget {
+            at: keys.cell(1, cols, rows).inset(2.0),
+            act: Act::Fire,
+            look: Look::Key { label, tag, lit: go, tone: Tone::Amber, dead: !go },
+        });
     }
 
     fn gate(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
@@ -279,6 +586,7 @@ impl Desk {
     }
 
     fn head(&self, app: &App, out: &mut Vec<Widget>) {
+        let whole = self.page == Page::Whole;
         let mut r = Rect::new(20.0, 16.0, self.w - 40.0, 52.0);
         let mut put = |at: Rect, act, look| out.push(Widget { at, act, look });
         put(r.left(230.0), Act::Nothing, Look::Words { text: "SUE-NO-DECKS".into(), face: Face::Tube, size: 52.0, color: ink::BRIGHT, middle: false });
@@ -291,6 +599,7 @@ impl Desk {
             Wire::On => ("SUNO CONNECTED", true, Tone::Green),
         };
         put(r.right(184.0).inset(7.0), Act::SignIn, Look::Key { label: label.into(), tag: String::new(), lit, tone, dead: false });
+        let bar = if whole { 166.0 } else { 142.0 };
         for (name, g) in [("CLAUDE WEEK", app.limits.week), ("CLAUDE 5-HOUR", app.limits.five_hour)] {
             let used = g.map_or(0.0, |g| g.used as f32);
             let tone = if used >= 90.0 {
@@ -301,7 +610,7 @@ impl Desk {
                 Tone::Green
             };
             let value = g.map_or("NO READING".into(), |g| format!("{:.0}% USED", g.used));
-            put(r.right(166.0).inset(5.0), Act::Nothing, Look::Bar { name, value, fill: used / 100.0, tone });
+            put(r.right(bar).inset(5.0), Act::Nothing, Look::Bar { name, value, fill: used / 100.0, tone });
         }
         let spent = app.ledger.spent_today();
         put(r.right(134.0).inset(5.0), Act::Balance, Look::Readout { name: "SPENT TODAY", value: spent.to_string(), tone: Tone::Amber });
@@ -309,6 +618,9 @@ impl Desk {
         put(r.right(144.0).inset(5.0), Act::Balance, Look::Readout { name: "DOWNLOADS LEFT", value: downloads, tone: Tone::Green });
         let left = app.credits.map_or("----".into(), |c| c.to_string());
         put(r.right(144.0).inset(5.0), Act::Balance, Look::Readout { name: "CREDITS LEFT", value: left, tone: Tone::Green });
+        if !whole {
+            return;
+        }
         let on_air = app.recorder.is_some();
         put(r.right(74.0), Act::Nothing, Look::Lamp { name: "ARMED", lit: app.armed, tone: Tone::Amber });
         put(r.right(74.0), Act::Nothing, Look::Lamp { name: "REC", lit: on_air, tone: Tone::Red });
@@ -373,9 +685,10 @@ impl Desk {
         }
     }
 
-    fn deck(app: &App, d: usize, mut r: Rect, out: &mut Vec<Widget>) {
+    fn deck(app: &App, d: usize, mut r: Rect, ops: &[(&'static str, Act)], cols: usize, out: &mut Vec<Widget>) {
         let k = &app.decks[d];
-        let keys = r.bottom(66.0);
+        let rows = ops.len().div_ceil(cols);
+        let keys = r.bottom(rows as f32 * if app.page == Page::Whole { 33.0 } else { 38.0 });
         r.bottom(6.0);
         let rec = app.recorder.as_ref().filter(|r| r.deck == d);
         let play = app.player.as_ref().filter(|p| p.deck == d);
@@ -384,7 +697,7 @@ impl Desk {
                 let ch = if app.channel == 0 { "channels 1+2".to_string() } else { format!("channel {}", app.channel) };
                 format!("REC MIC records {}, {ch}, onto this deck.", m.name.replace(" Analog Stereo", ""))
             }
-            None => "No microphone found. Press INPUT below to look again.".into(),
+            None => "No microphone found. Press INPUT to look again.".into(),
         };
         let note =
             if k.clip.is_empty() { format!("Empty. Double-click a sound in FILES, press LOAD, or drop one here. {note}") } else { String::new() };
@@ -401,45 +714,29 @@ impl Desk {
         };
         out.push(Widget { at: r, act: Act::Wave(d), look });
         let cut = !k.selection().is_empty();
-        let ops = [
-            (if play.is_some() { "PAUSE" } else { "PLAY" }, Op::Play),
-            ("CUT IN", Op::In),
-            ("CUT OUT", Op::Out),
-            ("PLAY CUT", Op::PlayCut),
-            ("KEEP CUT", Op::Keep),
-            (["INSERT B", "INSERT A"][d], Op::Splice),
-            (["OVERLAY B", "OVERLAY A"][d], Op::Lay),
-            ("UNDO", Op::Undo),
-            ("SAVE", Op::Save),
-            ("LOAD", Op::Load),
-            (if rec.is_some() { "STOP REC" } else { "REC MIC" }, Op::Rec),
-            ("MARK ALL", Op::All),
-            ("TRIM", Op::Trim),
-            ("ERASE CUT", Op::Cut),
-            ("FADE IN", Op::FadeIn),
-            ("FADE OUT", Op::FadeOut),
-            ("LEVEL", Op::Level),
-            ("REVERSE", Op::Reverse),
-            ("EJECT", Op::Eject),
-        ];
-        for (i, (label, op)) in ops.into_iter().enumerate() {
-            let (lit, tone) = match op {
-                Op::Rec => (rec.is_some(), Tone::Red),
-                Op::Play => (play.is_some(), Tone::Green),
-                Op::In | Op::Out | Op::PlayCut | Op::Keep | Op::Trim | Op::Cut => (false, Tone::Amber),
-                _ => (false, Tone::Green),
+        for (i, &(label, act)) in ops.iter().enumerate() {
+            let at = keys.cell(i, cols, rows).inset(2.0);
+            let Act::Deck(on, op) = act else {
+                let dead = matches!(act, Act::Send(_)) && k.clip.is_empty();
+                out.push(key(at, act, label, false, if matches!(act, Act::Send(_)) { Tone::Blue } else { Tone::Green }, dead));
+                continue;
             };
-            let dead = !cut && matches!(op, Op::PlayCut | Op::Keep | Op::Trim | Op::Cut);
-            out.push(key(keys.cell(i, 10, 2).inset(2.0), Act::Deck(d, op), label, lit, tone, dead));
+            let (label, lit, tone) = match op {
+                Op::Rec => (if rec.is_some() { "STOP REC" } else { label }, rec.is_some(), Tone::Red),
+                Op::Play => (if play.is_some() { "PAUSE" } else { label }, play.is_some(), Tone::Green),
+                Op::In | Op::Out | Op::PlayCut | Op::Keep | Op::Trim | Op::Cut => (label, false, Tone::Amber),
+                _ => (label, false, Tone::Green),
+            };
+            let dead = on == d && !cut && matches!(op, Op::PlayCut | Op::Keep | Op::Trim | Op::Cut);
+            out.push(key(at, act, label, lit, tone, dead));
         }
-        out.push(key(keys.cell(19, 10, 2).inset(2.0), Act::Send(d), "TO SUNO", false, Tone::Blue, k.clip.is_empty()));
     }
 
     /// The folder on show, and the keys for what is picked in it.
-    fn files(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
+    fn files(&self, app: &App, fonts: &Fonts, mut r: Rect, name: f32, out: &mut Vec<Widget>) {
         let f = &app.files;
         let mut head = r.top(30.0);
-        head.left(92.0);
+        head.left(name);
         let cw = fonts.advance(Face::Mono, 13.0 * self.scale) / self.scale;
         let home = std::env::var("HOME").unwrap_or_default();
         let dir = f.dir.display().to_string();
@@ -499,10 +796,15 @@ impl Desk {
         let busy = app.ear.is_some();
         let empty = app.decks[d].clip.is_empty();
         let keys = r.bottom(34.0);
-        let label = if app.ear_asked { "FETCH 136 MB" } else { ["SPLIT + SCORE A", "SPLIT + SCORE B"][d] };
+        let page = app.page != Page::Whole;
+        let label = match (app.ear_asked, page) {
+            (true, _) => "FETCH 136 MB",
+            (_, true) => "A WHOLE SONG",
+            _ => ["SPLIT + SCORE A", "SPLIT + SCORE B"][d],
+        };
         let cells = [
             (Act::Score(true), label, app.ear_asked, Tone::Green, busy || empty),
-            (Act::Score(false), ["SCORE A ONLY", "SCORE B ONLY"][d], false, Tone::Green, busy || empty),
+            (Act::Score(false), if page { "ONE INSTRUMENT" } else { ["SCORE A ONLY", "SCORE B ONLY"][d] }, false, Tone::Green, busy || empty),
             (Act::ScoreStop, "STOP", false, Tone::Red, !busy),
         ];
         let mut row = keys;
@@ -515,6 +817,8 @@ impl Desk {
             None => {
                 let text = if app.ear_asked {
                     "Splitting needs a free helper file, fetched once. Press again to fetch it and begin."
+                } else if page {
+                    "A WHOLE SONG is split into voice, guitar, bass, piano and drums first, which can take four times as long as the music lasts. ONE INSTRUMENT is for a recording of just one, and takes seconds. You get tab for TuxGuitar, sheet music, and MIDI."
                 } else {
                     "Voice, guitar, bass, piano and drums, each as sound and as notes, for TuxGuitar, MuseScore and mixing programs."
                 };
@@ -547,20 +851,21 @@ impl Desk {
     }
 
     fn style(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
+        let cols = if r.w < 760.0 { 5 } else { 6 };
         let typed = r.top(30.0);
         r.top(3.0);
         let sent = r.bottom(40.0);
-        let rows: usize = board::BANKS.iter().map(|b| b.words.len().div_ceil(6)).sum();
+        let rows: usize = board::BANKS.iter().map(|b| b.words.len().div_ceil(cols)).sum();
         let name = 19.0;
         let high = ((r.h - name * board::BANKS.len() as f32) / rows as f32).min(34.0);
         for (b, bank) in board::BANKS.iter().enumerate() {
             let look = Look::Words { text: format!("{} WORDS", bank.name), face: Face::Tube, size: 17.0, color: ink::AMBER, middle: false };
             out.push(Widget { at: r.top(name), act: Act::Nothing, look });
-            let n = bank.words.len().div_ceil(6);
+            let n = bank.words.len().div_ceil(cols);
             let g = r.top(high * n as f32);
             for (i, w) in bank.words.iter().enumerate() {
                 let on = app.tags.iter().any(|t| t == w);
-                out.push(key(g.cell(i, 6, n).inset(1.5), Act::Tag(b, i), w, on, Tone::Green, false));
+                out.push(key(g.cell(i, cols, n).inset(1.5), Act::Tag(b, i), w, on, Tone::Green, false));
             }
         }
         let text = app.style_text();
@@ -581,12 +886,12 @@ impl Desk {
     }
 
     /// The account's songs, and the player for them.
-    fn songs(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
+    fn songs(&self, app: &App, fonts: &Fonts, mut r: Rect, name: f32, out: &mut Vec<Widget>) {
         let mut put = |at: Rect, act, label: &str, tag: &str, lit, tone, dead| {
             out.push(Widget { at: at.inset(2.0), act, look: Look::Key { label: label.into(), tag: tag.into(), lit, tone, dead } });
         };
         let mut head = r.top(30.0);
-        head.left(140.0);
+        head.left(name);
         put(head.right(120.0), Act::Sync, if app.syncing { "READING" } else { "REFRESH" }, "", app.syncing, Tone::Green, app.wire != Wire::On);
         let count = head.right(104.0);
         r.top(3.0);
@@ -771,7 +1076,7 @@ impl Desk {
         let all = Rect::new(0.0, 0.0, self.w + 1.0, self.h + 1.0);
         p.shade(all, 0.0, (24, 27, 29), (12, 14, 15));
         let plates = self.plates(app);
-        if app.project.is_some() {
+        if app.project.is_some() && self.page == Page::Whole {
             let names = [
                 "YOUR SOUND   ON THIS COMPUTER, FREE",
                 "WORDS FOR A NEW SUNO SONG   THEY DON'T CHANGE THE SOUND ON YOUR DECKS",
@@ -812,7 +1117,7 @@ impl Desk {
                 let a = cx * 1.7 + cy;
                 p.line((cx - a.cos() * 1.9, cy - a.sin() * 1.9), (cx + a.cos() * 1.9, cy + a.sin() * 1.9), 0.8, ink::VOID, 0.9);
             }
-            let online = matches!(q.name, "SCRIPT" | "STYLE" | "YOUR SONGS" | "SUNO BOARD" | "PATCH BAY");
+            let online = matches!(q.name, "SCRIPT" | "STYLE" | "YOUR SONGS" | "3  MAKE IT" | "3  MAKE MY SUNO VOICE" | "SUNO BOARD" | "PATCH BAY");
             p.text(q.at.x + 20.0, q.at.y + 21.0, Face::Tube, TITLE, 1.5, if online { ink::AMBER } else { ink::PHOSPHOR }, q.name);
             if !q.name.is_empty() {
                 let x = q.at.x + 32.0 + fonts.width(Face::Tube, TITLE, 1.5, q.name);
@@ -857,6 +1162,32 @@ impl Desk {
                 p.text(r.x + r.w - 8.0 - time_w, r.y + 16.0, Face::Mono, 13.0, 0.0, ink::DIM, time);
                 p.fill(Rect::new(r.x + 8.0, r.y + 23.0, r.w - 16.0, 5.0), 2.0, ink::LOW, 0.7);
                 p.fill(Rect::new(r.x + 8.0, r.y + 23.0, (r.w - 16.0) * at, 5.0), 2.0, ink::BRIGHT, 1.0);
+            }
+            Look::Next(text) => {
+                p.fill(r, 5.0, (52, 34, 8), 1.0);
+                p.outline(r, 5.0, 1.4, ink::AMBER, 0.8);
+                let tag = Rect::new(r.x + 5.0, r.y + 5.0, 84.0, r.h - 10.0);
+                p.fill(tag, 3.0, ink::AMBER, 1.0);
+                p.label(tag, Face::Bold, 16.0, 0.5, ink::VOID, "NEXT");
+                let size = 19.0_f32.min(19.0 * (r.w - 120.0) / p.fonts.width(Face::Bold, 19.0, 0.0, text));
+                p.text(r.x + 104.0, r.y + r.h / 2.0 + size * 0.34, Face::Bold, size, 0.0, ink::TEXT, text);
+            }
+            Look::Card { title, text, tag, lit, dead } => {
+                draw_key(p, r, "", "", *lit, if tag.starts_with("ABOUT") { Tone::Amber } else { Tone::Green }, *dead);
+                let big = r.h > 120.0;
+                let (head, body) = if big { (46.0, 19.0) } else { (24.0, 13.5) };
+                let pad = if big { 28.0 } else { 16.0 };
+                let mut y = r.y + if big { 58.0 } else { 24.0 };
+                p.text(r.x + pad, y, Face::Tube, head, 1.0, if *dead { ink::FAINT } else { ink::BRIGHT }, title);
+                let cols = ((r.w - pad * 2.0) / p.fonts.width(Face::Mono, body, 0.0, "0")) as usize;
+                y += if big { 14.0 } else { 4.0 };
+                for l in wrap(text, cols) {
+                    y += body * 1.35;
+                    p.text(r.x + pad, y, Face::Mono, body, 0.0, if *dead { ink::FAINT } else { ink::TEXT }, &text[l]);
+                }
+                if !tag.is_empty() {
+                    p.text(r.x + pad, r.y + r.h - 20.0, Face::Bold, 16.0, 0.0, if tag.starts_with("ABOUT") { ink::AMBER } else { ink::BRIGHT }, tag);
+                }
             }
             Look::Note(note) => {
                 glass(p, r, false);
@@ -1108,9 +1439,37 @@ fn size_of(f: Field) -> f32 {
         Field::Title => 15.0,
         Field::Script => 14.0,
         Field::Style => 14.0,
+        Field::Wish => 16.0,
         Field::Search => 14.0,
         Field::Patch => 13.0,
     }
+}
+
+/// Every control a deck has, for the whole desk.
+fn whole(d: usize) -> [(&'static str, Act); 20] {
+    let k = |name, op| (name, Act::Deck(d, op));
+    [
+        k("PLAY", Op::Play),
+        k("CUT IN", Op::In),
+        k("CUT OUT", Op::Out),
+        k("PLAY CUT", Op::PlayCut),
+        k("KEEP CUT", Op::Keep),
+        k(["INSERT B", "INSERT A"][d], Op::Splice),
+        k(["OVERLAY B", "OVERLAY A"][d], Op::Lay),
+        k("UNDO", Op::Undo),
+        k("SAVE", Op::Save),
+        k("LOAD", Op::Load),
+        k("REC MIC", Op::Rec),
+        k("MARK ALL", Op::All),
+        k("TRIM", Op::Trim),
+        k("ERASE CUT", Op::Cut),
+        k("FADE IN", Op::FadeIn),
+        k("FADE OUT", Op::FadeOut),
+        k("LEVEL", Op::Level),
+        k("REVERSE", Op::Reverse),
+        k("EJECT", Op::Eject),
+        ("TO SUNO", Act::Send(d)),
+    ]
 }
 
 fn key(at: Rect, act: Act, label: &str, lit: bool, tone: Tone, dead: bool) -> Widget {
@@ -1205,6 +1564,7 @@ mod tests {
     fn full() -> App {
         let mut app = App::new("/nonexistent".into(), std::sync::Arc::new(|_| {}));
         app.project = Some(Project { root: "/x".into(), prefs: Prefs::default() });
+        app.page = Page::Whole;
         app.wire = Wire::On;
         app.costs = serde_json::json!({ "two_stem_split": { "default_cost": 10 }, "twelve_stem_split": { "default_cost": 50 } });
         app.ledger = Default::default();
@@ -1221,10 +1581,62 @@ mod tests {
         app
     }
 
+    /// The same desk on every page, with something on the decks and without.
+    fn all_pages(mut each: impl FnMut(&App, Page)) {
+        let mut app = full();
+        app.library = Default::default();
+        app.library.merge(vec![decks_core::library::Song { id: "a".into(), title: "A".into(), duration: 60.0, ..Default::default() }]);
+        for (page, _) in PAGES {
+            for i in 0..4 {
+                app.turn(page);
+                app.sing = SING[i % 3].0;
+                app.change = CHANGES[i].0;
+                app.song = (i > 0).then(|| "a".into());
+                if i > 0 {
+                    app.style.set("slow blues");
+                    app.wish.set("slower");
+                }
+                app.wire = if i == 3 { Wire::Out } else { Wire::On };
+                each(&app, page);
+            }
+        }
+    }
+
+    #[test]
+    fn every_page_fits_reads_and_explains_itself() {
+        let fonts = Fonts::new();
+        all_pages(|app, page| {
+            assert!(!app.next().1.is_empty());
+            for size in [(2880, 1620), (1440, 810), (2000, 900), (1200, 1400)] {
+                let desk = Desk::new(size.0, size.1, page);
+                let all = desk.widgets(app, &fonts);
+                for (i, a) in all.iter().enumerate() {
+                    assert!(a.at.w > 4.0 && a.at.h > 4.0, "{page:?} has no room for {a:?}");
+                    assert!(
+                        a.at.x >= 0.0 && a.at.y >= 0.0 && a.at.x + a.at.w <= desk.w + 0.5 && a.at.y + a.at.h <= desk.h + 0.5,
+                        "off {page:?}: {a:?}"
+                    );
+                    if let Look::Key { label, tag, .. } = &a.look {
+                        let (size, _) = key_text(&fonts, a.at, label, tag);
+                        assert!(size >= 11.0 && a.at.h >= 18.0, "{page:?}: {label} {tag} at {size:.1}, {:.1} high", a.at.h);
+                    }
+                    if !matches!(a.act, Act::Nothing | Act::Console) {
+                        assert!(explain(app, a.act).is_some_and(|n| !n.text.is_empty()), "{page:?}: {:?} says nothing", a.act);
+                    }
+                    for b in &all[i + 1..] {
+                        let (x, y) = (a.at.x.max(b.at.x), a.at.y.max(b.at.y));
+                        let (w, h) = ((a.at.x + a.at.w).min(b.at.x + b.at.w) - x, (a.at.y + a.at.h).min(b.at.y + b.at.h) - y);
+                        assert!(w < 0.5 || h < 0.5, "{page:?} at {size:?}: {:?} is over {:?}", a.act, b.act);
+                    }
+                }
+            }
+        });
+    }
+
     #[test]
     fn every_key_can_be_read() {
         let (app, fonts) = (full(), Fonts::new());
-        let desk = Desk::new(2880, 1620);
+        let desk = Desk::new(2880, 1620, Page::Whole);
         let mut keys = 0;
         for w in desk.widgets(&app, &fonts) {
             assert!(w.at.x >= 0.0 && w.at.y >= 0.0 && w.at.x + w.at.w <= desk.w + 0.5 && w.at.y + w.at.h <= desk.h + 0.5, "off the desk: {w:?}");
@@ -1242,7 +1654,7 @@ mod tests {
     fn nothing_overlaps() {
         let (app, fonts) = (full(), Fonts::new());
         for size in [(2880, 1620), (1440, 810), (2000, 900), (1200, 1400)] {
-            let all = Desk::new(size.0, size.1).widgets(&app, &fonts);
+            let all = Desk::new(size.0, size.1, Page::Whole).widgets(&app, &fonts);
             for (i, a) in all.iter().enumerate() {
                 for b in &all[i + 1..] {
                     let (x, y) = (a.at.x.max(b.at.x), a.at.y.max(b.at.y));
@@ -1256,7 +1668,7 @@ mod tests {
     #[test]
     fn every_control_explains_itself() {
         let (app, fonts) = (full(), Fonts::new());
-        for w in Desk::new(2880, 1620).widgets(&app, &fonts) {
+        for w in Desk::new(2880, 1620, Page::Whole).widgets(&app, &fonts) {
             if !matches!(w.act, Act::Nothing | Act::Console) {
                 let n = explain(&app, w.act).unwrap_or_else(|| panic!("{:?} says nothing", w.act));
                 assert!(!n.text.is_empty() && !n.price.is_empty());

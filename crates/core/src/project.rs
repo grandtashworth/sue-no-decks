@@ -39,6 +39,8 @@ pub struct Prefs {
     pub script: String,
     /// Style words typed by hand, after the ones picked on the board.
     pub style: String,
+    /// What should be different about a song.
+    pub wish: String,
     pub tags: Vec<String>,
     pub mic: String,
     /// 0 is channels 1 and 2 in stereo; anything else is that one channel.

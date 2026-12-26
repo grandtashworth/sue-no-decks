@@ -2,6 +2,7 @@
 //! Shown while the mouse is over it, before anything is pressed.
 
 use crate::app::{Act, App, Field, KNOBS, Op, PLACES};
+use crate::pages::{CARDS, CHANGES, Page};
 use decks_core::files::Kind;
 use decks_core::price::{self, Kind as Cost};
 use decks_core::{board, library::Song};
@@ -40,12 +41,25 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
     let downloads = app.downloads.map_or("your".into(), |n| format!("your {n} remaining"));
     Some(match act {
         Act::Nothing | Act::Console | Act::UseFolder | Act::PickFolder | Act::Recent(_) => return None,
+        Act::Page(p) => here(match p {
+            Page::Start => "Back to the first page, with all the jobs on it.",
+            Page::Whole => "Every control there is, at once, with all of Suno's own tools.",
+            p => CARDS.iter().find(|c| c.0 == p)?.1,
+        }),
+        Act::Take(Page::Change) => here("Takes this song to the page where you say what should be different."),
+        Act::Take(Page::Cut) => here("Puts this song on deck A, ready for cutting."),
+        Act::Take(_) => here("Puts this song on deck A, ready to be written down as notes."),
+        Act::Sing(0) => here("You only say what the song should sound like and be about. Suno makes up the words and the title."),
+        Act::Sing(1) => here("Suno sings what you write in the box."),
+        Act::Sing(_) => here("Only instruments."),
+        Act::Change(i) => here(CHANGES[i].2),
         Act::SignIn => online("FREE", "Opens Suno's own sign-in page in your browser. The deck never sees your password."),
         Act::Balance => online("FREE", "Reads your balance from Suno again."),
         Act::Focus(f) => here(match f {
             Field::Title => "The song's title. Goes to Suno only when you SEND something that uses it.",
             Field::Script => "The words. Everything typed here stays here until you SEND.",
             Field::Style => "Describe the song you want Suno to make, in any words you like. They go with the keys you picked.",
+            Field::Wish => "What should be different, in your own words. For example: slower, with a cello, and let a woman sing it.",
             Field::Search => "Finds songs in the list by title, style or model as you type.",
             Field::Patch => {
                 "The settings of the picked Suno tool. @script, @style, @title and @song stand for what is on the desk. Lines starting with # are off."

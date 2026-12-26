@@ -4,6 +4,23 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+The desk now starts from what you want to do, not from a wall of tools.
+
+### Added
+
+- A first page that asks what you want to do, and a page for each job: MAKE A SONG, MY SONGS, CHANGE A SONG, CUT + REMIX, GET THE NOTES, MY VOICE. Each shows only what that job needs, larger, numbered in order.
+- A NEXT line that always says what to do now, and a mark on the step it means.
+- MAKE A SONG: SUNO WRITES THEM, I WRITE THEM or NO SINGING. With the first, one sentence is enough.
+- CHANGE A SONG: say what should be different in your own words, make it longer, join the parts, or mix two songs. The right Suno tool is picked and filled in for you.
+- What will be sent, in plain words with its price, beside the keys that send it.
+
+### Changed
+
+- Everything at once is still there, as WHOLE DESK.
+- What Claude patches in is shown on the whole desk, so nothing can be armed unseen.
+
 ### Added
 
 - `deck_status` tells Claude which folder the file list shows and what is picked in it.
@@ -97,7 +114,8 @@ The first package with everything in 0.3.0, which was tagged but never published
 - Projects: a dotfile per folder, and a question when there isn't one. Window size remembered per screen.
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
-[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.0...v0.2.1

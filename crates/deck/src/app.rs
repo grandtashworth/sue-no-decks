@@ -2,6 +2,7 @@
 
 use crate::ear::{self, Said};
 use crate::editor::Editor;
+use crate::pages::{CHANGES, Change, Page, SING, Sing};
 use crate::sound::{self, Mic, Player, Recorder};
 use crate::suno::{self, Job, Money, News, To};
 use decks_core::audio::{Clip, Voice};
@@ -44,6 +45,8 @@ pub enum Field {
     Title,
     Script,
     Style,
+    /// What should be different about a song.
+    Wish,
     Search,
     Patch,
 }
@@ -78,6 +81,11 @@ pub enum Op {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
     Nothing,
+    Page(Page),
+    /// Take the picked song to another page.
+    Take(Page),
+    Sing(usize),
+    Change(usize),
     UseFolder,
     PickFolder,
     Recent(usize),
@@ -220,6 +228,12 @@ pub struct App {
     pub title: Editor,
     pub script: Editor,
     pub style: Editor,
+    pub wish: Editor,
+    pub page: Page,
+    pub sing: Sing,
+    pub change: Change,
+    /// The song picked before this one, for mixing two.
+    pub other: Option<String>,
     pub patch: Editor,
     pub focus: Option<Field>,
     pub decks: [Deck; 2],
@@ -288,6 +302,11 @@ impl App {
             title: Editor::line(""),
             script: Editor::page(""),
             style: Editor::line(""),
+            wish: Editor::page(""),
+            page: Page::Start,
+            sing: Sing::Suno,
+            change: Change::Tell,
+            other: None,
             patch: Editor::page(""),
             focus: None,
             decks: Default::default(),
@@ -371,6 +390,8 @@ impl App {
         self.title = Editor::line(&p.prefs.title);
         self.script = Editor::page(&p.prefs.script);
         self.style = Editor::line(&p.prefs.style);
+        self.wish = Editor::page(&p.prefs.wish);
+        self.sing = if p.prefs.script.trim().is_empty() { Sing::Suno } else { Sing::Mine };
         (self.voice, self.tags, self.channel) = (p.prefs.voice, p.prefs.tags.clone(), p.prefs.mic_channel);
         self.mics = sound::mics();
         self.mic = self.mics.iter().position(|m| m.id == p.prefs.mic).unwrap_or(0);
@@ -411,6 +432,7 @@ impl App {
         p.prefs.title = self.title.text.clone();
         p.prefs.script = self.script.text.clone();
         p.prefs.style = self.style.text.clone();
+        p.prefs.wish = self.wish.text.clone();
         p.prefs.tags = self.tags.clone();
         p.prefs.voice = self.voice;
         p.prefs.mic = self.mics.get(self.mic).map(|m| m.id.clone()).unwrap_or_default();
@@ -496,6 +518,7 @@ impl App {
             Field::Title => &mut self.title,
             Field::Script => &mut self.script,
             Field::Style => &mut self.style,
+            Field::Wish => &mut self.wish,
             Field::Search => &mut self.search,
             Field::Patch => &mut self.patch,
         }
@@ -504,6 +527,10 @@ impl App {
     /// Something that would be sent has changed, so the safety goes back on.
     pub fn edited(&mut self) {
         self.armed = false;
+        // Whoever starts writing means to write the words.
+        if self.focus == Some(Field::Script) && !self.script.text.trim().is_empty() {
+            self.sing = Sing::Mine;
+        }
         self.touch();
     }
 
@@ -511,6 +538,16 @@ impl App {
 
     pub fn act(&mut self, act: Act) {
         match act {
+            Act::Page(p) => self.turn(p),
+            Act::Take(p) => self.take(p),
+            Act::Sing(i) => {
+                self.sing = SING[i].0;
+                self.armed = false;
+            }
+            Act::Change(i) => {
+                self.change = CHANGES[i].0;
+                self.armed = false;
+            }
             Act::UseFolder => match Project::create(&self.folder) {
                 Ok(p) => self.enter(p),
                 Err(f) => self.fault(f),
@@ -588,6 +625,11 @@ impl App {
                 self.deck_says(format!("{name}: Suno lists this. Sign in and the board shows the real controls"));
             }
             Act::Arm => {
+                if !self.armed
+                    && let Err(need) = self.plug_in()
+                {
+                    return self.fault(Fault::deck(need));
+                }
                 if self.tool.and_then(|i| self.tools.get(i)).is_none() {
                     self.fault(Fault::deck("Pick something on the Suno board first"));
                 } else {
@@ -617,7 +659,10 @@ impl App {
                 }
             }
             Act::Song(i) => {
-                self.song = self.songs().get(i).map(|s| s.id.clone());
+                let song = self.songs().get(i).map(|s| s.id.clone());
+                if song != self.song {
+                    self.other = std::mem::replace(&mut self.song, song);
+                }
                 (self.locked, self.armed, self.active) = (None, false, 2);
             }
             Act::SongStep(back) => self.step(back),
@@ -899,6 +944,11 @@ impl App {
         if let Some(jobs) = &self.jobs {
             let _ = jobs.send(j);
         }
+    }
+
+    /// Songs are being made.
+    pub fn busy(&self) -> bool {
+        !self.making.is_empty()
     }
 
     fn choose(&mut self, i: usize) {
@@ -1429,6 +1479,8 @@ impl App {
             "patch" => {
                 let n = text("tool").unwrap_or("");
                 let i = self.tools.iter().position(|t| t.name == n).ok_or_else(|| Fault::deck(format!("Suno has no tool called {n}")))?;
+                // What Claude sets up has to be where the person can see all of it.
+                self.turn(Page::Whole);
                 self.choose(i);
                 if let Some(a) = ask["arguments"].as_object() {
                     self.patch = Editor::page(&patch::from_args(a));
@@ -1547,6 +1599,7 @@ impl App {
         json!({
             "project": self.project.as_ref().map(|p| &p.root),
             "files": { "folder": self.files.dir, "picked": self.file().map(|f| &f.name) },
+            "page": format!("{:?}", self.page).to_lowercase(), "next": self.next().1,
             "title": self.title.text, "script": self.script.text, "tags": self.tags, "style": self.style.text,
             "style_sent": self.style_text(),
             "decks": { "a": self.deck_status(0), "b": self.deck_status(1) },

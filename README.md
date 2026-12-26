@@ -19,11 +19,32 @@
 
 A one-window audio desk for [Suno](https://suno.com), in the style of a studio nobody has maintained for a while. Slice, splice, record and shape sound on your own machine for nothing, then send Suno exactly what you mean to, and see what it cost.
 
-![The desk](docs/desk.png)
+![The first page asks what you want to do](docs/start.png)
 
 Unofficial. Not made by, or connected with, Suno. It talks to Suno only through [Suno's own MCP server](https://help.suno.com/en/articles/14551361), signed in as you.
 
-## What is on the desk
+## Start with what you want to do
+
+Suno has dozens of tools, and knowing which one you need is the hard part. So the desk doesn't open on tools. It asks what you came to do:
+
+| Page | What you do there | Cost |
+|---|---|---|
+| **MAKE A SONG** | say what it should sound like, let Suno write the words or write your own, make it, listen | about 10 credits |
+| **MY SONGS** | look through and play your whole Suno library, and take a song to another page | free |
+| **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
+| **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
+| **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
+| **MY VOICE** | record, clean it up, make a Suno voice | free to record |
+
+Each page is numbered in the order you work. The **NEXT** line along the top always says what to do now, and the step it means is marked. Before anything is sent, the page lists in plain words what Suno will be told and what it costs.
+
+![Making a song](docs/make.png)
+
+**WHOLE DESK** is everything at once, with every tool Suno gives your account:
+
+![The whole desk](docs/desk.png)
+
+## What is on the whole desk
 
 Green is your own sound, on this computer: free, and nothing leaves it. Amber is Suno: at the bottom left the words for a new song, and on the right Suno itself, with the price on every key that has one. Point at any control and the strip along the top says what it does, where, and what it costs.
 
@@ -45,7 +66,7 @@ Green is your own sound, on this computer: free, and nothing leaves it. Amber is
 | `LINE` | the connection: Suno never answered |
 | `CLAUDE` | Claude, working the desk |
 
-Nothing is folded away. Make the window bigger or smaller and everything scales with it.
+No page hides anything for good: all the pages are always one key away, and the whole desk has every control. Make the window bigger or smaller and everything scales with it.
 
 ## Splitting and scores
 
@@ -64,7 +85,7 @@ It runs on your processor, at low priority, and takes a while: on a busy four-co
 
 ## Credits
 
-Nothing that may cost credits is sent until you press **ARM**, then **SEND**. One shot per arming, and any change disarms it. Prices come from Suno's own list where it gives one. For the rest the desk reads your balance before and after, and keeps what it measured for next time in `~/.local/state/sue-no-decks/ledger.jsonl`. A call that is cut off is never sent again by itself, because it may have been paid for. If you send the same thing again, it carries the same key, and Suno charges once per key.
+Nothing that may cost credits is sent until you press **ARM**, then **SEND** (**UNLOCK**, then **MAKE**, on the pages). One shot per arming, and any change disarms it. Prices come from Suno's own list where it gives one. For the rest the desk reads your balance before and after, and keeps what it measured for next time in `~/.local/state/sue-no-decks/ledger.jsonl`. A call that is cut off is never sent again by itself, because it may have been paid for. If you send the same thing again, it carries the same key, and Suno charges once per key.
 
 ## Under the hood
 

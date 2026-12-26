@@ -55,11 +55,14 @@ pub fn install() -> Result<(), Fault> {
     Ok(())
 }
 
-pub fn snapshot(file: &str, w: u32, h: u32, demo: bool) -> Result<(), Fault> {
+pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize) -> Result<(), Fault> {
     let mut app = App::new(std::env::current_dir().map_err(Fault::deck)?, Arc::new(|_| {}));
     app.config = Default::default();
     if demo {
         fill(&mut app);
+    }
+    if let Some(p) = crate::pages::PAGES.get(page) {
+        app.turn(p.0);
     }
     let fonts = Fonts::new();
     let start = std::time::Instant::now();
@@ -84,6 +87,8 @@ fn fill(app: &mut App) {
     app.title.set("Cold Harbour");
     app.script.set("[Intro]\n\n[Verse]\nThe cranes stopped turning years ago\nbut something down there hums\nA light on in the pilot house\nfor ships that never come\n\n[Chorus]\nCold harbour, hold your breath\nCold harbour, hold the line\n\n[Outro]\n");
     app.style.set("tape hiss, distant foghorn");
+    app.wish.set("Slower, with a cello, and let a woman sing it.");
+    app.sing = crate::pages::Sing::Mine;
     app.tags = ["industrial", "darkwave", "analog synth", "drum machine", "cello", "deep voice", "dark", "slow"].map(String::from).into();
     app.voice.low_cut = 90.0;
     app.voice.warmth = 3.0;
