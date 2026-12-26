@@ -4,6 +4,12 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+### Fixed
+
+- After being minimised or covered, the window came back see-through, with only the parts that changed drawn. All of it is drawn now.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
@@ -50,6 +56,6 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 - Projects: a dotfile per folder, and a question when there isn't one. Window size remembered per screen.
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
-[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.1...HEAD
 [0.1.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/grandtashworth/sue-no-decks/releases/tag/v0.1.0

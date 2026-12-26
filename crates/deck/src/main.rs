@@ -15,6 +15,7 @@ use decks_core::project::Window as Size;
 use desk::{Desk, Widget};
 use editor::Go;
 use paint::{Fonts, Painter, Rect};
+use std::cell::Cell;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -112,17 +113,22 @@ struct Shell {
     /// When the window last changed size, until the desk has been redrawn for it.
     resized: Option<Instant>,
     next: Option<Instant>,
+    /// Set when the deck itself asked to draw. A request without it comes from the screen, which
+    /// has lost the picture: the window was minimised or covered.
+    asked: Cell<bool>,
     fatal: Option<String>,
 }
 
 impl Shell {
     fn redraw(&self) {
         if let Some(w) = &self.window {
+            self.asked.set(true);
             w.request_redraw();
         }
     }
 
     fn paint(&mut self) -> Result<(), String> {
+        let lost = !self.asked.replace(false);
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return Ok(()) };
         let size = window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return Ok(()) };
@@ -159,7 +165,7 @@ impl Shell {
         let whole = vec![(0, 0, w.get(), h.get())];
         // Only trust what is already in the buffer when it is the frame before this one.
         let parts = match changed {
-            Some(c) if !stale && out.age() == 1 => c,
+            Some(c) if !stale && !lost && out.age() == 1 => c,
             _ => whole,
         };
         if parts.is_empty() {
@@ -543,6 +549,10 @@ impl ApplicationHandler<Event> for Shell {
                     el.exit();
                 }
             }
+            WindowEvent::Occluded(false) => {
+                self.redraw();
+                self.asked.set(false); // back in sight: draw all of it
+            }
             WindowEvent::Resized(_) => {
                 if self.launched {
                     self.resized = Some(Instant::now());
@@ -677,6 +687,7 @@ fn main() {
         launched: false,
         resized: None,
         next: None,
+        asked: Cell::new(false),
         fatal: None,
     };
     if let Err(e) = el.run_app(&mut shell) {

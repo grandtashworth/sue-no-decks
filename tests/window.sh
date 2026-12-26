@@ -57,6 +57,14 @@ has deck_tools '{}' 'Not signed in' || fail "it claims to have tools without a s
 sleep .3; shot 2-desk
 
 w=$(xdotool search --name '^Sue-No-Decks$')
+# Minimised and brought back, or covered and uncovered, X forgets the picture and wants all of it.
+picture() { ffmpeg -loglevel error -f x11grab -draw_mouse 0 -video_size 1440x810 -i :97+240,135 -frames:v 1 -f md5 -; }
+same() { [ "$(picture)" = "$before" ]; }
+before=$(picture)
+xdotool windowunmap --sync "$w"; sleep .3; ! same || fail "the window didn't hide, so this proves nothing"
+xdotool windowmap --sync "$w"; until_ok same || { shot 4-back; fail "it wasn't drawn again after being minimised"; }
+xdotool windowfocus "$w"
+
 for s in "1300 740" "1100 700" "900 600"; do xdotool windowsize "$w" $s; sleep .03; done
 until_ok grep -q 'width = 900' "$work/config/sue-no-decks/config.toml" || fail "the new size was not remembered"
 sleep .5; shot 3-small

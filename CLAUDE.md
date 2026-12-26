@@ -30,7 +30,7 @@ plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
 
 Keep the crates apart: `core` must stay usable by something with no window.
 
-A frame: `Desk::widgets` lists every control as plain data, `View::update` draws only those whose `Look` changed. Anything a control shows has to be in its `Look`, or it won't be redrawn. Sizes are desk units (1920 x 1080 at least), never pixels.
+A frame: `Desk::widgets` lists every control as plain data, `View::update` draws only those whose `Look` changed. Anything a control shows has to be in its `Look`, or it won't be redrawn. A redraw the deck didn't ask for (`Shell::asked`) means the screen lost the picture, so all of it is drawn. Sizes are desk units (1920 x 1080 at least), never pixels.
 
 ## Rules
 
