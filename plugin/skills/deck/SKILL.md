@@ -10,7 +10,7 @@ The desk is a window the person is looking at. Everything you do with the `deck_
 1. `deck_status` first. If no deck is open, `deck_open`. If the folder has no deck yet, the window asks the person about it: wait for them.
 2. Do as much as possible locally, because local work is free: finish the script and style with `deck_write`, and trim, splice, clean and pitch audio with `deck_audio`, before anything is sent.
 3. For Suno, read `deck_tools`, then the one tool you need with its schema. Never assume a tool or a parameter exists: Suno decides that, and it can change.
-4. `deck_patch` puts the call on the patch bay. Plug in what is on the desk (`@script`, `@style`, `@title`, `@deck-a`, `@file-a`) instead of repeating it.
+4. `deck_patch` puts the call on the patch bay. Plug in what is on the desk (`@script`, `@style`, `@title`, `@deck-a`, `@file-a`) instead of repeating it. Read `will_send` in the answer: it is what Suno will really get.
 5. If it may cost credits, tell the person in one sentence what will be sent and its measured cost ("not known yet" if it is null), and ask them to press ARM. Then `deck_fire`. One shot per arming, and any change disarms it.
 
 ## Rules

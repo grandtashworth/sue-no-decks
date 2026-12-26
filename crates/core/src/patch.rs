@@ -32,8 +32,9 @@ impl Tool {
         self.schema["required"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
     }
 
-    /// The tool that tells the balance: free, asks for nothing, talks about credits.
-    pub fn tells_credits(&self) -> bool {
+    /// Might tell the balance: free, asks for nothing, talks about credits. Several do, so the
+    /// deck asks each one and keeps the first that answers with a number.
+    pub fn may_tell_credits(&self) -> bool {
         self.read_only && self.required().is_empty() && (self.name.to_lowercase().contains("credit") || self.about.to_lowercase().contains("credit"))
     }
 }
@@ -95,12 +96,16 @@ fn show(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), Into::into)
 }
 
+/// The labels that stand for what is on the desk.
+const LABELS: [&str; 7] = ["@script", "@style", "@title", "@deck-a", "@deck-b", "@file-a", "@file-b"];
+
 /// Turn arguments, for example from Claude, into lines.
 pub fn from_args(args: &Map<String, Value>) -> String {
     args.iter()
         .map(|(k, v)| match v {
             // One line per parameter, so a value with line breaks is kept as quoted JSON.
-            Value::String(s) if s.contains('\n') || s.starts_with(['"', '@']) => format!("{k} = {v}\n"),
+            // A label stays bare: in quotes it would be a word like any other.
+            Value::String(s) if !LABELS.contains(&s.as_str()) && (s.contains('\n') || s.starts_with(['"', '@'])) => format!("{k} = {v}\n"),
             _ => format!("{k} = {}\n", show(v)),
         })
         .collect()
@@ -118,10 +123,36 @@ pub fn resolve(tool: &Tool, text: &str, m: &Material) -> Result<Value, Fault> {
         if value.is_empty() {
             continue;
         }
-        args.insert(name.into(), read(name, value, spec, m)?);
+        let value = read(name, value, spec, m)?;
+        if let Some(l) = stray_label(&value) {
+            return Err(Fault::deck(format!("{name} would send the label {l} itself, not what it stands for. Nothing was sent")));
+        }
+        args.insert(name.into(), value);
     }
     let missing: Vec<_> = tool.required().into_iter().filter(|r| !args.contains_key(*r)).collect();
     if missing.is_empty() { Ok(Value::Object(args)) } else { Err(Fault::deck(format!("Still needed: {}", missing.join(", ")))) }
+}
+
+/// A label still standing after everything is filled in. It must never be paid for.
+fn stray_label(v: &Value) -> Option<&str> {
+    match v {
+        Value::String(s) => LABELS.contains(&s.trim()).then_some(s.trim()),
+        Value::Array(a) => a.iter().find_map(stray_label),
+        Value::Object(o) => o.values().find_map(stray_label),
+        _ => None,
+    }
+}
+
+/// What will really be sent, short enough to read: the first line and the length of long text.
+pub fn preview(args: &Value) -> Value {
+    let short = |v: &Value| match v {
+        Value::String(s) if s.contains('\n') || s.chars().count() > 80 => {
+            let first: String = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(80).collect();
+            Value::from(format!("{first} ... ({} characters)", s.chars().count()))
+        }
+        v => v.clone(),
+    };
+    args.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), short(v))).collect::<Map<_, _>>().into()
 }
 
 fn read(name: &str, value: &str, spec: &Value, m: &Material) -> Result<Value, Fault> {
@@ -183,7 +214,7 @@ mod tests {
         assert!(l.contains("lyrics = @script\n") && l.contains("style = @style\n"));
         assert!(l.contains("count = \n") && l.contains("# model = a | b\n") && l.contains("# instrumental = boolean\n"), "{l}");
         assert!(!tool().read_only, "a tool that doesn't say it is free is treated as if it costs");
-        assert!(!tool().tells_credits());
+        assert!(!tool().may_tell_credits());
     }
 
     #[test]
@@ -208,5 +239,26 @@ mod tests {
         let args = json!({"lyrics": "a\nb", "count": 1});
         let text = from_args(args.as_object().unwrap());
         assert_eq!(resolve(&tool(), &text, &Material::default()).unwrap(), args);
+    }
+
+    #[test]
+    fn labels_from_claude_become_the_words_on_the_desk() {
+        let args = json!({"lyrics": "@script", "style": "@style", "count": 1});
+        let m = Material { script: "real words".into(), style: "dark".into(), ..Default::default() };
+        let sent = resolve(&tool(), &from_args(args.as_object().unwrap()), &m).unwrap();
+        assert_eq!(sent, json!({"lyrics": "real words", "style": "dark", "count": 1}));
+    }
+
+    #[test]
+    fn a_label_is_never_sent_as_a_word() {
+        let m = Material { script: "real words".into(), ..Default::default() };
+        for text in ["lyrics = \"@script\"\ncount = 1", "lyrics = hi\ncount = 1\nextra = {\"a\": [\"@deck-a\"]}"] {
+            let mut t = tool();
+            t.schema["properties"]["extra"] = json!({"type": "object"});
+            let e = resolve(&t, text, &m).unwrap_err();
+            assert!(e.text.contains("label"), "{e}");
+        }
+        let ok = resolve(&tool(), "lyrics = \"@someone sings\"\ncount = 1", &m).unwrap();
+        assert_eq!(ok["lyrics"], "@someone sings", "other words may start with @");
     }
 }

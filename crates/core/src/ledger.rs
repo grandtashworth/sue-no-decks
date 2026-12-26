@@ -93,7 +93,7 @@ pub fn find_credits(v: &Value) -> Option<i64> {
         let k = key.to_lowercase();
         let credit = k.contains("credit");
         let left = ["left", "remaining", "balance", "available"].iter().any(|w| k.contains(w));
-        let other = ["limit", "used", "usage", "visual", "monthly", "total_used", "cost", "per_"].iter().any(|w| k.contains(w));
+        let other = ["limit", "used", "usage", "visual", "download", "monthly", "total_used", "cost", "per_"].iter().any(|w| k.contains(w));
         match (credit, left, other) {
             (_, _, true) => 0,
             (true, true, _) => 4,
@@ -113,7 +113,11 @@ pub fn find_credits(v: &Value) -> Option<i64> {
                     {
                         *best = Some((r, n));
                     }
-                    walk(v, (inside || k.to_lowercase().contains("credit")) && !k.to_lowercase().contains("visual"), best);
+                    walk(
+                        v,
+                        (inside || k.to_lowercase().contains("credit")) && !["visual", "download"].iter().any(|w| k.to_lowercase().contains(w)),
+                        best,
+                    );
                 }
             }
             Value::Array(a) => a.iter().for_each(|v| walk(v, inside, best)),
@@ -149,6 +153,8 @@ mod tests {
         assert_eq!(find_credits(&json!({"structuredContent": {"total_credits_left": 2310, "monthly_limit": 2500}})), Some(2310));
         assert_eq!(find_credits(&json!({"content": [{"type": "text", "text": "{\"credits\": {\"remaining\": 40, \"limit\": 50}}"}]})), Some(40));
         assert_eq!(find_credits(&json!({"visual_credits_left": 9, "credits_left": 7})), Some(7));
+        let usage = json!({"suno_account": {"download_credits_remaining": 12, "visuals_credits_remaining": 56, "credits_remaining": 1234, "monthly_limit": 2500, "monthly_usage": 1266}});
+        assert_eq!(find_credits(&usage), Some(1234), "songs, not downloads, whatever the order");
         assert_eq!(find_credits(&json!({"content": [{"type": "text", "text": "You have 2,310 credits left"}]})), Some(2310));
         assert_eq!(find_credits(&json!({"content": [{"type": "text", "text": "Done."}]})), None);
     }

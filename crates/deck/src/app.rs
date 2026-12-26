@@ -860,8 +860,8 @@ impl App {
                 if let Some(a) = ask["arguments"].as_object() {
                     self.patch = Editor::page(&patch::from_args(a));
                 }
-                patch::resolve(&self.tools[i], &self.patch.text, &self.material()?)?;
-                json!({ "patch": self.patch.text, "needs_arming": !self.tools[i].read_only, "measured_cost": self.ledger.cost(n).map(|c| c.0) })
+                let args = patch::resolve(&self.tools[i], &self.patch.text, &self.material()?)?;
+                json!({ "will_send": patch::preview(&args), "patch": self.patch.text, "needs_arming": !self.tools[i].read_only, "measured_cost": self.ledger.cost(n).map(|c| c.0) })
             }
             "fire" => {
                 self.fire()?;
@@ -981,7 +981,8 @@ mod tests {
     #[test]
     fn claude_cannot_spend_unless_a_person_arms_it() {
         let mut a = app();
-        ask(&mut a, json!({ "do": "patch", "tool": "make" })).unwrap();
+        let v = ask(&mut a, json!({ "do": "patch", "tool": "make", "arguments": { "lyrics": "@script" } })).unwrap().unwrap();
+        assert_eq!(v["will_send"]["lyrics"], "words", "the answer shows what is really sent");
         assert!(ask(&mut a, json!({ "do": "fire" })).unwrap_err().text.contains("Safety is on"));
         assert!(ask(&mut a, json!({ "do": "arm" })).is_err(), "there is no such request");
         a.act(Act::Arm);

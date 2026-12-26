@@ -23,7 +23,7 @@ fn tools() -> Value {
             "voice": { "type": "object", "description": "low_cut Hz 0-400, gate 0-1, warmth dB -12-12, presence dB -12-12, squeeze 0-1, pitch semitones -12-12, gain dB -24-24" } } } },
         { "name": "deck_tools", "description": "Suno's own tools for this account, exactly as Suno lists them, with parameters, whether each may cost credits, and its measured cost so far.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "One tool, with its full schema." } } }, "annotations": { "readOnlyHint": true } },
-        { "name": "deck_patch", "description": "Put a Suno tool on the patch bay with its arguments, ready to fire. Free. Use \"@script\", \"@style\", \"@title\", \"@deck-a\" (base64 WAV) or \"@file-a\" (saved path) to plug in what is on the deck.",
+        { "name": "deck_patch", "description": "Put a Suno tool on the patch bay with its arguments, ready to fire. Free. Use \"@script\", \"@style\", \"@title\", \"@deck-a\" (base64 WAV) or \"@file-a\" (saved path) to plug in what is on the deck. The answer's `will_send` is what Suno will really get: check it before asking for ARM.",
           "inputSchema": { "type": "object", "required": ["tool"], "properties": { "tool": { "type": "string" }, "arguments": { "type": "object" } } } },
         { "name": "deck_fire", "description": "Send the patch to Suno and wait for the answer. A tool that may cost credits is refused unless the person has pressed ARM on the deck: say what it will do and what it has cost before, then ask them to arm it. Never try to get round this.",
           "inputSchema": none, "annotations": { "destructiveHint": true } },
