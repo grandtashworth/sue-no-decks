@@ -436,7 +436,7 @@ impl Desk {
                     on(1, "UNDO", Op::Undo),
                     on(1, "FADE IN", Op::FadeIn),
                     on(1, "FADE OUT", Op::FadeOut),
-                    on(1, "SAVE", Op::Save),
+                    on(1, "SAVE AS..", Op::Save),
                     on(1, "ERASE CUT", Op::Cut),
                     on(1, "LEVEL", Op::Level),
                     on(1, "REVERSE", Op::Reverse),
@@ -466,7 +466,7 @@ impl Desk {
                     on(0, "ERASE CUT", Op::Cut),
                     on(0, "TRIM", Op::Trim),
                     on(0, "UNDO", Op::Undo),
-                    on(0, "SAVE", Op::Save),
+                    on(0, "SAVE AS..", Op::Save),
                 ];
                 Self::deck(app, 0, at(0), &a, 8, out);
                 Self::rack(app, at(1), out);
@@ -1457,7 +1457,7 @@ fn whole(d: usize) -> [(&'static str, Act); 20] {
         k(["INSERT B", "INSERT A"][d], Op::Splice),
         k(["OVERLAY B", "OVERLAY A"][d], Op::Lay),
         k("UNDO", Op::Undo),
-        k("SAVE", Op::Save),
+        k("SAVE AS..", Op::Save),
         k("LOAD", Op::Load),
         k("REC MIC", Op::Rec),
         k("MARK ALL", Op::All),

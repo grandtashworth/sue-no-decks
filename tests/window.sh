@@ -33,7 +33,9 @@ echo '[{"id":"s-2","title":"Far Song","created_at":"2026-01-02","duration":2},{"
 ffmpeg -loglevel error -f lavfi -i 'sine=330:duration=2' "$work/data/sue-no-decks/songs/s-1.mp3"
 
 until_ok xdotool getdisplaygeometry || fail "no screen"
-(cd "$work/My Song" && exec "$deck") 2>"$work/err" & pid=$!
+# A stand-in for the save window, which answers with a name.
+mkdir -p "$work/bin"; printf '#!/bin/sh\necho "%s"\n' "$work/My Song/my mix.mp3" > "$work/bin/zenity"; chmod +x "$work/bin/zenity"
+(cd "$work/My Song" && PATH="$work/bin:$PATH" exec "$deck") 2>"$work/err" & pid=$!
 until_ok xdotool search --name '^Sue-No-Decks$' || fail "no window: $(cat "$work/err")"
 xdotool windowfocus "$(xdotool search --name '^Sue-No-Decks$')" # no window manager here to do it
 sleep 1; shot 1-asks
@@ -75,6 +77,8 @@ until_ok ffprobe -v error "$work/My Song/samples/"*.wav || fail "the sample can'
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/samples/"*.wav)
 python3 -c "import sys; sys.exit(not 1.2 < $long < 1.8)" || fail "the cut is $long s, not about half of 3"
 has deck_status '{}' '"seconds": 3.' || fail "keeping a cut changed the sound on the deck"
+xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving under a name didn't work: $(say deck_console | tail -4)"
+[ -z "$(ls -A "$work/My Song" | grep '^\.sue-no-decks-')" ] || fail "saving left something behind"
 # A folder that is double-clicked opens once: the sound beside the inner folder is then the second row.
 mkdir -p "$work/My Song/AA/inner"; cp "$work/My Song/tone.mp3" "$work/My Song/AA/second.mp3"
 click 968 244; until_ok shows '/My Song' || fail "PROJECT did nothing"

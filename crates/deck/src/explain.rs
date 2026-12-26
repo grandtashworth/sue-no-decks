@@ -97,7 +97,9 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Op::Out => "Marks where the cut ends: here, at the line. Works while it plays. Key O.".into(),
             Op::Keep => "Copies the marked cut into the project's samples folder. The sound on the deck stays whole. Key K.".into(),
             Op::Lay => format!("Puts deck {}'s cut, or all of it, over this deck at the line, so both play together.", ab(1 - d)),
-            Op::Save => format!("Saves deck {} as a WAV in the project's takes folder.", ab(d)),
+            Op::Save => {
+                format!("Saves deck {}: a window asks for the name and the place. End the name in .wav, .mp3 or .flac. Ctrl+S does the same.", ab(d))
+            }
             Op::Undo => "Takes back the last change to this deck.".into(),
             Op::All => "Marks the whole sound as the cut. Press again to clear the mark.".into(),
             Op::Eject => "Empties this deck. UNDO brings it back.".into(),

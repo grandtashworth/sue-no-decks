@@ -125,7 +125,7 @@ cargo build --release
 target/release/sue-no-decks install     # adds it to your applications menu
 ```
 
-After that it opens like any other program. Recording uses `parec` (`pulseaudio-utils`) and the file window uses `zenity` or `kdialog`.
+After that it opens like any other program. Recording uses `parec` (`pulseaudio-utils`) and the file window uses `zenity` or `kdialog`. Saving as MP3 or FLAC uses `ffmpeg`.
 
 Suno's MCP server is in beta and may ask you to [request access](https://suno.com/mcp).
 

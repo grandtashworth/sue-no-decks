@@ -30,6 +30,8 @@ pub enum Event {
     Track(String, Result<Clip, Fault>),
     Loaded(usize, Result<(Clip, PathBuf), Fault>),
     Voiced(usize, u64, Clip),
+    /// A deck was saved: which, its version then, and where.
+    Saved(usize, u64, Result<PathBuf, Fault>),
     Picked(Pick, Option<PathBuf>),
     Fault(Fault),
 }
@@ -38,6 +40,8 @@ pub enum Event {
 pub enum Pick {
     Audio(usize),
     Folder,
+    /// Where to save a deck, and under what name.
+    Save(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -285,6 +289,30 @@ pub struct App {
     jobs: Option<Sender<Job>>,
     socket: Option<PathBuf>,
     post: Post,
+}
+
+/// MP3 and FLAC are made by ffmpeg, beside the target, and only moved there when whole.
+fn convert(clip: &Clip, path: &Path) -> Result<(), Fault> {
+    let end = path.extension().and_then(|e| e.to_str()).unwrap_or("mp3").to_lowercase();
+    let dir = path.parent().unwrap_or(Path::new("/"));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let part = |end: &str| dir.join(format!(".sue-no-decks-{name}.{end}"));
+    let (wav, out) = (part("wav"), part(&end));
+    let made = clip.save(&wav).and_then(|()| {
+        let run = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-loglevel", "error", "-y", "-i"])
+            .arg(&wav)
+            .args(if end == "mp3" { &["-b:a", "320k"][..] } else { &[][..] })
+            .arg(&out)
+            .output()
+            .map_err(|e| Fault::deck(format!("Saving as {end} needs ffmpeg: {e}. A name ending in .wav always works")))?;
+        if !run.status.success() {
+            return Err(Fault::deck(format!("ffmpeg couldn't save it: {}", String::from_utf8_lossy(&run.stderr).trim())));
+        }
+        std::fs::rename(&out, path).map_err(|e| Fault::deck(format!("Can't save {}: {e}", path.display())))
+    });
+    let _ = (std::fs::remove_file(&wav), std::fs::remove_file(&out));
+    made
 }
 
 impl App {
@@ -1017,19 +1045,36 @@ impl App {
 
     fn pick(&mut self, what: Pick) {
         let post = self.post.clone();
-        let from = self.project.as_ref().map_or(&self.folder, |p| &p.root).join("");
+        let mut from = self.project.as_ref().map_or(&self.folder, |p| &p.root).join("");
+        if let Pick::Save(d) = what {
+            let name = Path::new(&self.decks[d].name);
+            let stem = if files::kind(name).is_some() { name.file_stem().unwrap_or_default().to_string_lossy() } else { name.to_string_lossy() };
+            from.push("takes");
+            let _ = std::fs::create_dir_all(&from);
+            from = files::free(&from, &files::safe_name(&stem), ".wav");
+        }
         std::thread::spawn(move || {
             use std::process::Command;
             let folder = what == Pick::Folder;
+            let save = matches!(what, Pick::Save(_));
             let mut z = Command::new("zenity");
             z.args(["--file-selection", "--title=Sue-No-Decks"]).arg(format!("--filename={}", from.display()));
-            if folder {
+            if save {
+                z.args(["--save", "--confirm-overwrite", "--title=Save as .wav, .mp3 or .flac"]);
+            } else if folder {
                 z.arg("--directory");
             } else {
                 z.arg("--file-filter=Audio | *.wav *.mp3 *.flac *.ogg *.m4a *.aac *.aif *.aiff *.WAV *.MP3 *.FLAC");
             }
             let mut k = Command::new("kdialog");
-            k.arg(if folder { "--getexistingdirectory" } else { "--getopenfilename" }).arg(&from);
+            k.arg(if folder {
+                "--getexistingdirectory"
+            } else if save {
+                "--getsavefilename"
+            } else {
+                "--getopenfilename"
+            })
+            .arg(&from);
             let out = z.output().or_else(|_| k.output());
             match out {
                 Ok(o) => {
@@ -1038,6 +1083,22 @@ impl App {
                 }
                 Err(_) => post(Event::Fault(Fault::deck("No file window here: install zenity, or drop the file on the deck"))),
             }
+        });
+    }
+
+    /// Write a deck to the file the person named. The ending of the name says what kind.
+    fn save_as(&mut self, d: usize, mut path: PathBuf) {
+        let end = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        if !["wav", "mp3", "flac"].contains(&end.as_str()) {
+            // Nobody was asked about this name, so it must not land on another file.
+            let stem = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            path = files::free(path.parent().unwrap_or(Path::new("/")), &stem, ".wav");
+        }
+        let (clip, version, post) = (self.decks[d].clip.clone(), self.decks[d].version, self.post.clone());
+        self.deck_says(format!("Saving {}", path.display()));
+        std::thread::spawn(move || {
+            let done = if matches!(end.as_str(), "mp3" | "flac") { convert(&clip, &path) } else { clip.save(&path) };
+            post(Event::Saved(d, version, done.map(|()| path)));
         });
     }
 
@@ -1151,7 +1212,7 @@ impl App {
                 self.say(Origin::Deck, Level::Good, format!("Kept {:.1} s as samples/{name}", part.seconds()));
                 self.look();
             }
-            Op::Save => self.keep(d),
+            Op::Save => self.pick(Pick::Save(d)),
             Op::Undo => {
                 let deck = &mut self.decks[d];
                 deck.clip = deck.undo.pop().ok_or_else(|| Fault::deck("Nothing to undo"))?;
@@ -1220,6 +1281,20 @@ impl App {
             Event::Fault(f) => self.fault(f),
             Event::Picked(_, None) => {}
             Event::Picked(Pick::Audio(d), Some(p)) => self.load(d, p),
+            Event::Picked(Pick::Save(d), Some(p)) => self.save_as(d, p),
+            Event::Saved(_, _, Err(f)) => self.fault(f),
+            Event::Saved(d, version, Ok(p)) => {
+                self.say(Origin::Deck, Level::Good, format!("Saved {}", p.display()));
+                let name = self.called(&p);
+                let k = &mut self.decks[d];
+                let whole = !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+                // An MP3 has lost a little, so the deck itself still counts as not saved.
+                if k.version == version && whole {
+                    (k.name, k.path) = (name, Some(p));
+                    self.touch();
+                }
+                self.look();
+            }
             Event::Picked(Pick::Folder, Some(p)) => {
                 self.folder = p;
                 self.begin();
@@ -1542,7 +1617,14 @@ impl App {
                 self.act(Act::ScoreStop);
                 return Ok("Stopped.".into());
             }
-            "save" => Op::Save,
+            // No window for Claude: it goes into the takes folder under the date.
+            "save" => {
+                if self.decks[d].clip.is_empty() {
+                    return Err(Fault::deck(format!("Deck {} is empty", ["A", "B"][d])));
+                }
+                self.keep(d);
+                return Ok(json!({ "deck": self.deck_status(d) }));
+            }
             "keep" => Op::Keep,
             "lay" => Op::Lay,
             "split_and_score" | "score" => {

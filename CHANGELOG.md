@@ -4,6 +4,12 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-26
+
+### Changed
+
+- SAVE AS, and Ctrl+S, open a save window where you give the file a name and a place. End the name in `.wav`, `.mp3` or `.flac`. Before, it went into `takes` under the date without asking.
+
 ## [0.4.0] - 2026-12-26
 
 The desk now starts from what you want to do, not from a wall of tools.
@@ -114,7 +120,8 @@ The first package with everything in 0.3.0, which was tagged but never published
 - Projects: a dotfile per folder, and a question when there isn't one. Window size remembered per screen.
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
-[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.1...v0.3.0
