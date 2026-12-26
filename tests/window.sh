@@ -8,7 +8,7 @@ deck=$(realpath "$1"); shots=${2:-}
 work=$(mktemp -d); mkdir -p "$work/My Song" "$work/run"; chmod 700 "$work/run"
 export DISPLAY=:97 XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_DATA_HOME=$work/data XDG_RUNTIME_DIR=$work/run
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
-"${XVFB:-Xvfb}" :97 -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 & screen=$!
+"${XVFB:-Xvfb}" :97 -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 & screen=$!
 pid=
 trap 'kill $pid $screen 2>/dev/null || true; wait 2>/dev/null; rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -21,6 +21,8 @@ say() { # a tool for Claude, then its arguments
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'
 }
+# Whether the file list shows a folder, by the end of its path.
+shows() { say deck_status | python3 -c 'import json,sys; sys.exit(not json.load(sys.stdin)["files"]["folder"].endswith(sys.argv[1]))' "$1"; }
 has() { say "$1" "$2" | grep -qF -- "$3"; }
 
 mkdir -p "$work/data/sue-no-decks/songs"
@@ -40,8 +42,8 @@ until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
 until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" || fail "the size was not written down"
 
 click 200 1000; xdotool type --delay 5 'Hold the line'; click 392 1163 # then the CHORUS key
-has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
-click 532 886; say deck_status | python3 -c 'import json,sys; assert json.load(sys.stdin)["tags"], "a style key did nothing"'
+until_ok has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
+click 532 886; until_ok has deck_status '{}' '"industrial"' || fail "a style key did nothing"
 ffmpeg -loglevel error -f lavfi -i 'sine=220:duration=3' -af volume=0.5 "$work/My Song/tone.mp3"
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' 'tone.mp3' || fail "the MP3 didn't load"
@@ -52,22 +54,28 @@ say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' '"seconds": 3.' || fail "the MP3 didn't load again"
 click 220 243; xdotool key i; click 610 243; xdotool key o k # a quarter and three quarters along
 until_ok ls "$work/My Song/samples/"*.wav || fail "KEEP CUT kept nothing: $(say deck_status | grep -A3 '"a"') $(say deck_console | tail -6)"
+until_ok ffprobe -v error "$work/My Song/samples/"*.wav || fail "the sample can't be read"
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/samples/"*.wav)
 python3 -c "import sys; sys.exit(not 1.2 < $long < 1.8)" || fail "the cut is $long s, not about half of 3"
 has deck_status '{}' '"seconds": 3.' || fail "keeping a cut changed the sound on the deck"
 # A folder that is double-clicked opens once: the sound beside the inner folder is then the second row.
 mkdir -p "$work/My Song/AA/inner"; cp "$work/My Song/tone.mp3" "$work/My Song/AA/second.mp3"
-click 935 199; sleep .4; click 1035 230; click 1035 230; sleep .4; click 1035 254; click 902 581
+click 935 199; until_ok shows '/My Song' || fail "PROJECT did nothing"
+sleep 2.5 # it looks for new files every so often
+xdotool mousemove 905 283 click --repeat 2 --delay 40 1; until_ok shows '/AA' || fail "a double-clicked folder went to $(say deck_status | grep '"folder"')"
+click 1035 254; until_ok has deck_status '{}' '"picked": "second.mp3"' || fail "the second row wasn't picked"
+click 902 581
 until_ok has deck_status '{}' 'second.mp3' || fail "a double-clicked folder didn't open just once"
-click 1001 199; click 1035 230; click 1035 230 # SAMPLES, then the first file twice
+click 1001 199; until_ok shows '/samples' || fail "SAMPLES did nothing"
+xdotool mousemove 905 283 click --repeat 2 --delay 40 1 # SAMPLES, then the first file twice
 until_ok has deck_status '{}' 'tone at 0m0' || fail "the sample didn't go from the list to the deck"
 say deck_audio '{"deck":"b","action":"lay","from":0.5}' | grep -q '"seconds": \(1.9\|2.[0-3]\)' || fail "overlay"
 has deck_library '{"search":"kept"}' '"hear": "HERE"' || fail "the library doesn't know what is on this computer"
 say deck_library '{"pick":"s-1","action":"deck_b"}' >/dev/null
 until_ok has deck_status '{}' 's-1.mp3' || fail "a library song didn't reach the deck"
 say deck_audio '{"deck":"b","action":"reverse"}' >/dev/null # left unsaved, for the end
-click 1739 198; sleep .2 # the first song in the list
-has deck_status '{}' 'Far Song' || fail "clicking a song didn't pick it"
+click 1739 198 # the first song in the list
+until_ok has deck_status '{}' 'Far Song' || fail "clicking a song didn't pick it"
 has deck_fire '{}' '[DECK]' || fail "it fired with nothing patched"
 has deck_tools '{}' 'Not signed in' || fail "it claims to have tools without a sign-in"
 sleep .3; shot 2-desk
@@ -76,7 +84,9 @@ w=$(xdotool search --name '^Sue-No-Decks$')
 # Minimised and brought back, or covered and uncovered, X forgets the picture and wants all of it.
 picture() { ffmpeg -loglevel error -f x11grab -draw_mouse 0 -video_size 1440x810 -i :97+240,135 -frames:v 1 -f md5 -; }
 same() { [ "$(picture)" = "$before" ]; }
-before=$(picture)
+# Take it once two in a row are the same, so nothing is still being drawn.
+settled() { before=$(picture); sleep .3; same; }
+until_ok settled || fail "the window never comes to rest"
 xdotool windowunmap --sync "$w"; sleep .3; ! same || fail "the window didn't hide, so this proves nothing"
 xdotool windowmap --sync "$w"; until_ok same || { shot 4-back; fail "it wasn't drawn again after being minimised"; }
 xdotool windowfocus "$w"
@@ -85,6 +95,8 @@ for s in "1300 740" "1100 700" "900 600"; do xdotool windowsize "$w" $s; sleep .
 until_ok grep -q 'width = 900' "$work/config/sue-no-decks/config.toml" || fail "the new size was not remembered"
 sleep .5; shot 3-small
 
+quiet() { local a; a=$(awk '{print $14+$15}' /proc/$pid/stat); sleep 1; [ "$(awk '{print $14+$15}' /proc/$pid/stat)" = "$a" ]; }
+until_ok quiet || true # let the last resize finish first
 a=$(awk '{print $14+$15}' /proc/$pid/stat); sleep 5; b=$(awk '{print $14+$15}' /proc/$pid/stat)
 echo "at rest: $((b - a)) hundredths of a second of processor in 5 s, $(awk '/VmRSS/{print int($2/1024)}' /proc/$pid/status) MB"
 [ $((b - a)) -le 5 ] || fail "it is busy while nothing happens"

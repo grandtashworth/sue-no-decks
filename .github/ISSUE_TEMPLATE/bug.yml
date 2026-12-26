@@ -1,0 +1,24 @@
+name: Something is broken
+description: The desk did something it shouldn't
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: console
+    attributes:
+      label: What the CONSOLE said
+      description: Copy the lines, with DECK, SUNO or LINE at the front. Take out anything private.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: sue-no-decks --version
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and desktop

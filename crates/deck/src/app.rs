@@ -1546,6 +1546,7 @@ impl App {
         let gauge = |g: Option<decks_core::limits::Gauge>| g.map(|g| g.used);
         json!({
             "project": self.project.as_ref().map(|p| &p.root),
+            "files": { "folder": self.files.dir, "picked": self.file().map(|f| &f.name) },
             "title": self.title.text, "script": self.script.text, "tags": self.tags, "style": self.style.text,
             "style_sent": self.style_text(),
             "decks": { "a": self.deck_status(0), "b": self.deck_status(1) },

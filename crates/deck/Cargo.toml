@@ -40,3 +40,6 @@ assets = [
     ["../../assets/fonts/OFL-*.txt", "usr/share/doc/sue-no-decks/", "644"],
     ["../../README.md", "usr/share/doc/sue-no-decks/", "644"],
 ]
+
+[lints]
+workspace = true

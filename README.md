@@ -1,5 +1,22 @@
 # Sue-No-Decks
 
+[![build](https://github.com/grandtashworth/sue-no-decks/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/grandtashworth/sue-no-decks/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/grandtashworth/sue-no-decks?color=35c46a)](https://github.com/grandtashworth/sue-no-decks/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/grandtashworth/sue-no-decks/total?color=35c46a)](https://github.com/grandtashworth/sue-no-decks/releases)
+[![licence](https://img.shields.io/badge/licence-GPL--3.0--only-blue)](LICENSE)
+[![last commit](https://img.shields.io/github/last-commit/grandtashworth/sue-no-decks)](https://github.com/grandtashworth/sue-no-decks/commits/main)
+
+[![Rust](https://img.shields.io/badge/Rust-1.92%2B%20%C2%B7%202024-b7410e?logo=rust)](Cargo.toml)
+![top language](https://img.shields.io/github/languages/top/grandtashworth/sue-no-decks?color=b7410e)
+![unsafe](https://img.shields.io/badge/unsafe-forbidden-35c46a)
+![Linux](https://img.shields.io/badge/Linux-x86--64-fcc624?logo=linux&logoColor=black)
+![GPU](https://img.shields.io/badge/GPU-not%20needed-35c46a)
+[![MCP](https://img.shields.io/badge/MCP-client%20%2B%20server-6e56cf)](https://modelcontextprotocol.io)
+[![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-d97757?logo=claude&logoColor=white)](#with-claude-code)
+[![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-local-005ced?logo=onnx)](#splitting-and-scores)
+[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-e05735)](CHANGELOG.md)
+[![SemVer](https://img.shields.io/badge/SemVer-2.0.0-3f4551?logo=semver)](https://semver.org)
+
 A one-window audio desk for [Suno](https://suno.com), in the style of a studio nobody has maintained for a while. Slice, splice, record and shape sound on your own machine for nothing, then send Suno exactly what you mean to, and see what it cost.
 
 ![The desk](docs/desk.png)
@@ -48,6 +65,35 @@ It runs on your processor, at low priority, and takes a while: on a busy four-co
 ## Credits
 
 Nothing that may cost credits is sent until you press **ARM**, then **SEND**. One shot per arming, and any change disarms it. Prices come from Suno's own list where it gives one. For the rest the desk reads your balance before and after, and keeps what it measured for next time in `~/.local/state/sue-no-decks/ledger.jsonl`. A call that is cut off is never sent again by itself, because it may have been paid for. If you send the same thing again, it carries the same key, and Suno charges once per key.
+
+## Under the hood
+
+Rust from the window to the Guitar Pro writer, with Bash and Python for the tests. No browser engine, no Electron, no graphics card.
+
+```mermaid
+flowchart LR
+  you([you]) --> deck
+  claude([Claude Code]) -- stdio MCP --> link
+  link -- Unix socket --> deck[deck<br/>window, drawing, sound]
+  deck --> core[core<br/>audio, projects, ledger]
+  deck --> suno[suno<br/>MCP client, OAuth]
+  deck -- its own process --> ear[ear<br/>splits and listens]
+  ear --> score[score<br/>gp5, MIDI, MusicXML]
+  suno -- HTTPS --> api[(api.suno.com)]
+```
+
+| Crate | Job | Built on |
+|---|---|---|
+| `deck` | the window, every pixel drawn on the processor | winit, softbuffer, tiny-skia, fontdue, cpal |
+| `core` | audio, projects, prices, ledger. No window, no network | symphonia, hound, serde |
+| `suno` | Suno's MCP server, OAuth sign-in with PKCE | ureq |
+| `link` | the MCP server Claude Code talks to | serde_json |
+| `ear` | HTDemucs and Basic Pitch, in a process of its own | ONNX Runtime |
+| `score` | bars, tab and three file formats, written from scratch | serde |
+
+- **Still means still.** Only what changed is redrawn, about 2 ms for a key press. At rest it uses no processor time and about 55 MB of memory.
+- **Tested through the real window.** On every push a robot mouse and keyboard work the desk on a virtual screen: load, cut, keep, overlay, minimise, resize, close. It fails if a graphics library is loaded, or if the desk is busy while nothing happens.
+- **Checked by ear, too.** `tests/ear.sh` has it listen to a song whose every note is known, and fails if it hears worse than before.
 
 ## Install
 

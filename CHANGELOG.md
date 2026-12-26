@@ -4,6 +4,16 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- `deck_status` tells Claude which folder the file list shows and what is picked in it.
+- Badges, a map of the code, and notes for contributors.
+
+### Changed
+
+- `unsafe` code is forbidden in every crate.
+- The window test waits for each step to show its result, so a slow machine can't fail it. On GitHub, lint, tests and window run side by side.
+
 ## [0.3.1] - 2026-12-26
 
 The first package with everything in 0.3.0, which was tagged but never published.
@@ -88,5 +98,9 @@ The first package with everything in 0.3.0, which was tagged but never published
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
 [Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/grandtashworth/sue-no-decks/releases/tag/v0.1.0

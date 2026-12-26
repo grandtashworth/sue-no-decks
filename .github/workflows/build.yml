@@ -13,7 +13,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: rust:1.92-trixie
@@ -24,18 +24,50 @@ jobs:
           path: |
             /usr/local/cargo/registry
             target
-          key: check-${{ hashFiles('Cargo.lock') }}
+          key: lint-${{ hashFiles('Cargo.lock') }}
       - run: |
           rustup component add clippy rustfmt
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            libasound2-dev xvfb xdotool ffmpeg python3 desktop-file-utils libx11-6 libxkbcommon0 \
-            libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 >/dev/null
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libasound2-dev desktop-file-utils >/dev/null
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
       - run: desktop-file-validate packaging/sue-no-decks.desktop
-      - run: cargo build --locked
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: rust:1.92-trixie
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/cargo/registry
+            target
+          key: test-${{ hashFiles('Cargo.lock') }}
+      - run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libasound2-dev >/dev/null
+      - run: cargo test --locked --workspace
+
+  window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: rust:1.92-trixie
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/cargo/registry
+            target
+          key: window-${{ hashFiles('Cargo.lock') }}
+      - run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            libasound2-dev xvfb xdotool ffmpeg python3 libx11-6 libxkbcommon0 \
+            libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 >/dev/null
+      - run: cargo build --locked -p sue-no-decks
       - run: tests/window.sh target/debug/sue-no-decks shots
         shell: bash
       - if: always()
@@ -47,7 +79,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: check
+    needs: [lint, test, window]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     # The oldest Debian whose glibc (2.38 or newer) ONNX Runtime links with.
