@@ -55,7 +55,7 @@ pub enum Look {
         dead: bool,
     },
     /// A song: title, facts, how it can be heard, picked, playing.
-    Row {
+    Song {
         title: String,
         facts: String,
         hear: &'static str,
@@ -67,6 +67,20 @@ pub enum Look {
         title: String,
         time: String,
         at: f32,
+    },
+    Pad(crate::bench_desk::Tile),
+    /// The name of a line of the song, and how loud it is now.
+    Lane {
+        name: &'static str,
+        quiet: bool,
+        level: u8,
+    },
+    Row(Box<crate::bench_desk::Row>),
+    Ruler {
+        span: usize,
+        head: u32,
+        text: String,
+        parts: Vec<(usize, String)>,
     },
     Note(Option<Note>),
     /// What to do now.
@@ -158,13 +172,15 @@ pub struct Desk {
     pub scale: f32,
     page: Page,
     peaks: RefCell<[(u64, usize, Vec<f32>); 2]>,
+    /// Each line of the song without the moving line on it, and what it was drawn from.
+    pub rows: RefCell<[Option<(crate::bench_desk::Row, Pixmap)>; decks_core::song::LANES.len()]>,
 }
 
 impl Desk {
     pub fn new(w: u32, h: u32, page: Page) -> Desk {
         let (wide, high) = if page == Page::Whole { (WIDE, HIGH) } else { (PAGE_WIDE, PAGE_HIGH) };
         let scale = (w as f32 / wide).min(h as f32 / high);
-        Desk { page, w: w as f32 / scale, h: h as f32 / scale, scale, peaks: RefCell::default() }
+        Desk { page, w: w as f32 / scale, h: h as f32 / scale, scale, peaks: RefCell::default(), rows: RefCell::default() }
     }
 
     /// Sound on this computer, words for Suno, and Suno itself.
@@ -276,6 +292,7 @@ impl Desk {
                 let words = top.left(top.w * 0.56);
                 vec![(style, "1  WHAT SHOULD IT SOUND LIKE?"), (words, "2  WHO WRITES THE WORDS?"), (top, "3  MAKE IT"), (all, "4  LISTEN")]
             }
+            Page::Build => vec![(all.top(h * 0.42), "1  PLAY THE PADS"), (all, "2  DRAG THEM DOWN HERE TO BUILD YOUR SONG")],
             Page::Songs => vec![(all.left(w * 0.68), "1  PICK A SONG"), (all, "2  WHAT DO YOU WANT TO DO?")],
             Page::Change => {
                 let songs = all.left(w * 0.52);
@@ -338,7 +355,7 @@ impl Desk {
                 for (i, (p, text, tag)) in CARDS.into_iter().enumerate() {
                     let title = PAGES.iter().find(|x| x.0 == p).map_or("", |x| x.1);
                     let look = Look::Card { title: title.into(), text: text.into(), tag: tag.into(), lit: false, dead: false };
-                    out.push(Widget { at: all.cell(i, 3, 2).inset(8.0), act: Act::Page(p), look });
+                    out.push(Widget { at: all.cell(i, 4, 2).inset(8.0), act: Act::Page(p), look });
                 }
             }
             Page::Make => {
@@ -362,6 +379,10 @@ impl Desk {
                 }
                 Self::make(app, at(2), "MAKE THE SONG", out);
                 self.songs(app, fonts, at(3), 0.0, out);
+            }
+            Page::Build => {
+                self.pads(app, at(0), out);
+                self.timeline(app, at(1), out);
             }
             Page::Songs => {
                 self.songs(app, fonts, at(0), 0.0, out);
@@ -390,12 +411,13 @@ impl Desk {
                     (Act::Take(Page::Change), "CHANGE IT", "Another style, longer, or mixed with another song.", false),
                     (Act::SongGet, "KEEP IT HERE", get, how == Some("HERE")),
                     (Act::Take(Page::Cut), "CUT IT UP", if web { need } else { "Puts it on deck A for cutting and remixing." }, web),
+                    (Act::Take(Page::Build), "CHOP IT INTO PADS", if web { need } else { "Cuts it on the beat, to build a new song from." }, web),
                     (Act::Take(Page::Notes), "GET ITS NOTES", if web { need } else { "Guitar tab, sheet music and MIDI." }, web),
                 ];
                 for (i, (act, title, text, dead)) in cards.into_iter().enumerate() {
                     let dead = dead || song.is_none();
                     out.push(Widget {
-                        at: r.cell(i, 1, 5).inset(4.0),
+                        at: r.cell(i, 1, 6).inset(4.0),
                         act,
                         look: Look::Card { title: title.into(), text: text.into(), tag: String::new(), lit: false, dead },
                     });
@@ -429,8 +451,10 @@ impl Desk {
                     on(0, "ERASE CUT", Op::Cut),
                     on(0, "KEEP CUT", Op::Keep),
                     on(1, "LAY OVER MIX", Op::Lay),
+                    on(0, "CUT TO A PAD", Op::ToPad),
+                    ("TO THE PADS", Act::Page(Page::Build)),
                 ];
-                Self::deck(app, 0, at(1), &a, 5, out);
+                Self::deck(app, 0, at(1), &a, 6, out);
                 let b = [
                     on(1, "PLAY", Op::Play),
                     on(1, "UNDO", Op::Undo),
@@ -724,10 +748,10 @@ impl Desk {
             let (label, lit, tone) = match op {
                 Op::Rec => (if rec.is_some() { "STOP REC" } else { label }, rec.is_some(), Tone::Red),
                 Op::Play => (if play.is_some() { "PAUSE" } else { label }, play.is_some(), Tone::Green),
-                Op::In | Op::Out | Op::PlayCut | Op::Keep | Op::Trim | Op::Cut => (label, false, Tone::Amber),
+                Op::In | Op::Out | Op::PlayCut | Op::Keep | Op::ToPad | Op::Trim | Op::Cut => (label, false, Tone::Amber),
                 _ => (label, false, Tone::Green),
             };
-            let dead = on == d && !cut && matches!(op, Op::PlayCut | Op::Keep | Op::Trim | Op::Cut);
+            let dead = on == d && !cut && matches!(op, Op::PlayCut | Op::Keep | Op::ToPad | Op::Trim | Op::Cut);
             out.push(key(at, act, label, lit, tone, dead));
         }
     }
@@ -778,7 +802,7 @@ impl Desk {
             let (act, look) = match f.all.get(from + i) {
                 Some(e) => {
                     let look =
-                        Look::Row { title: e.name.clone(), facts: e.size(), hear: e.label(), picked: f.picked == Some(from + i), playing: false };
+                        Look::Song { title: e.name.clone(), facts: e.size(), hear: e.label(), picked: f.picked == Some(from + i), playing: false };
                     (Act::File(from + i), look)
                 }
                 None => {
@@ -946,7 +970,7 @@ impl Desk {
             let (act, look) = match songs.get(from + i) {
                 Some(s) => {
                     let day = s.created_at.get(..10).unwrap_or("");
-                    let look = Look::Row {
+                    let look = Look::Song {
                         title: if s.title.is_empty() { "Untitled".into() } else { s.title.clone() },
                         facts: format!("{:<9}{:>6}  {day}", s.model, s.clock()),
                         hear: hear(app, s),
@@ -1143,7 +1167,7 @@ impl Desk {
         let r = w.at;
         match &w.look {
             Look::Key { label, tag, lit, tone, dead } => draw_key(p, r, label, tag, *lit, *tone, *dead),
-            Look::Row { title, facts, hear, picked, playing } => {
+            Look::Song { title, facts, hear, picked, playing } => {
                 p.fill(Rect { h: r.h - 1.0, ..r }, 2.0, if *picked { ink::LOW } else { ink::GLASS }, if *picked { 0.95 } else { 0.9 });
                 let base = r.y + r.h / 2.0 + 4.5;
                 let cw = p.fonts.advance(Face::Mono, 13.0 * self.scale) / self.scale;
@@ -1154,6 +1178,10 @@ impl Desk {
                 p.text(r.x + 54.0, base, Face::Mono, 13.0, 0.0, ink::TEXT, &cut(title, room));
                 p.text(r.x + r.w - 8.0 - facts_w, base, Face::Mono, 13.0, 0.0, if *picked { ink::TEXT } else { ink::DIM }, facts);
             }
+            Look::Pad(t) => self.draw_pad(p, r, t),
+            Look::Lane { name, quiet, level } => self.draw_lane(p, r, name, *quiet, *level),
+            Look::Row(w) => self.draw_row(app, p, r, w),
+            Look::Ruler { span, head, text, parts } => self.draw_ruler(p, r, *span, *head, text, parts),
             Look::Seek { title, time, at } => {
                 glass(p, r, false);
                 let cw = p.fonts.advance(Face::Mono, 13.0 * self.scale) / self.scale;
@@ -1472,12 +1500,12 @@ fn whole(d: usize) -> [(&'static str, Act); 20] {
     ]
 }
 
-fn key(at: Rect, act: Act, label: &str, lit: bool, tone: Tone, dead: bool) -> Widget {
+pub fn key(at: Rect, act: Act, label: &str, lit: bool, tone: Tone, dead: bool) -> Widget {
     Widget { at, act, look: Look::Key { label: label.to_uppercase(), tag: String::new(), lit, tone, dead } }
 }
 
 /// Dark glass sunk into the steel.
-fn glass(p: &mut Painter, r: Rect, lit: bool) {
+pub fn glass(p: &mut Painter, r: Rect, lit: bool) {
     p.fill(r, 4.0, ink::VOID, 1.0);
     p.shade(r.inset(1.5), 3.0, (5, 7, 7), (12, 17, 15));
     p.fill(Rect::new(r.x + 3.0, r.y + 1.5, r.w - 6.0, 3.0), 1.0, ink::VOID, 0.6);
@@ -1485,7 +1513,7 @@ fn glass(p: &mut Painter, r: Rect, lit: bool) {
 }
 
 /// Text that has to be cut says so.
-fn cut(text: &str, room: usize) -> String {
+pub fn cut(text: &str, room: usize) -> String {
     if text.chars().count() <= room { text.into() } else { text.chars().take(room.saturating_sub(2)).chain("..".chars()).collect() }
 }
 

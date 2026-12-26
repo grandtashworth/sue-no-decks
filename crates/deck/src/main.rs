@@ -1,6 +1,8 @@
 //! Sue-No-Decks: one window, everything on it. See `sue-no-decks --help`.
 
 mod app;
+mod bench;
+mod bench_desk;
 mod desk;
 mod ear;
 mod editor;
@@ -40,11 +42,13 @@ Sue-No-Decks: a one-window audio desk for Suno
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo] [--page 0-7]
+             [--size WxH] [--demo] [--page 0-8]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
 
+/// Between two pictures while something moves.
+const FRAME: Duration = Duration::from_millis(33);
 const SETTLE: Duration = Duration::from_millis(120);
 
 /// What is on the screen, kept so that only what changed is drawn.
@@ -100,6 +104,10 @@ enum Drag {
     /// Which deck, and where the mouse went down, on the desk and in the sound.
     Wave(usize, f32, usize),
     Knob(usize, f32, f32),
+    /// Which pad, and where the mouse went down.
+    Pad(usize, (f32, f32)),
+    /// Which block, how far into it the hand is, and whether it holds the edge.
+    Block(usize, f32, bool),
 }
 
 struct Shell {
@@ -248,6 +256,48 @@ impl Shell {
         (f64::from(t) * self.app.decks[d].clip.frames.len() as f64) as usize
     }
 
+    /// The line of the song under the mouse, and the beat. `strict` is false once a drag is going on,
+    /// when a hand that slips off the side still means the nearest place.
+    fn beat_at(&self, strict: bool) -> Option<(usize, f32)> {
+        let v = self.view.as_ref()?;
+        let rows = v.shown.iter().filter_map(|w| match w.act {
+            Act::Row(i) => Some((i, w.at)),
+            _ => None,
+        });
+        let (x, y) = self.mouse;
+        let (i, r) = rows.min_by(|a, b| {
+            let off = |r: &Rect| (y - r.y - r.h / 2.0).abs();
+            off(&a.1).total_cmp(&off(&b.1))
+        })?;
+        if (y - r.y - r.h / 2.0).abs() > r.h || (strict && !r.has(self.mouse)) {
+            return None;
+        }
+        Some((i, ((x - r.x) / r.w).clamp(0.0, 1.0) * self.app.bench.span() as f32))
+    }
+
+    /// Whole bars, or beats with SHIFT.
+    fn snap(&self, beat: f32) -> usize {
+        let step = if self.keys.shift_key() { 1.0 } else { 4.0 };
+        ((beat / step).round() * step).max(0.0) as usize
+    }
+
+    /// How near a block's edge the mouse has to be, in beats.
+    fn edge(&self) -> f32 {
+        let wide = self.view.as_ref().and_then(|v| v.shown.iter().find(|w| w.act == Act::Row(0))).map_or(1.0, |w| w.at.w);
+        12.0 / wide * self.app.bench.span() as f32
+    }
+
+    fn release(&mut self) {
+        let was = std::mem::replace(&mut self.drag, Drag::None);
+        if let Some(g) = self.app.bench.ghost.take() {
+            match was {
+                Drag::Pad(..) => self.app.drop_block(g, None),
+                Drag::Block(i, ..) => self.app.drop_block(g, Some(i)),
+                _ => {}
+            }
+        }
+    }
+
     fn press(&mut self) {
         let Some(w) = self.under() else {
             self.app.focus = None;
@@ -306,6 +356,35 @@ impl Shell {
                     self.app.act(Act::FileOpen);
                 }
             }
+            Act::Pad(i) => {
+                self.app.tap(i);
+                if self.app.bench.song.pad(i).is_some() {
+                    self.drag = Drag::Pad(i, self.mouse);
+                }
+            }
+            Act::Ruler => {
+                let t = ((self.mouse.0 - w.at.x) / w.at.w).clamp(0.0, 1.0);
+                let to = self.snap(t * self.app.bench.span() as f32);
+                self.app.go_to(to as f32);
+            }
+            Act::Row(lane) => {
+                let Some((_, beat)) = self.beat_at(true) else { return };
+                match self.app.bench.block(lane, beat, self.edge()) {
+                    Some((i, edge)) => {
+                        self.app.bench.picked = Some(i);
+                        self.app.bench.held = Some(self.app.bench.song.blocks[i].pad);
+                        self.drag = Drag::Block(i, beat - self.app.bench.song.blocks[i].at as f32, edge);
+                    }
+                    None => {
+                        self.app.bench.picked = None;
+                        let at = (beat / 4.0) as usize * 4;
+                        match self.app.bench.held.filter(|_| twice).and_then(|s| self.app.new_block(s, Some(lane), at)) {
+                            Some(b) => self.app.drop_block(b, None),
+                            None => self.app.go_to(at as f32),
+                        }
+                    }
+                }
+            }
             Act::Song(_) if twice => self.app.act(Act::SongPlay),
             Act::Seek => {
                 let t = ((self.mouse.0 - w.at.x - 8.0) / (w.at.w - 16.0).max(1.0)).clamp(0.0, 1.0);
@@ -339,6 +418,11 @@ impl Shell {
                     Some(Act::Focus(_)) => CursorIcon::Text,
                     Some(Act::Wave(_)) => CursorIcon::Crosshair,
                     Some(Act::Knob(_)) => CursorIcon::NsResize,
+                    Some(Act::Row(l)) => match self.beat_at(true).and_then(|(_, b)| self.app.bench.block(l, b, self.edge())) {
+                        Some((_, true)) => CursorIcon::EwResize,
+                        Some(_) => CursorIcon::Grab,
+                        None => CursorIcon::Crosshair,
+                    },
                     Some(Act::Console) | None => CursorIcon::Default,
                     Some(_) => CursorIcon::Pointer,
                 };
@@ -360,6 +444,30 @@ impl Shell {
                 }
                 self.drag = Drag::Wave(d, f32::MIN, from);
                 self.app.decks[d].mark = (from, self.frame_at(d));
+            }
+            Drag::Pad(i, from) => {
+                if (self.mouse.0 - from.0).abs() + (self.mouse.1 - from.1).abs() < 8.0 {
+                    return;
+                }
+                let new = self.beat_at(false).and_then(|(lane, b)| self.app.new_block(i, Some(lane), self.snap(b - 2.0)));
+                if new == self.app.bench.ghost {
+                    return;
+                }
+                self.app.bench.ghost = new;
+            }
+            Drag::Block(i, grab, edge) => {
+                let (Some((lane, beat)), Some(b)) = (self.beat_at(false), self.app.bench.song.blocks.get(i).copied()) else { return };
+                let new = if edge {
+                    let least = if self.keys.shift_key() { 1 } else { 4.min(b.beats) };
+                    decks_core::song::Block { beats: self.snap(beat).saturating_sub(b.at).max(least), ..b }
+                } else {
+                    decks_core::song::Block { lane, at: self.snap(beat - grab), ..b }
+                };
+                let new = Some(new).filter(|n| *n != b);
+                if new == self.app.bench.ghost {
+                    return;
+                }
+                self.app.bench.ghost = new;
             }
             Drag::Knob(k, y, start) => {
                 let fine = if self.keys.shift_key() { 800.0 } else { 160.0 };
@@ -437,6 +545,32 @@ impl Shell {
                     _ => {}
                 }
                 return;
+            }
+            if d == bench::SONG {
+                use bench::Make;
+                let make = match (key, letter.as_str()) {
+                    (Key::Named(NamedKey::Space), _) => Make::Play,
+                    (Key::Named(NamedKey::Enter), _) => Make::Add,
+                    (Key::Named(NamedKey::Delete | NamedKey::Backspace), _) => Make::Remove,
+                    (Key::Named(NamedKey::Home), _) => return self.app.go_to(0.0),
+                    (Key::Named(n @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)), _) => {
+                        let by = if *n == NamedKey::ArrowLeft { -4.0 } else { 4.0 };
+                        return self.app.go_to(self.app.beat() + by);
+                    }
+                    (_, "z") => Make::Undo,
+                    (_, "d") => Make::Copy,
+                    (_, "s") => Make::Save,
+                    (Key::Character(c), "") => {
+                        if let Some(i) = bench::KEYS.concat().find(&c.to_lowercase())
+                            && self.app.bench.song.pad(i).is_some()
+                        {
+                            self.app.tap(i);
+                        }
+                        return;
+                    }
+                    _ => return,
+                };
+                return self.app.make(make);
             }
             match (key, letter.as_str()) {
                 (Key::Named(NamedKey::Space), _) => self.app.act(Act::Deck(d, Op::Play)),
@@ -613,7 +747,7 @@ impl ApplicationHandler<Event> for Shell {
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 match state {
                     ElementState::Pressed => self.press(),
-                    ElementState::Released => self.drag = Drag::None,
+                    ElementState::Released => self.release(),
                 }
                 self.redraw();
             }
@@ -637,7 +771,9 @@ impl ApplicationHandler<Event> for Shell {
                     Some(Act::Wave(d) | Act::Deck(d, _)) => d,
                     _ => self.app.active.min(1),
                 };
-                if self.app.project.is_some() {
+                if self.app.project.is_some() && self.app.page == pages::Page::Build {
+                    self.app.fill_pads(p, false);
+                } else if self.app.project.is_some() {
                     self.app.load(d, p);
                 }
                 self.redraw();
@@ -653,7 +789,11 @@ impl ApplicationHandler<Event> for Shell {
             }
             return el.set_control_flow(ControlFlow::WaitUntil(t + SETTLE));
         }
-        let moving = self.app.player.is_some() || self.app.recorder.is_some();
+        let moving = self.app.moving();
+        // Drawing ends here again, so without this a moving picture would be drawn as fast as it can be.
+        if moving && let Some(t) = self.next.filter(|t| *t > Instant::now() && *t < Instant::now() + FRAME * 2) {
+            return el.set_control_flow(ControlFlow::WaitUntil(t));
+        }
         if self.app.project.is_some() {
             let wait = self.app.tick();
             // Finding nothing changed costs next to nothing, and then nothing is drawn.

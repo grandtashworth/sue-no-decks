@@ -4,8 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, SpreadMode, Stroke,
-    Transform,
+    Color, FillRule, GradientStop, LineCap, LinearGradient, Paint, PathBuilder, Pixmap, Point, RadialGradient, SpreadMode, Stroke, Transform,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,6 +21,11 @@ impl Rect {
     }
     pub fn has(&self, (x, y): (f32, f32)) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+    /// The part of this that is inside another.
+    pub fn within(&self, o: Rect) -> Rect {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        Rect::new(x, y, ((self.x + self.w).min(o.x + o.w) - x).max(0.1), ((self.y + self.h).min(o.y + o.h) - y).max(0.1))
     }
     pub fn inset(&self, d: f32) -> Rect {
         Rect::new(self.x + d, self.y + d, (self.w - 2.0 * d).max(0.0), (self.h - 2.0 * d).max(0.0))
@@ -300,7 +304,11 @@ impl<'a> Painter<'a> {
     }
 
     pub fn onto(self, frame: &mut Pixmap) {
-        let (x, y) = (self.origin.0 as i32, self.origin.1 as i32);
-        frame.draw_pixmap(x, y, self.pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        // It began as a piece of the housing, so nothing shines through and it can just be copied.
+        let (x, y) = (self.origin.0 as usize * 4, self.origin.1 as usize);
+        let (from, to) = (self.pix.width() as usize * 4, frame.width() as usize * 4);
+        for (a, b) in self.pix.data().chunks_exact(from).zip(frame.data_mut().chunks_exact_mut(to).skip(y)) {
+            b[x..x + from].copy_from_slice(a);
+        }
     }
 }

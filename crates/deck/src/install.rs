@@ -74,6 +74,12 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize) -> Result<(
         app.act(app::Act::Tag(0, 4));
         let t = std::time::Instant::now();
         let n = view.update(&app, &fonts).map_or(0, |c| c.len());
+        app.bench.at += 1.0;
+        view.update(&app, &fonts);
+        app.bench.at += 0.2;
+        let m = std::time::Instant::now();
+        view.update(&app, &fonts);
+        println!("the line moved: {:.2?}", m.elapsed());
         println!("one key pressed: {n} parts redrawn in {:.2?}", t.elapsed());
     }
     println!("housing {chrome:.1?}, everything {all:.1?}");
@@ -110,6 +116,18 @@ fn fill(app: &mut App) {
     }
     app.decks[0].mark = (6 * RATE as usize, 11 * RATE as usize);
     app.decks[0].at = 9 * RATE as usize;
+    let own = [("0:16 Cold Harbour", 8), ("0:48 Cold Harbour", 8), ("1:20 Cold Harbour", 8), ("foghorn", 4)];
+    for (i, (name, beats)) in own.into_iter().enumerate() {
+        app.bench.song.pads.push(decks_core::song::Pad { slot: 8 + i, name: name.into(), file: "none.wav".into(), beats, fits: true });
+    }
+    // The kit's own song, with one of the pieces over it.
+    let pads = std::mem::take(&mut app.bench.song.pads);
+    app.bench.song.surprise(4);
+    app.bench.song.pads = pads;
+    let (sounds, _) = app.bench.song.sounds(std::path::Path::new("/nonexistent"), None);
+    let song = app.bench.song.clone();
+    app.tuned(song, sounds, vec![]);
+    (app.bench.held, app.bench.picked, app.bench.at) = (Some(4), Some(2), 34.0);
     app.limits = Limits { five_hour: Some(Gauge { used: 41.0, resets_at: 0 }), week: Some(Gauge { used: 78.0, resets_at: 0 }) };
     app.ledger = Default::default();
     app.wire = app::Wire::On;

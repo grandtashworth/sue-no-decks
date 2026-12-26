@@ -1,15 +1,18 @@
 //! Everything the deck knows that needs neither a window nor a network.
 
 pub mod audio;
+pub mod beat;
 pub mod board;
 pub mod console;
 pub mod files;
+pub mod kit;
 pub mod ledger;
 pub mod library;
 pub mod limits;
 pub mod patch;
 pub mod price;
 pub mod project;
+pub mod song;
 
 pub use console::{Entry, Fault, Level, Origin};
 

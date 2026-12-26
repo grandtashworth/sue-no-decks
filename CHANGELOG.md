@@ -4,6 +4,29 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+Somewhere to put a song together, and to play.
+
+### Added
+
+- BUILD A SONG: 24 pads you play with the mouse or the keyboard, and a song below them made of coloured blocks. Drag a pad down to put it in, drag blocks to move them, drag their edge to make them longer. Everything lands on the beat.
+- SURPRISE ME lays out a whole song from your pads, with its parts named, and plays it. Every press gives another.
+- CHOP A SONG finds the beat of a song and puts up to 8 pieces of it on pads. Also from MY SONGS, and a marked cut goes on a pad with CUT TO A PAD.
+- Eight sounds to begin with: drums, bass, chords and a lead, made by the desk itself at the speed of your song.
+- Change the song while it plays and hear it at once. Pads play over it, light up when they sound, and every line has a meter and can be switched off.
+- `deck_build`, so Claude can lay out a song on the same page.
+
+### Changed
+
+- The start page has eight jobs, with the whole desk as one of them.
+
+### Fixed
+
+- PLAY starts at once. On many computers the rest of the song was converted to another rate first, which took seconds with a long one.
+- Playing and recording use a fraction of the processor they did: the window was drawn far more often than anyone can see.
+- If the sound system stops by itself, the desk goes on from the same place.
+
 ## [0.4.1] - 2026-12-26
 
 ### Changed
@@ -120,7 +143,8 @@ The first package with everything in 0.3.0, which was tagged but never published
 - Projects: a dotfile per folder, and a question when there isn't one. Window size remembered per screen.
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
-[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.0...v0.3.1

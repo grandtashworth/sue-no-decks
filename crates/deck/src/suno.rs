@@ -42,6 +42,8 @@ pub enum To {
     Play,
     Keep,
     Deck(usize),
+    /// Chopped, onto the pads.
+    Pads,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

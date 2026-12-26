@@ -7,6 +7,7 @@ set -euo pipefail
 deck=$(realpath "$1"); shots=${2:-}
 work=$(mktemp -d); mkdir -p "$work/My Song" "$work/run"; chmod 700 "$work/run"
 export DISPLAY=:97 XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_DATA_HOME=$work/data XDG_RUNTIME_DIR=$work/run
+export PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=nothing # never through your speakers
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 "${XVFB:-Xvfb}" :97 -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 & screen=$!
 pid=
@@ -50,14 +51,33 @@ until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" |
 until_ok has deck_status '{}' '"page": "start"' || fail "it doesn't begin at the start"
 until_ok has deck_status '{}' 'What do you want to do?' || fail "the first page doesn't ask"
 sleep .3; shot 0-start
-page 260 300; until_ok has deck_status '{}' '"page": "make"' || fail "the MAKE A SONG card did nothing"
+page 602 300; until_ok has deck_status '{}' '"page": "make"' || fail "the MAKE A SONG card did nothing"
 until_ok has deck_status '{}' 'Say what the song should sound like' || fail "it doesn't say what to do first"
 page 300 199; xdotool type --delay 5 'slow blues'; until_ok has deck_status '{}' '"style": "slow blues"' || fail "typing the sound did nothing"
 until_ok has deck_status '{}' 'Sign in to Suno' || fail "it doesn't go on to signing in"
 page 1000 216; until_ok has deck_status '{}' 'Write the words' || fail "I WRITE THEM doesn't ask for words"
-page 899 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
+page 976 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
 until_ok has deck_status '{}' 'Double-click a sound' || fail "an empty cutting page doesn't say how to begin"
-page 1493 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
+# Building a song: a pad dragged onto a line, moved, copied, made longer and taken back.
+drag() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) mousedown 1; sleep .1
+  xdotool mousemove $(( 240 + ($1 + $3) * 9 / 20 )) $(( 135 + ($2 + $4) * 9 / 20 )); sleep .1
+  xdotool mousemove $(( 240 + $3 * 9 / 10 )) $(( 135 + $4 * 9 / 10 )); sleep .1; xdotool mouseup 1; sleep .15; }
+song() { say deck_build | python3 -c 'import json,sys; s=json.load(sys.stdin); b=[(x["pad"],x["lane"],x["at"],x["beats"]) for x in s["blocks"]]; sys.exit(not eval(sys.argv[1]))' "$1"; }
+page 272 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
+until_ok song 'not s["getting_ready"] and len(s["pads"]) == 8' || fail "the pads never got their sounds: $(say deck_build)"
+sleep .3; shot 5-pads
+drag 102 232 330 553; until_ok song 'b == [(0, "DRUMS", 8, 16)]' || fail "a pad dragged onto a line: $(say deck_build)"
+drag 420 553 420 675; until_ok song 'b == [(0, "LEAD", 8, 16)]' || fail "a block dragged to another line: $(say deck_build)"
+xdotool key ctrl+d; until_ok song 'len(b) == 2 and b[1] == (0, "LEAD", 24, 16)' || fail "CTRL+D: $(say deck_build)"
+drag 1029 675 1390 675; until_ok song 'b[1] == (0, "LEAD", 24, 32)' || fail "a block's edge dragged to the right: $(say deck_build)"
+xdotool key Delete; until_ok song 'len(b) == 1' || fail "DELETE: $(say deck_build)"
+xdotool key ctrl+z; until_ok song 'len(b) == 2' || fail "CTRL+Z: $(say deck_build)"
+page 355 480; until_ok song 's["beats"] >= 112 and len(b) > 8' || fail "SURPRISE ME: $(say deck_build)"
+sleep .3; shot 6-song
+xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving the song: $(say deck_console | tail -4)"
+long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/my mix.mp3"); rm "$work/My Song/my mix.mp3"
+python3 -c "import sys; sys.exit(not 60 < $long < 110)" || fail "the saved song is $long s long"
+page 1504 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 
 click 207 1045; xdotool type --delay 5 'Hold the line'; click 406 1208 # then the CHORUS key
 until_ok has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
@@ -137,6 +157,7 @@ x.XSendEvent(d, ctypes.c_ulong(w), 0, 0, ctypes.byref(e)); x.XFlush(d)
 P
 until_ok bash -c "! kill -0 $pid" || fail "it didn't close"
 [ "$(ls "$work/My Song/takes" | wc -l)" -ge 1 ] || fail "unsaved edits were lost on closing"
+grep -q 'MAIN AGAIN' "$work/My Song/.sue-no-decks.toml" || fail "the song on the pads was lost on closing"
 grep -q 'Hold the line' "$work/My Song/.sue-no-decks.toml" || fail "the script was lost on closing"
 ! ls "$work/run" | grep -q sock || fail "it left its socket behind: $(ls "$work/run")"
 echo "window: ok"

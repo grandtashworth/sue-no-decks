@@ -2,6 +2,7 @@
 //! Shown while the mouse is over it, before anything is pressed.
 
 use crate::app::{Act, App, Field, KNOBS, Op, PLACES};
+use crate::bench::Make;
 use crate::pages::{CARDS, CHANGES, Page};
 use decks_core::files::Kind;
 use decks_core::price::{self, Kind as Cost};
@@ -43,11 +44,37 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Nothing | Act::Console | Act::UseFolder | Act::PickFolder | Act::Recent(_) => return None,
         Act::Page(p) => here(match p {
             Page::Start => "Back to the first page, with all the jobs on it.",
-            Page::Whole => "Every control there is, at once, with all of Suno's own tools.",
+            Page::Whole => "The decks and all of Suno's own tools at once. Pads and blocks are on BUILD A SONG.",
             p => CARDS.iter().find(|c| c.0 == p)?.1,
         }),
         Act::Take(Page::Change) => here("Takes this song to the page where you say what should be different."),
         Act::Take(Page::Cut) => here("Puts this song on deck A, ready for cutting."),
+        Act::Take(Page::Build) => here("Finds this song's beat, cuts it into pieces of two bars and puts up to 8 of them on pads."),
+        Act::Pad(i) => match app.bench.song.pad(i) {
+            Some(_) => here("Press to hear it, press again to stop. Drag it down to put it in the song. The letter on it works too."),
+            None => here("An empty pad. Press it to pick a song, which is cut on the beat and put on your pads."),
+        },
+        Act::Lane(_) => here("Turns this line off or on, to hear the song without it."),
+        Act::Row(_) => {
+            here("Drag a block to move it, or its right edge for longer or shorter. SHIFT gives finer steps. Double-click adds the last pad.")
+        }
+        Act::Ruler => here("Click to go to this place in the song. The numbers count bars."),
+        Act::Make(m) => here(match m {
+            Make::Play => "Plays the song from the line, or pauses it. You can go on changing it while it plays. The space bar does the same.",
+            Make::Start => "Plays the song from the beginning.",
+            Make::Surprise => "Lays out a whole song from your pads and plays it. Each press gives another one. UNDO brings back the last.",
+            Make::Add => "Puts the pad you pressed last into the song at the line. ENTER does the same.",
+            Make::Copy => "Puts another one of the picked block right after it. CTRL+D does the same.",
+            Make::Remove => "Takes the picked block out of the song. DELETE does the same.",
+            Make::Undo => "Takes back the last change to the song. CTRL+Z does the same.",
+            Make::Slower | Make::Faster => "The speed of the song. The pads follow it and keep their pitch.",
+            Make::Again => "Takes every block away. The pads stay, and UNDO brings the song back.",
+            Make::ToDeck => "Puts the finished song on deck B, for cutting, fading or sending to Suno.",
+            Make::Save => "Asks for a name and place. End the name in .wav, .mp3 or .flac. CTRL+S does the same.",
+            Make::Chop => "Pick a song. Its beat is found, and up to 8 pieces of two bars go on your pads. The song itself stays as it is.",
+            Make::Sound => "Pick a sound and put it on a pad as it is. Dropping a file here does the same.",
+            Make::Empty => "Takes the sound off the pad you pressed last, and its blocks out of the song. The file stays.",
+        }),
         Act::Take(_) => here("Puts this song on deck A, ready to be written down as notes."),
         Act::Sing(0) => here("You only say what the song should sound like and be about. Suno makes up the words and the title."),
         Act::Sing(1) => here("Suno sings what you write in the box."),
@@ -92,6 +119,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
                 "Plays deck {} from the line, and pauses there on a second press. Space does the same. Click the graph to move the line.",
                 ab(d)
             ),
+            Op::ToPad => "Puts a copy of the marked cut on a pad, to build a song with. It is kept in samples as well.".into(),
             Op::PlayCut => "Plays only the marked cut, to hear if it starts and ends well. Key P.".into(),
             Op::In => "Marks where the cut starts: here, at the line. Works while it plays. Key I.".into(),
             Op::Out => "Marks where the cut ends: here, at the line. Works while it plays. Key O.".into(),

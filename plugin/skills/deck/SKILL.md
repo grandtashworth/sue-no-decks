@@ -14,6 +14,10 @@ The desk is a window the person is looking at. Everything you do with the `deck_
 5. `deck_patch` puts the call on the patch bay. Plug in what is on the desk (`@script`, `@style`, `@title`, `@song`, `@deck-a`, `@file-a`), and leave `idempotency_key = "@new-key"` as it is, instead of repeating it. Read `will_send` in the answer: it is what Suno will really get.
 6. If it needs arming, tell the person in one sentence what will be sent and its price, and ask them to press ARM. Then `deck_fire`. One shot per arming, and any change disarms it.
 
+## Building a song
+
+`deck_build` works the BUILD A SONG page: pads on top, blocks on lines below, all of it free and local. Call it with nothing to read the pads first. When someone doesn't know where to start, use `surprise` and then change one thing at a time. `chop` turns one of their own songs into pads. The desk's own bass, chords and lead are in A minor; beside someone's own music use only its drums unless you know the key. Positions are in beats, 4 to a bar, and parts are usually 4 or 8 bars long.
+
 ## Samples, parts and scores
 
 - To build a remix, `keep` the good pieces with `deck_audio`, then `splice` or `lay` them onto deck B. Nothing changes the person's own files.

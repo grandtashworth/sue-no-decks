@@ -21,6 +21,10 @@ fn tools() -> Value {
             "action": { "type": "string", "enum": ["load", "save", "keep", "trim", "cut", "splice", "lay", "fade_in", "fade_out", "normalise", "reverse", "voice", "undo", "play", "stop", "split_and_score", "score"] },
             "path": { "type": "string", "description": "For load." }, "from": { "type": "number" }, "to": { "type": "number" },
             "voice": { "type": "object", "description": "low_cut Hz 0-400, gate 0-1, warmth dB -12-12, presence dB -12-12, squeeze 0-1, pitch semitones -12-12, gain dB -24-24" } } } },
+        { "name": "deck_build", "description": "Build a song from pads on the BUILD A SONG page. Free and local. The answer lists the pads (0-7 are the desk's own drums, bass, chords and lead in A minor; 8-23 are the person's), the blocks and the speed; call it with nothing to read them. `surprise` lays out a whole song and plays it. `chop` finds the beat of the song at `path` and puts pieces of two bars on pads; `add_sound` puts a file on one pad. `blocks` replaces the whole arrangement. The person can `undo` everything.",
+          "inputSchema": { "type": "object", "properties": { "action": { "type": "string", "enum": ["surprise", "play", "stop", "undo", "chop", "add_sound"] },
+            "path": { "type": "string" }, "bpm": { "type": "number", "description": "56-200" },
+            "blocks": { "type": "array", "items": { "type": "object", "required": ["pad", "at"], "properties": { "pad": { "type": "integer" }, "at": { "type": "integer", "description": "In beats from the start; a bar is 4." }, "beats": { "type": "integer", "description": "Longer than the pad's sound repeats it." }, "lane": { "type": "string", "enum": ["DRUMS", "BASS", "CHORDS", "LEAD", "SONG", "EXTRA"], "description": "Leave it out for the pad's own. Blocks on one lane never overlap: the later one wins." } } } } } } },
         { "name": "deck_tools", "description": "Suno's own tools for this account, exactly as Suno lists them, with parameters, whether each needs arming, and its price.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "One tool, with its full schema." } } }, "annotations": { "readOnlyHint": true } },
         { "name": "deck_library", "description": "The person's own Suno songs, catalogued on this computer, newest first. Free. `search` looks in title, style and model. `pick` puts a song in the player and behind the \"@song\" label. `action` plays it or puts it on a deck. `hear` says HERE (on this computer), FREE (downloaded before) or 1 DL (playing it here would use a download, which only the person can agree to; its url plays free in a browser).",
@@ -136,7 +140,7 @@ fn claude_is_told_whose_fault_it_was() {
     let mut p = PathBuf::from("/nonexistent");
     let mut ask = |v: Value| respond(&v, &mut p, "0");
     assert!(ask(json!({ "method": "notifications/initialized" })).is_none());
-    assert_eq!(ask(json!({ "id": 1, "method": "tools/list" })).unwrap()["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(ask(json!({ "id": 1, "method": "tools/list" })).unwrap()["result"]["tools"].as_array().unwrap().len(), 10);
     let r = ask(json!({ "id": 2, "method": "tools/call", "params": { "name": "deck_status" } })).unwrap();
     assert_eq!(r["result"]["isError"], true);
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().starts_with("[DECK]"));

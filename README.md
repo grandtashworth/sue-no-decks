@@ -29,6 +29,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 
 | Page | What you do there | Cost |
 |---|---|---|
+| **BUILD A SONG** | play sounds on pads, chop up your own songs, and put the pieces together on the beat | free |
 | **MAKE A SONG** | say what it should sound like, let Suno write the words or write your own, make it, listen | about 10 credits |
 | **MY SONGS** | look through and play your whole Suno library, and take a song to another page | free |
 | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
@@ -40,7 +41,17 @@ Each page is numbered in the order you work. The **NEXT** line along the top alw
 
 ![Making a song](docs/make.png)
 
-**WHOLE DESK** is everything at once, with every tool Suno gives your account:
+## Building a song
+
+![Building a song from pads](docs/build.png)
+
+1. **Play the pads**, with the mouse or the keys `1`-`8`, `Q`-`I` and `A`-`K`. Eight sounds are there from the start. CHOP A SONG finds the beat of one of your own and cuts it into more.
+2. **Drag the ones you like down** onto the lines. Blocks land on the beat, move when you drag them, and repeat when you pull their right edge.
+3. Not sure how a song goes? **SURPRISE ME** lays out a whole one from your pads, from INTRO to END. Change that instead of starting from nothing.
+
+You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z` takes back, and SAVE SONG AS makes a WAV, MP3 or FLAC. The sounds the desk makes itself are in A minor, so SURPRISE ME puts only its drums under your own pieces.
+
+**WHOLE DESK** is the decks and Suno at once, with every tool Suno gives your account:
 
 ![The whole desk](docs/desk.png)
 
@@ -66,7 +77,7 @@ Green is your own sound, on this computer: free, and nothing leaves it. Amber is
 | `LINE` | the connection: Suno never answered |
 | `CLAUDE` | Claude, working the desk |
 
-No page hides anything for good: all the pages are always one key away, and the whole desk has every control. Make the window bigger or smaller and everything scales with it.
+No page hides anything for good: all the pages are always one key away, and the whole desk has every control except the pads. Make the window bigger or smaller and everything scales with it.
 
 ## Splitting and scores
 

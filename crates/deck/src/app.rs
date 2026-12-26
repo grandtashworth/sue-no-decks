@@ -1,5 +1,6 @@
 //! What is on the desk, and what every control does. No drawing and no window here.
 
+use crate::bench::{Bench, Make, New, SONG};
 use crate::ear::{self, Said};
 use crate::editor::Editor;
 use crate::pages::{CHANGES, Change, Page, SING, Sing};
@@ -33,6 +34,10 @@ pub enum Event {
     /// A deck was saved: which, its version then, and where.
     Saved(usize, u64, Result<PathBuf, Fault>),
     Picked(Pick, Option<PathBuf>),
+    /// The pads' sounds, made for this song.
+    Sounds(decks_core::song::Song, decks_core::song::Sounds, Vec<Fault>),
+    /// New sounds for pads, and the speed of the song they came from.
+    Pads(Result<(Option<f32>, Vec<New>), Fault>),
     Fault(Fault),
 }
 
@@ -42,6 +47,9 @@ pub enum Pick {
     Folder,
     /// Where to save a deck, and under what name.
     Save(usize),
+    /// A song to cut into pads, or a sound for one.
+    Chop,
+    Pad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +82,8 @@ pub enum Op {
     Out,
     /// A copy of the cut, kept as a sample. The sound on the deck stays whole.
     Keep,
+    /// The same copy, put on a pad.
+    ToPad,
     PlayCut,
     FadeIn,
     FadeOut,
@@ -88,6 +98,12 @@ pub enum Act {
     Page(Page),
     /// Take the picked song to another page.
     Take(Page),
+    Make(Make),
+    Pad(usize),
+    /// A line of the song: its name, and the line itself.
+    Lane(usize),
+    Row(usize),
+    Ruler,
     Sing(usize),
     Change(usize),
     UseFolder,
@@ -240,6 +256,7 @@ pub struct App {
     pub other: Option<String>,
     pub patch: Editor,
     pub focus: Option<Field>,
+    pub bench: Bench,
     pub decks: [Deck; 2],
     pub active: usize,
     pub voice: Voice,
@@ -277,6 +294,8 @@ pub struct App {
     /// Songs being made, and when to look at them next.
     making: Vec<(String, Instant)>,
     looked: Instant,
+    /// When Claude's limits and the folder on show were last read.
+    read: Instant,
     /// The last call that got no answer: tool, arguments without the key, and the key.
     lost: Option<(String, Value, String)>,
     sent: Option<(String, Value, String)>,
@@ -288,7 +307,7 @@ pub struct App {
     waiting: Option<Sender<Value>>,
     jobs: Option<Sender<Job>>,
     socket: Option<PathBuf>,
-    post: Post,
+    pub(crate) post: Post,
 }
 
 /// MP3 and FLAC are made by ffmpeg, beside the target, and only moved there when whole.
@@ -337,6 +356,7 @@ impl App {
             other: None,
             patch: Editor::page(""),
             focus: None,
+            bench: Bench::default(),
             decks: Default::default(),
             active: 0,
             voice: Voice::default(),
@@ -367,6 +387,7 @@ impl App {
             hover: None,
             making: Vec::new(),
             looked: Instant::now(),
+            read: Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or_else(Instant::now),
             lost: None,
             sent: None,
             ledger: Ledger::load(),
@@ -419,6 +440,7 @@ impl App {
         self.script = Editor::page(&p.prefs.script);
         self.style = Editor::line(&p.prefs.style);
         self.wish = Editor::page(&p.prefs.wish);
+        self.bench.song = p.prefs.song.clone();
         self.sing = if p.prefs.script.trim().is_empty() { Sing::Suno } else { Sing::Mine };
         (self.voice, self.tags, self.channel) = (p.prefs.voice, p.prefs.tags.clone(), p.prefs.mic_channel);
         self.mics = sound::mics();
@@ -461,6 +483,7 @@ impl App {
         p.prefs.script = self.script.text.clone();
         p.prefs.style = self.style.text.clone();
         p.prefs.wish = self.wish.text.clone();
+        p.prefs.song = self.bench.song.clone();
         p.prefs.tags = self.tags.clone();
         p.prefs.voice = self.voice;
         p.prefs.mic = self.mics.get(self.mic).map(|m| m.id.clone()).unwrap_or_default();
@@ -497,9 +520,25 @@ impl App {
                 let cut = k.selection();
                 k.at = if !cut.is_empty() && p.end == cut.end { cut.start } else { 0 };
             }
-            if let Some(t) = &mut self.track {
-                t.at = 0;
+            match p.deck {
+                2 => self.track.iter_mut().for_each(|t| t.at = 0),
+                SONG => self.bench.at = 0.0,
+                _ => {}
             }
+        }
+        self.bench.finger.take_if(|p| p.done());
+        let mut stopped = None;
+        for p in [&mut self.player, &mut self.bench.finger] {
+            if p.as_mut().is_some_and(Player::stuck) {
+                match p.take().map(|p| p.again()) {
+                    Some(Ok(n)) => *p = Some(n),
+                    Some(Err(f)) => stopped = Some(f),
+                    None => {}
+                }
+            }
+        }
+        if let Some(f) = stopped {
+            self.fault(f);
         }
         // Songs take a minute or two to make, so look now and then, for ten minutes at most.
         self.making.retain(|m| m.1.elapsed() < Duration::from_secs(600));
@@ -511,11 +550,13 @@ impl App {
             self.stop_recording();
             self.fault(Fault::deck("The microphone stopped by itself"));
         }
-        self.look();
         if self.changed.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
             self.save();
         }
-        self.limits = Limits::load();
+        if self.read.elapsed() > Duration::from_secs(1) {
+            (self.limits, self.read) = (Limits::load(), Instant::now());
+            self.look();
+        }
         for (i, (name, g)) in [("5-hour", self.limits.five_hour), ("weekly", self.limits.week)].into_iter().enumerate() {
             let used = g.map_or(0.0, |g| g.used);
             let step = [75.0, 90.0, 100.0].iter().filter(|s| used >= **s).count() as u8;
@@ -524,8 +565,8 @@ impl App {
             }
             self.warned[i] = step;
         }
-        if self.player.is_some() || self.recorder.is_some() {
-            Duration::from_millis(33)
+        if self.moving() {
+            crate::FRAME
         } else if self.changed.is_some() {
             Duration::from_secs(1)
         } else if self.ear.is_some() {
@@ -535,6 +576,11 @@ impl App {
         } else {
             Duration::from_secs(10)
         }
+    }
+
+    /// Something is heard or recorded, so the picture has to keep up.
+    pub fn moving(&self) -> bool {
+        self.player.is_some() || self.recorder.is_some() || self.bench.finger.is_some()
     }
 
     pub fn style_text(&self) -> String {
@@ -568,6 +614,9 @@ impl App {
         match act {
             Act::Page(p) => self.turn(p),
             Act::Take(p) => self.take(p),
+            Act::Make(m) => self.make(m),
+            Act::Pad(i) => self.tap(i),
+            Act::Lane(i) => self.quiet(i),
             Act::Sing(i) => {
                 self.sing = SING[i].0;
                 self.armed = false;
@@ -773,7 +822,7 @@ impl App {
                     self.deck_says("Stopped listening");
                 }
             }
-            Act::Nothing | Act::Focus(_) | Act::Wave(_) | Act::Knob(_) | Act::Seek | Act::Console => {}
+            Act::Nothing | Act::Row(_) | Act::Ruler | Act::Focus(_) | Act::Wave(_) | Act::Knob(_) | Act::Seek | Act::Console => {}
         }
     }
 
@@ -914,7 +963,7 @@ impl App {
     }
 
     /// Get the picked song's sound, from here if it is here.
-    fn want(&mut self, to: To, confirm: bool) {
+    pub fn want(&mut self, to: To, confirm: bool) {
         let Some(id) = self.song.clone() else { return self.fault(Fault::deck("Pick a song in the list first")) };
         if self.library.is_here(&id) {
             return self.use_song(&id, to);
@@ -931,6 +980,7 @@ impl App {
         match to {
             To::Keep => {}
             To::Deck(d) => self.load(d, path),
+            To::Pads => self.fill_pads(path, true),
             To::Play => {
                 let (post, id) = (self.post.clone(), id.to_string());
                 std::thread::spawn(move || post(Event::Track(id, Clip::load(&path))));
@@ -1043,11 +1093,16 @@ impl App {
         Ok(())
     }
 
-    fn pick(&mut self, what: Pick) {
+    pub fn pick(&mut self, what: Pick) {
         let post = self.post.clone();
         let mut from = self.project.as_ref().map_or(&self.folder, |p| &p.root).join("");
         if let Pick::Save(d) = what {
-            let name = Path::new(&self.decks[d].name);
+            let name = match self.decks.get(d) {
+                Some(k) => k.name.clone(),
+                None if self.title.text.trim().is_empty() => "my song".into(),
+                None => self.title.text.trim().into(),
+            };
+            let name = Path::new(&name);
             let stem = if files::kind(name).is_some() { name.file_stem().unwrap_or_default().to_string_lossy() } else { name.to_string_lossy() };
             from.push("takes");
             let _ = std::fs::create_dir_all(&from);
@@ -1094,7 +1149,11 @@ impl App {
             let stem = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             path = files::free(path.parent().unwrap_or(Path::new("/")), &stem, ".wav");
         }
-        let (clip, version, post) = (self.decks[d].clip.clone(), self.decks[d].version, self.post.clone());
+        let (clip, version) = match self.decks.get(d) {
+            Some(k) => (k.clip.clone(), k.version),
+            None => (self.mix(), 0),
+        };
+        let post = self.post.clone();
         self.deck_says(format!("Saving {}", path.display()));
         std::thread::spawn(move || {
             let done = if matches!(end.as_str(), "mp3" | "flac") { convert(&clip, &path) } else { clip.save(&path) };
@@ -1103,12 +1162,20 @@ impl App {
     }
 
     /// A library song goes by its title. Anything else goes by its file name.
-    fn called(&self, path: &Path) -> String {
+    pub fn called(&self, path: &Path) -> String {
         let id = path.file_stem().unwrap_or_default().to_string_lossy();
         match self.library.get(&id) {
             Some(s) if self.library.file(&id) == path && !s.title.is_empty() => s.title.clone(),
             _ => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         }
+    }
+
+    /// Something made on another page.
+    pub fn put_on_deck(&mut self, d: usize, clip: Clip, name: &str) {
+        self.decks[d].change(clip);
+        (self.decks[d].mark, self.decks[d].at) = ((0, 0), 0);
+        self.decks[d].name = name.into();
+        self.edited();
     }
 
     pub fn load(&mut self, d: usize, path: PathBuf) {
@@ -1151,7 +1218,7 @@ impl App {
         let line = self.line(d);
         let playing = self.player.as_ref().is_some_and(|p| p.deck == d);
         // Marking and keeping go on while the tape runs. Everything else stops it where it is.
-        let goes_on = matches!(op, Op::In | Op::Out | Op::Keep | Op::All | Op::Save) && self.recorder.is_none();
+        let goes_on = matches!(op, Op::In | Op::Out | Op::Keep | Op::ToPad | Op::All | Op::Save) && self.recorder.is_none();
         if !goes_on
             && let Some(p) = self.player.take()
             && let Some(k) = self.decks.get_mut(p.deck)
@@ -1171,7 +1238,7 @@ impl App {
         if now.is_empty() && !matches!(op, Op::Load | Op::Rec | Op::Splice | Op::Lay | Op::Undo) {
             return Err(Fault::deck(format!("Deck {} is empty", ["A", "B"][d])));
         }
-        if sel.is_empty() && matches!(op, Op::Trim | Op::Cut | Op::Keep | Op::PlayCut) {
+        if sel.is_empty() && matches!(op, Op::Trim | Op::Cut | Op::Keep | Op::ToPad | Op::PlayCut) {
             return Err(Fault::deck("Mark a cut first: drag across the wave, or press CUT IN and CUT OUT as it plays"));
         }
         let mut clip = |f: &dyn Fn(&mut Clip)| {
@@ -1210,6 +1277,13 @@ impl App {
                 part.save(&path)?;
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 self.say(Origin::Deck, Level::Good, format!("Kept {:.1} s as samples/{name}", part.seconds()));
+                self.look();
+            }
+            Op::ToPad => {
+                let name = Path::new(&self.decks[d].name);
+                let stem = if files::kind(name).is_some() { name.file_stem().unwrap_or_default().to_string_lossy() } else { name.to_string_lossy() };
+                let stem = stem.into_owned();
+                self.clip_to_pad(&stem, &now.slice(sel.clone()));
                 self.look();
             }
             Op::Save => self.pick(Pick::Save(d)),
@@ -1268,7 +1342,7 @@ impl App {
                 });
             }
         }
-        if !matches!(op, Op::Load | Op::Rec | Op::Play | Op::PlayCut | Op::In | Op::Out | Op::Keep | Op::Save | Op::All | Op::Voice) {
+        if !matches!(op, Op::Load | Op::Rec | Op::Play | Op::PlayCut | Op::In | Op::Out | Op::Keep | Op::ToPad | Op::Save | Op::All | Op::Voice) {
             self.edited();
         }
         Ok(())
@@ -1282,11 +1356,17 @@ impl App {
             Event::Picked(_, None) => {}
             Event::Picked(Pick::Audio(d), Some(p)) => self.load(d, p),
             Event::Picked(Pick::Save(d), Some(p)) => self.save_as(d, p),
+            Event::Picked(w @ (Pick::Chop | Pick::Pad), Some(p)) => self.fill_pads(p, w == Pick::Chop),
+            Event::Sounds(song, sounds, faults) => self.tuned(song, sounds, faults),
+            Event::Pads(r) => {
+                self.new_pads(r);
+                self.look();
+            }
             Event::Saved(_, _, Err(f)) => self.fault(f),
             Event::Saved(d, version, Ok(p)) => {
                 self.say(Origin::Deck, Level::Good, format!("Saved {}", p.display()));
                 let name = self.called(&p);
-                let k = &mut self.decks[d];
+                let Some(k) = self.decks.get_mut(d) else { return self.look() };
                 let whole = !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
                 // An MP3 has lost a little, so the deck itself still counts as not saved.
                 if k.version == version && whole {
@@ -1510,7 +1590,7 @@ impl App {
     fn asked(&mut self, ask: &Value) -> Result<Option<Value>, Fault> {
         let text = |k: &str| ask[k].as_str();
         let verb = text("do").unwrap_or("");
-        if matches!(verb, "write" | "audio" | "patch" | "fire") {
+        if matches!(verb, "write" | "audio" | "build" | "patch" | "fire") {
             self.say(Origin::Claude, Level::Info, format!("{verb} {}", text("action").or(text("tool")).unwrap_or("")).trim_end());
         }
         Ok(Some(match verb {
@@ -1536,6 +1616,7 @@ impl App {
                 "Written on the deck.".into()
             }
             "audio" => self.claude_audio(ask)?,
+            "build" => self.claude_build(ask)?,
             "tools" => {
                 if self.wire != Wire::On {
                     return Err(Fault::deck("Not signed in to Suno. Ask the person to press SIGN IN on the deck"));

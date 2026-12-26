@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 pub enum Page {
     #[default]
     Start,
+    Build,
     Make,
     Songs,
     Change,
@@ -18,8 +19,9 @@ pub enum Page {
     Whole,
 }
 
-pub const PAGES: [(Page, &str); 8] = [
+pub const PAGES: [(Page, &str); 9] = [
     (Page::Start, "START"),
+    (Page::Build, "BUILD A SONG"),
     (Page::Make, "MAKE A SONG"),
     (Page::Songs, "MY SONGS"),
     (Page::Change, "CHANGE A SONG"),
@@ -30,13 +32,15 @@ pub const PAGES: [(Page, &str); 8] = [
 ];
 
 /// The start page: what each job is, in plain words, and what it costs.
-pub const CARDS: [(Page, &str, &str); 6] = [
+pub const CARDS: [(Page, &str, &str); 8] = [
+    (Page::Build, "Play sounds on pads, chop up your songs, and put the pieces together. It can start you off with a whole song.", "FREE"),
     (Page::Make, "Say what it should sound like and Suno makes it. You can write the words, or let Suno do it.", "ABOUT 10 CREDITS"),
     (Page::Songs, "Everything in your Suno account, to look through and listen to.", "FREE"),
     (Page::Change, "Pick one of your songs and say what should be different: slower, another singer, longer.", "ABOUT 10 CREDITS"),
     (Page::Cut, "Open any recording, cut out the bits you like and put them together. Your files stay as they are.", "FREE"),
     (Page::Notes, "Turn a recording into guitar tab, sheet music and MIDI, with every instrument on its own.", "FREE"),
     (Page::Voice, "Record yourself, clean it up, and teach Suno to sing with your voice.", "FREE TO RECORD"),
+    (Page::Whole, "Everything at once, with all of Suno's own tools. For when you know your way around.", "SEE EACH KEY"),
 ];
 
 /// Who writes the words of a new song.
@@ -72,7 +76,14 @@ impl App {
     pub fn turn(&mut self, page: Page) {
         // What was armed belongs to the page it was armed on.
         (self.page, self.armed, self.focus, self.hover) = (page, false, None, None);
-        self.active = if matches!(page, Page::Songs | Page::Change) { 2 } else { 0 };
+        self.active = match page {
+            Page::Songs | Page::Change => 2,
+            Page::Build => 3,
+            _ => 0,
+        };
+        if page == Page::Build {
+            self.tune();
+        }
     }
 
     /// `None` on pages that send nothing to Suno by themselves.
@@ -183,6 +194,22 @@ impl App {
         match self.page {
             Page::Start => say(0, "What do you want to do? Press one."),
             Page::Whole => say(0, "Everything at once. The keys above show one job at a time."),
+            Page::Build => {
+                let b = &self.bench;
+                if b.chopping {
+                    say(1, "Finding the beat and cutting it up. The pieces land on the pads.")
+                } else if b.ghost.is_some() {
+                    say(2, "Let go where you want it.")
+                } else if self.running() {
+                    say(2, "It's playing. Move blocks, press pads and switch lines off while you listen.")
+                } else if b.song.blocks.is_empty() && b.held.is_none() {
+                    say(1, "Press a pad to hear it. CHOP A SONG turns one of yours into pads. Or press SURPRISE ME.")
+                } else if b.song.blocks.is_empty() {
+                    say(2, "Like it? Drag that pad down onto a line. Or press SURPRISE ME to get a whole song.")
+                } else {
+                    say(2, "PLAY SONG to hear it. Drag blocks to move them, and drag their right edge to make them longer.")
+                }
+            }
             Page::Make | Page::Change | Page::Voice => {
                 if self.page == Page::Voice && empty(0) {
                     return say(1, "Press REC MIC and sing or talk for half a minute.");
@@ -209,7 +236,7 @@ impl App {
                 } else if empty(1) {
                     say(2, "HEAR CUT to check it. Then ADD TO MIX to put it in your mix, or KEEP CUT to save it for later.")
                 } else {
-                    say(3, "PLAY your mix. Click in its graph to choose where the next cut goes. SAVE when you like it.")
+                    say(3, "PLAY your mix. Click in its graph to choose where the next cut goes. SAVE AS when you like it.")
                 }
             }
             Page::Notes => match &self.ear {
@@ -232,8 +259,10 @@ impl App {
 
     /// Take the picked song to another page.
     pub fn take(&mut self, page: Page) {
-        if page != Page::Change {
-            self.act(Act::SongDeck(0));
+        match page {
+            Page::Change => {}
+            Page::Build => self.want(crate::suno::To::Pads, false),
+            _ => self.act(Act::SongDeck(0)),
         }
         self.turn(page);
     }

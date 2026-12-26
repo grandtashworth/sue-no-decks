@@ -9,12 +9,22 @@ use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub struct Player {
     pub deck: usize,
     pub end: usize,
     pos: Arc<AtomicUsize>,
     lost: Arc<AtomicBool>,
+    /// What is playing, and where it ends. It can be changed as it plays.
+    tape: Arc<Mutex<(Arc<Clip>, usize)>>,
+    /// The sound card runs at the desk's own rate.
+    direct: bool,
+    /// The version before this one. Letting go of a whole song takes long enough to be heard, so it
+    /// must never be the sound card's thread that does it.
+    old: Option<Arc<Clip>>,
+    /// Where it was when last looked at, and since when.
+    seen: (usize, Instant),
     _stream: cpal::Stream,
 }
 
@@ -23,6 +33,16 @@ impl Player {
         let device = cpal::default_host().default_output_device().ok_or_else(|| Fault::deck("No speakers or headphones found"))?;
         let bad = |e: &dyn std::fmt::Display| Fault::deck(format!("Can't play: {e}"));
         let config = device.default_output_config().map_err(|e| bad(&e))?;
+        // The rate offered first is often 44100, even where the desk's own works just as well.
+        // At any other rate the whole sound has to be converted before the first of it is heard.
+        let own = device.supported_output_configs().ok().and_then(|mut all| {
+            all.find(|c| {
+                c.channels() == config.channels()
+                    && c.sample_format() == cpal::SampleFormat::F32
+                    && (c.min_sample_rate().0..=c.max_sample_rate().0).contains(&RATE)
+            })
+        });
+        let config = own.map_or(config, |c| c.with_sample_rate(cpal::SampleRate(RATE)));
         let (rate, ch) = (config.sample_rate().0, usize::from(config.channels()));
         // At the desk's own rate nothing is copied, so playing starts at once from anywhere.
         let (part, first, last) = if rate == RATE {
@@ -33,14 +53,21 @@ impl Player {
             (Arc::new(Clip { frames }), 0, n)
         };
         let (pos, lost) = (Arc::new(AtomicUsize::new(from)), Arc::new(AtomicBool::new(false)));
-        let (p, l) = (pos.clone(), lost.clone());
+        let tape = Arc::new(Mutex::new((part, last)));
+        let (p, l, t) = (pos.clone(), lost.clone(), tape.clone());
+        let mut now = (Arc::new(Clip::default()), 0);
         let mut i = 0usize;
         let wanted = cpal::StreamConfig { channels: ch as u16, sample_rate: cpal::SampleRate(rate), buffer_size: cpal::BufferSize::Default };
         let stream = device.build_output_stream(
             &wanted,
             move |out: &mut [f32], _| {
+                // Never wait here: if it is being changed this moment, the old one does once more.
+                if let Ok(t) = t.try_lock() {
+                    now.clone_from(&t);
+                }
+                let (part, last) = &now;
                 for o in out.chunks_mut(ch) {
-                    let f = part.frames[..last].get(first + i).copied().unwrap_or_default();
+                    let f = part.frames[..*last].get(first + i).copied().unwrap_or_default();
                     o.fill(0.0);
                     if ch == 1 {
                         o[0] = (f[0] + f[1]) / 2.0
@@ -56,7 +83,35 @@ impl Player {
         );
         let stream = stream.map_err(|e| bad(&e))?;
         stream.play().map_err(|e| bad(&e))?;
-        Ok(Player { deck, end, pos, lost, _stream: stream })
+        Ok(Player { deck, end, pos, lost, tape, direct: rate == RATE, old: None, seen: (from, Instant::now()), _stream: stream })
+    }
+
+    /// Go on in the same place in another version of the sound. False if it has to be started again.
+    pub fn swap(&mut self, clip: &Arc<Clip>) -> bool {
+        let Ok(mut t) = self.tape.lock() else { return false };
+        if self.direct {
+            self.end = clip.frames.len();
+            let was = std::mem::replace(&mut *t, (clip.clone(), self.end));
+            drop(t);
+            self.old = Some(was.0);
+        }
+        self.direct
+    }
+
+    /// The sound card has asked for nothing for a while. After it was once kept waiting, some sound
+    /// servers never go on by themselves.
+    pub fn stuck(&mut self) -> bool {
+        let at = self.at();
+        if at != self.seen.0 {
+            self.seen = (at, Instant::now());
+        }
+        !self.done() && self.seen.1.elapsed() > Duration::from_millis(400)
+    }
+
+    /// Start again from where it stopped.
+    pub fn again(&self) -> Result<Player, Fault> {
+        let clip = if self.direct { self.tape.lock().map(|t| t.0.clone()).ok() } else { None };
+        Player::start(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, self.at(), self.end)
     }
 
     pub fn at(&self) -> usize {
@@ -214,7 +269,6 @@ impl Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn one_channel_is_picked_from_many() {
@@ -277,5 +331,18 @@ mod tests {
         assert!(p.at() > 0 && !p.done());
         std::thread::sleep(Duration::from_millis(900));
         assert!(p.done());
+
+        // A longer version put in while it plays goes on from the same place, to its own end.
+        let mut p = Player::start(0, &Arc::new(quiet.clone()), 0, quiet.frames.len()).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        // Whole songs, because letting go of one of those once kept the sound card waiting.
+        let (was, start) = (p.at(), Instant::now());
+        for i in 0..6 {
+            assert!(p.swap(&Arc::new(Clip { frames: vec![[i as f32 * 1e-9; 2]; RATE as usize * 100] })), "it isn't playing at the desk's own rate");
+            std::thread::sleep(Duration::from_millis(400));
+            assert!(!p.stuck(), "it stopped after change {i}");
+        }
+        let (ran, went) = (start.elapsed().as_secs_f32(), (p.at() - was) as f32 / RATE as f32);
+        assert!((went / ran - 1.0).abs() < 0.15, "{went} s of sound in {ran} s");
     }
 }

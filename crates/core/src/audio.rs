@@ -157,6 +157,16 @@ impl Clip {
         self.frames[r].reverse();
     }
 
+    /// The same sound at the same pitch, exactly this many frames long.
+    pub fn stretch_to(&self, frames: usize) -> Clip {
+        let n = self.frames.len();
+        // Less than a hundredth of a second apart is only cut or filled up.
+        let mut out =
+            if n == 0 || n.abs_diff(frames) < RATE as usize / 100 { self.frames.clone() } else { stretch(&self.frames, frames as f64 / n as f64) };
+        out.resize(frames, [0.0; 2]);
+        Clip { frames: out }
+    }
+
     /// The highest point in each of `n` equal parts, for drawing.
     pub fn peaks(&self, n: usize) -> Vec<f32> {
         let len = self.frames.len();
@@ -205,9 +215,16 @@ pub fn resample(src: &[Frame], step: f64) -> Vec<Frame> {
         .collect()
 }
 
-/// Change pitch and keep the length: stretch by overlapping matched slices, then resample back.
+/// Change pitch and keep the length: stretch, then resample back.
 fn shift_pitch(src: &[Frame], semitones: f32) -> Vec<Frame> {
     let ratio = 2f64.powf(f64::from(semitones) / 12.0);
+    let mut back = resample(&stretch(src, ratio), ratio);
+    back.resize(src.len(), [0.0; 2]);
+    back
+}
+
+/// Change the length and keep the pitch, by overlapping slices that match.
+fn stretch(src: &[Frame], ratio: f64) -> Vec<Frame> {
     const WIN: usize = 2048;
     const HOP: usize = WIN / 2;
     const SEEK: isize = 480;
@@ -252,9 +269,7 @@ fn shift_pitch(src: &[Frame], semitones: f32) -> Vec<Frame> {
         at += HOP;
     }
     out.truncate(want);
-    let mut back = resample(&out, ratio);
-    back.resize(src.len(), [0.0; 2]);
-    back
+    out
 }
 
 /// The voice rack. Everything at rest leaves the sound alone.

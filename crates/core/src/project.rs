@@ -49,6 +49,8 @@ pub struct Prefs {
     pub deck_b: Option<PathBuf>,
     pub window: Option<Window>,
     pub voice: Voice,
+    /// The song being built.
+    pub song: crate::song::Song,
 }
 
 #[derive(Clone, Debug)]

@@ -27,6 +27,7 @@ crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML. No audio, no 
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
 crates/link   Claude's way in: a socket per project, and the stdio MCP server
 crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs, and what to do next), desk.rs (layout, drawing),
+              bench.rs (building a song from pads), bench_desk.rs (what that looks like),
               paint.rs, editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
 plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
 ```
@@ -45,8 +46,9 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Look at the board with all the real tools on it** (`--snapshot --demo` has them), never with a few placeholders.
 - **Never invent Suno's abilities.** Tools and parameters come from `tools/list` at sign-in. Before that the board shows what Suno's help page lists, unlit.
 - **Start from the job, not the tool.** `pages.rs` has a page per job; a page shows only what the job needs, numbered in order, in words someone new to Suno understands. `App::next` must always say what to do now.
-- **Nothing lost.** Every page is one key away and every control is on the whole desk. No menus, no folding.
+- **Nothing lost.** Every page is one key away and every control is on the whole desk, except the pads and blocks of BUILD A SONG. No menus, no folding.
 - A page's call to Suno is built by `App::recipe` and shown by `App::told`. Arming always takes the page's own recipe, and turning the page disarms.
+- **Building a song never waits.** The pads' sounds are made on a thread, and an edit while it plays goes on from the same place. Sounds have their own colours, never red, amber or the desk's green.
 - **A person's files are never changed.** Edits, samples and parts are new files; `files::free` finds a name.
 - **Scores are drafts, and say so.** After a change to the listening, run `tests/ear.sh`: it fails if it gets worse.
 - Guitar Pro 5 has no public description. After a change to `gp5.rs`, read a file back with `tests/ReadTab.java`, which uses TuxGuitar's own reader.
