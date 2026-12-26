@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod board;
 pub mod console;
+pub mod files;
 pub mod ledger;
 pub mod library;
 pub mod limits;

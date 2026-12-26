@@ -2,6 +2,7 @@
 
 mod app;
 mod desk;
+mod ear;
 mod editor;
 mod explain;
 mod install;
@@ -94,7 +95,8 @@ impl View {
 enum Drag {
     None,
     Text(Field),
-    Wave(usize),
+    /// Which deck, and where the mouse went down, on the desk and in the sound.
+    Wave(usize, f32, usize),
     Knob(usize, f32, f32),
 }
 
@@ -107,7 +109,7 @@ struct Shell {
     mouse: (f32, f32),
     keys: ModifiersState,
     drag: Drag,
-    clicked: Option<(Instant, Act)>,
+    clicked: Option<(Instant, Act, (f32, f32))>,
     clipboard: Option<arboard::Clipboard>,
     launched: bool,
     /// When the window last changed size, until the desk has been redrawn for it.
@@ -243,8 +245,10 @@ impl Shell {
             return;
         };
         let now = Instant::now();
-        let twice = self.clicked.is_some_and(|(t, a)| a == w.act && now - t < Duration::from_millis(350));
-        self.clicked = Some((now, w.act));
+        // Twice in one place. Two quick clicks along a wave are two clicks.
+        let near = |p: (f32, f32)| (p.0 - self.mouse.0).abs() < 5.0 && (p.1 - self.mouse.1).abs() < 5.0;
+        let twice = self.clicked.is_some_and(|(t, a, p)| a == w.act && near(p) && now - t < Duration::from_millis(350));
+        self.clicked = Some((now, w.act, self.mouse));
         if !matches!(w.act, Act::Focus(_) | Act::Console) {
             self.app.focus = None;
         }
@@ -267,18 +271,16 @@ impl Shell {
             Act::Wave(d) => {
                 let at = self.frame_at(d);
                 self.app.active = d;
-                let m = &mut self.app.decks[d].mark;
-                *m = if twice {
-                    (0, usize::MAX)
-                } else if self.keys.shift_key() {
-                    (m.0, at)
-                } else {
-                    (at, at)
-                };
                 if twice {
-                    m.1 = self.app.decks[d].clip.frames.len();
+                    self.app.act(Act::Deck(d, Op::All));
                 } else {
-                    self.drag = Drag::Wave(d);
+                    if self.keys.shift_key() {
+                        let cut = self.app.decks[d].selection();
+                        let from = if cut.is_empty() { self.app.line(d) } else { cut.start };
+                        self.app.decks[d].mark = (from, at);
+                    }
+                    self.app.seek(d, at);
+                    self.drag = Drag::Wave(d, self.mouse.0, at);
                 }
             }
             Act::Knob(k) => {
@@ -286,6 +288,13 @@ impl Shell {
                     self.turn(k, None);
                 } else {
                     self.drag = Drag::Knob(k, self.mouse.1, *(KNOBS[k].get)(&mut self.app.voice));
+                }
+            }
+            // The first click on a folder has opened it already. The second must not go into
+            // whatever is now under the mouse.
+            Act::File(i) if twice => {
+                if self.app.files.picked == Some(i) {
+                    self.app.act(Act::FileOpen);
                 }
             }
             Act::Song(_) if twice => self.app.act(Act::SongPlay),
@@ -335,7 +344,14 @@ impl Shell {
                     self.reveal(f);
                 }
             }
-            Drag::Wave(d) => self.app.decks[d].mark.1 = self.frame_at(d),
+            Drag::Wave(d, x, from) => {
+                // A click that shakes a little is still a click.
+                if (self.mouse.0 - x).abs() < 3.0 {
+                    return;
+                }
+                self.drag = Drag::Wave(d, f32::MIN, from);
+                self.app.decks[d].mark = (from, self.frame_at(d));
+            }
             Drag::Knob(k, y, start) => {
                 let fine = if self.keys.shift_key() { 800.0 } else { 160.0 };
                 let to = start + (y - self.mouse.1) / fine * (KNOBS[k].high - KNOBS[k].low);
@@ -360,6 +376,10 @@ impl Shell {
             Act::Console => {
                 let all = self.app.console.iter().map(|e| 1 + e.text.len() / 60).sum::<usize>();
                 self.app.console_back = step(self.app.console_back, -lines * 3.0).min(all.saturating_sub(5));
+            }
+            Act::File(_) => {
+                let most = self.app.files.all.len().saturating_sub(1);
+                self.app.files.scroll = step(self.app.files.scroll, lines * 3.0).min(most);
             }
             Act::Song(_) => {
                 let most = self.app.songs().len().saturating_sub(1);
@@ -413,6 +433,20 @@ impl Shell {
                 (Key::Named(NamedKey::Space), _) => self.app.act(Act::Deck(d, Op::Play)),
                 (Key::Named(NamedKey::Delete), _) => self.app.act(Act::Deck(d, Op::Cut)),
                 (_, "z") => self.app.act(Act::Deck(d, Op::Undo)),
+                (Key::Named(n @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)), _) => {
+                    let by = decks_core::audio::RATE as usize * if shift { 10 } else { 2 };
+                    let at = self.app.line(d);
+                    let to = if *n == NamedKey::ArrowLeft { at.saturating_sub(by) } else { at + by };
+                    self.app.seek(d, to.min(self.app.decks[d].clip.frames.len()));
+                }
+                (Key::Named(NamedKey::Home), _) => self.app.seek(d, 0),
+                (Key::Character(c), "") => match c.to_lowercase().as_str() {
+                    "i" => self.app.act(Act::Deck(d, Op::In)),
+                    "o" => self.app.act(Act::Deck(d, Op::Out)),
+                    "k" => self.app.act(Act::Deck(d, Op::Keep)),
+                    "p" => self.app.act(Act::Deck(d, Op::PlayCut)),
+                    _ => {}
+                },
                 (_, "a") => self.app.act(Act::Deck(d, Op::All)),
                 (_, "s") => self.app.act(Act::Deck(d, Op::Save)),
                 _ => {}

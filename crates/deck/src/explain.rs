@@ -1,8 +1,9 @@
 //! One plain sentence for every control: where it works, what it costs, what it does.
 //! Shown while the mouse is over it, before anything is pressed.
 
-use crate::app::{Act, App, Field, KNOBS, Op};
-use decks_core::price::{self, Kind};
+use crate::app::{Act, App, Field, KNOBS, Op, PLACES};
+use decks_core::files::Kind;
+use decks_core::price::{self, Kind as Cost};
 use decks_core::{board, library::Song};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +53,10 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         }),
         Act::Section(i) => here(format!("Puts a [{}] mark into the script where the cursor is.", board::SECTIONS[i])),
         Act::Tag(b, i) => here(format!("Adds or removes \"{}\" in the style. Suno reads it as a plain word.", board::BANKS[b].words[i])),
-        Act::Wave(d) => here(format!("Deck {}. Drag to select a part, double-click for all of it. You can also drop a sound file here.", ab(d))),
+        Act::Wave(d) => here(format!(
+            "Deck {}. Click to move the line and play from there. Drag to mark a cut. Left and right move two seconds. You can also drop a sound file here.",
+            ab(d)
+        )),
         Act::Deck(d, op) => here(match op {
             Op::Load => format!("Choose a sound file from this computer for deck {}.", ab(d)),
             Op::Rec if app.recorder.is_some() => "Stops recording and saves the take.".into(),
@@ -67,14 +71,22 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
                 }
                 None => "Would record a microphone, but none is found. Press INPUT to look again.".into(),
             },
-            Op::Play => format!("Plays deck {}: the selected part, or all of it. Space does the same.", ab(d)),
+            Op::Play => format!(
+                "Plays deck {} from the line, and pauses there on a second press. Space does the same. Click the graph to move the line.",
+                ab(d)
+            ),
+            Op::PlayCut => "Plays only the marked cut, to hear if it starts and ends well. Key P.".into(),
+            Op::In => "Marks where the cut starts: here, at the line. Works while it plays. Key I.".into(),
+            Op::Out => "Marks where the cut ends: here, at the line. Works while it plays. Key O.".into(),
+            Op::Keep => "Copies the marked cut into the project's samples folder. The sound on the deck stays whole. Key K.".into(),
+            Op::Lay => format!("Puts deck {}'s cut, or all of it, over this deck at the line, so both play together.", ab(1 - d)),
             Op::Save => format!("Saves deck {} as a WAV in the project's takes folder.", ab(d)),
             Op::Undo => "Takes back the last change to this deck.".into(),
-            Op::All => "Selects the whole wave.".into(),
+            Op::All => "Marks the whole sound as the cut. Press again to clear the mark.".into(),
             Op::Eject => "Empties this deck. UNDO brings it back.".into(),
-            Op::Trim => "Keeps the selected part and drops the rest.".into(),
-            Op::Cut => "Removes the selected part and joins the ends without a click.".into(),
-            Op::Splice => format!("Puts deck {}'s selected part in here, at the amber line.", ab(1 - d)),
+            Op::Trim => "Drops everything but the cut from this deck. The file it came from is never changed.".into(),
+            Op::Cut => "Removes the cut from this deck and joins the ends without a click.".into(),
+            Op::Splice => format!("Puts deck {}'s cut, or all of it, in here at the line. What comes after moves along.", ab(1 - d)),
             Op::FadeIn => "Fades in over the selected part.".into(),
             Op::FadeOut => "Fades out over the selected part.".into(),
             Op::Level => "Brings the loudest point up to just under full.".into(),
@@ -131,6 +143,39 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             _ => online("ASKS FIRST", format!("Asks Suno whether {name} is free to fetch. If not, the key changes and waits for a second press.")),
         },
         Act::SongDeck(d) => online("FREE", format!("Puts {name} on deck {} to slice and splice. It has to be downloaded.", ab(d))),
+        Act::File(i) => {
+            let f = app.files.all.get(i)?;
+            here(match f.kind {
+                Kind::Folder => format!("Opens the folder {}.", f.name),
+                Kind::Sound => format!("{}. Double-click to put it on deck A.", f.name),
+                Kind::Score => format!("{}. Double-click to open it in a music program.", f.name),
+            })
+        }
+        Act::Place(i) => here(match PLACES[i] {
+            "UP" => "The folder above this one.",
+            "PROJECT" => "This project's own folder.",
+            "SAMPLES" => "The cuts you kept.",
+            "PARTS" => {
+                "Songs split into parts, with their scores: Guitar Pro for TuxGuitar, MusicXML for notation, MIDI and WAV for mixing programs."
+            }
+            "TAKES" => "Recordings and saved edits.",
+            _ => "Your home folder.",
+        }),
+        Act::FileOpen => here("Opens the picked file: a sound on deck A, tab in TuxGuitar, notation in MuseScore, anything else in its own program."),
+        Act::FileDeck(d) => here(format!("Puts the picked sound on deck {}. The file itself is never changed.", ab(d))),
+        Act::Score(true) => here(if app.ear_asked {
+            "Press again to fetch the splitter, 136 MB, once, and begin. It comes from huggingface.co, and nothing of yours is sent.".to_string()
+        } else {
+            format!(
+                "Splits deck {} into voice, guitar, bass, piano, drums and the rest, and writes the notes of each. On this computer, up to four times as long as the music lasts. Suno asks 10 to 50 credits for parts and 10 for notes.",
+                ab(app.on())
+            )
+        }),
+        Act::Score(false) => here(format!(
+            "Writes the notes of deck {} as one instrument. For a part already split, or one guitar. Seconds, not minutes.",
+            ab(app.on())
+        )),
+        Act::ScoreStop => here("Stops listening. What was split so far is thrown away the next time."),
         Act::Sync => online("FREE", "Reads your whole song list from Suno again. New songs are found by themselves when the deck opens."),
         Act::Tool(i) => {
             let t = app.tools.get(i)?;
@@ -146,7 +191,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Fire => match app.tool.and_then(|i| app.tools.get(i)) {
             Some(t) => {
                 let p = price::of(t, &app.costs, &app.ledger);
-                let go = if p.kind == Kind::Free || app.armed { "Sends this to Suno now." } else { "Press ARM first." };
+                let go = if p.kind == Cost::Free || app.armed { "Sends this to Suno now." } else { "Press ARM first." };
                 online(&p.tag, format!("{go} {}", p.why))
             }
             None => online("NOTHING YET", "Pick something on the Suno board first."),

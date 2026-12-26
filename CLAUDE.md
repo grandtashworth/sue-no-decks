@@ -12,6 +12,7 @@ cargo clippy --all-targets -- -D warnings     # CI fails on any warning
 cargo fmt
 target/debug/sue-no-decks --snapshot /tmp/a.png --size 2880x1620 --demo   # look at the desk without a window
 tests/window.sh target/debug/sue-no-decks [shots/]    # real mouse and keyboard, on Xvfb :97
+tests/ear.sh target/release/sue-no-decks-ear ~/.local/share/sue-no-decks/models/htdemucs-6s.onnx [folder/]    # how well it hears. AGAIN=1 with the same folder skips the slow half
 claude plugin validate plugin
 ```
 
@@ -22,6 +23,8 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ```
 crates/core   projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
+crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML. No audio, no window
+crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
 crates/link   Claude's way in: a socket per project, and the stdio MCP server
 crates/deck   the program: app.rs (state, what controls do), desk.rs (layout, drawing),
               paint.rs, editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
@@ -30,7 +33,7 @@ plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
 
 Keep the crates apart: `core` must stay usable by something with no window.
 
-A frame: `Desk::widgets` lists every control as plain data, `View::update` draws only those whose `Look` changed. Anything a control shows has to be in its `Look`, or it won't be redrawn. A redraw the deck didn't ask for (`Shell::asked`) means the screen lost the picture, so all of it is drawn. Sizes are desk units (1920 x 1080 at least), never pixels.
+A frame: `Desk::widgets` lists every control as plain data, `View::update` draws only those whose `Look` changed. Anything a control shows has to be in its `Look`, or it won't be redrawn. A redraw the deck didn't ask for (`Shell::asked`) means the screen lost the picture, so all of it is drawn. Sizes are desk units (2240 x 1260 at least), never pixels.
 
 ## Rules
 
@@ -42,6 +45,9 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Look at the board with all the real tools on it** (`--snapshot --demo` has them), never with a few placeholders.
 - **Never invent Suno's abilities.** Tools and parameters come from `tools/list` at sign-in. Before that the board shows what Suno's help page lists, unlit.
 - **Nothing hidden.** No menus, tabs or folding. A new control has to fit on the desk.
+- **A person's files are never changed.** Edits, samples and parts are new files; `files::free` finds a name.
+- **Scores are drafts, and say so.** After a change to the listening, run `tests/ear.sh`: it fails if it gets worse.
+- Guitar Pro 5 has no public description. After a change to `gp5.rs`, read a file back with `tests/ReadTab.java`, which uses TuxGuitar's own reader.
 - **No graphics card.** `tests/window.sh` fails if a GL or Vulkan library is loaded.
 - **Still means still.** At rest the program uses no processor time.
 - Nothing a person made may be lost: recordings are saved on stop, unsaved edits on closing.

@@ -1,0 +1,17 @@
+[package]
+name = "sue-no-decks-ear"
+description = "Listens to a song: splits it into its parts and writes down the notes. No window, no network, no graphics card."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+decks-core.workspace = true
+decks-score.workspace = true
+serde_json.workspace = true
+hound = "3.5"
+rustfft = "6.4"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "copy-dylibs"] }

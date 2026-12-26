@@ -11,7 +11,9 @@ Unofficial. Not made by, or connected with, Suno. It talks to Suno only through 
 The left half, in green, is this computer: free, and nothing leaves it. The right half, in amber, is Suno, with the price on every key that has one. Point at any control and the strip along the top says what it does, where, and what it costs.
 
 - **Script**: title, words, and keys for section marks.
-- **Decks A and B**: load WAV, MP3, FLAC, OGG, M4A or AIFF, or record from any input and channel. Trim, cut, splice one deck into the other, fade, level, reverse, undo. Joins are crossfaded so they don't click. Recordings are saved the moment you stop.
+- **Decks A and B**: load WAV, MP3, FLAC, OGG, M4A or AIFF, or record from any input and channel. The whole sound is a graph: click to move there and play, mark a cut as it runs, and keep it as a sample. Insert or overlay one deck on the other, trim, erase, fade, level, reverse, undo. Joins are crossfaded so they don't click. Your original files are never changed, and recordings are saved the moment you stop.
+- **Files**: your folders, samples, parts and takes, one double-click from a deck.
+- **Split + score**: see [below](#splitting-and-scores).
 - **Voice rack**: low cut, gate, warmth, presence, squeeze, pitch and gain, for getting your own voice right before you spend anything on it.
 - **Style board**: genres, instruments, voices and moods as keys. Suno has no fixed list of these: its style box takes plain words, so the keys write words, and you can type others.
 - **Your songs**: your whole Suno library, listed here and kept for when you are offline. `HERE` is on this computer, `FREE` was downloaded before and plays for nothing, `1 DL` would use one of your plan's downloads. Suno gives other programs no sound for a song until it is downloaded, so for those OPEN ON SUNO plays them in your browser.
@@ -28,13 +30,28 @@ The left half, in green, is this computer: free, and nothing leaves it. The righ
 
 Nothing is folded away. Make the window bigger or smaller and everything scales with it.
 
+## Splitting and scores
+
+SPLIT + SCORE takes the song on a deck, or just the marked cut, and leaves this in the project's `parts` folder:
+
+| File | For |
+|---|---|
+| `vocals`, `guitar`, `bass`, `piano`, `drums`, `other` `.wav` | any mixing program, or back on a deck |
+| `.gp5` | TuxGuitar, Guitar Pro: every part with strings, frets and notation |
+| `.musicxml` | MuseScore, Finale, Sibelius, Dorico |
+| `.mid` | Ardour, LMMS, Rosegarden, Reaper. Its tempo follows the song, so it lines up with the WAV files |
+
+It runs on your processor, at low priority, and takes a while: on a busy four-core machine, about four times as long as the music lasts. You can carry on working meanwhile, and marking a cut first makes it shorter. The first time, it fetches a 136 MB model. After that it needs no network, and nothing you made is ever sent anywhere.
+
+**It is a draft.** On a test song with known notes, about eight in ten notes were found and as many of those written were right; tempo, bar lines and drums do better, piano worse. It hears kick, snare and hi-hat, but not toms, and takes everything as four beats to the bar. A clean recording of one instrument does best: use SCORE ONLY for that.
+
 ## Credits
 
 Nothing that may cost credits is sent until you press **ARM**, then **SEND**. One shot per arming, and any change disarms it. Prices come from Suno's own list where it gives one. For the rest the desk reads your balance before and after, and keeps what it measured for next time in `~/.local/state/sue-no-decks/ledger.jsonl`. A call that is cut off is never sent again by itself, because it may have been paid for. If you send the same thing again, it carries the same key, and Suno charges once per key.
 
 ## Install
 
-Linux, x86-64. Take the `.deb` from [Releases](https://github.com/grandtashworth/sue-no-decks/releases), or build it with Rust 1.88 or newer and `libasound2-dev`:
+Linux, x86-64, from Debian 13 or Ubuntu 24.04 on. Take the `.deb` from [Releases](https://github.com/grandtashworth/sue-no-decks/releases), or build it with Rust 1.92 or newer and `libasound2-dev`:
 
 ```sh
 cargo build --release
@@ -47,7 +64,7 @@ Suno's MCP server is in beta and may ask you to [request access](https://suno.co
 
 ### Projects
 
-A folder is a project when it has a `.sue-no-decks.toml`. Open the desk anywhere else and it asks whether you meant that folder. The words, style, rack, window size and what was on each deck are kept in that file; recordings go in `takes/`. Songs from your library are kept once for all projects, in `~/.local/share/sue-no-decks`.
+A folder is a project when it has a `.sue-no-decks.toml`. Open the desk anywhere else and it asks whether you meant that folder. The words, style, rack, window size and what was on each deck are kept in that file; recordings go in `takes/`, kept cuts in `samples/`, and split songs in `parts/`. Songs from your library are kept once for all projects, in `~/.local/share/sue-no-decks`.
 
 The window opens at three quarters of your screen. Resize it and that size is remembered for that screen.
 
@@ -70,8 +87,8 @@ Claude Code only reports these figures to its status line, and only on subscript
 
 ## Light on purpose
 
-Rust, one program, no browser inside, and no graphics card: every pixel is made on the processor, and only what changed is drawn again. At rest it does nothing at all.
+Rust, no browser inside, and no graphics card: every pixel is made on the processor, and only what changed is drawn again. At rest it does nothing at all.
 
 ## Licence
 
-GPL-3.0-only. IBM Plex Mono and VT323 are under the SIL Open Font License, in `assets/fonts`.
+GPL-3.0-only. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and VT323 are under the SIL Open Font License, in `assets/fonts`.

@@ -15,8 +15,8 @@ fail() { echo "FAIL: $*"; exit 1; }
 # Wait for something to become true, for up to ten seconds.
 until_ok() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep .1; done; return 1; }
 shot() { [ -z "$shots" ] || { mkdir -p "$shots"; ffmpeg -loglevel error -y -f x11grab -video_size 1920x1080 -i :97 -frames:v 1 "$shots/$1.png"; }; }
-# Click at a place given in desk units (the window is 1440 wide, 0.75 of 1920, and starts at 240,135).
-click() { xdotool mousemove $(( 240 + $1 * 3 / 4 )) $(( 135 + $2 * 3 / 4 )) click 1; sleep .15; }
+# Click at a place given in desk units (the window is 1440 wide, 9/14 of 2240, and starts at 240,135).
+click() { xdotool mousemove $(( 240 + $1 * 9 / 14 )) $(( 135 + $2 * 9 / 14 )) click 1; sleep .15; }
 say() { # a tool for Claude, then its arguments
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'
@@ -34,23 +34,38 @@ xdotool windowfocus "$(xdotool search --name '^Sue-No-Decks$')" # no window mana
 sleep 1; shot 1-asks
 [ ! -e "$work/My Song/.sue-no-decks.toml" ] || fail "it made a dotfile without asking"
 xdotool search --name '^Sue-No-Decks$' getwindowgeometry | grep -q 1440x810 || fail "not three quarters of the screen"
-click 745 447
+click 905 537
 until_ok test -e "$work/My Song/.sue-no-decks.toml" || fail "YES did nothing"
 until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
 until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" || fail "the size was not written down"
 
-click 200 350; xdotool type --delay 5 'Hold the line'; click 330 587 # then the CHORUS key
+click 200 330; xdotool type --delay 5 'Hold the line'; click 395 523 # then the CHORUS key
 has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
-click 458 203; say deck_status | python3 -c 'import json,sys; assert json.load(sys.stdin)["tags"], "a style key did nothing"'
+click 532 204; say deck_status | python3 -c 'import json,sys; assert json.load(sys.stdin)["tags"], "a style key did nothing"'
 ffmpeg -loglevel error -f lavfi -i 'sine=220:duration=3' -af volume=0.5 "$work/My Song/tone.mp3"
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' 'tone.mp3' || fail "the MP3 didn't load"
 say deck_audio '{"deck":"a","action":"trim","from":1,"to":2}' | grep -q '"seconds": 1.0' || fail "trim"
 say deck_audio '{"deck":"b","action":"splice"}' | grep -q '"seconds": 1.0' || fail "splice"
+# The tape: mark a cut on the graph, keep it, find it in the list, and put it back on a deck.
+say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null; sleep 1
+click 220 713; xdotool key i; click 610 713; xdotool key o k # a quarter and three quarters along
+until_ok ls "$work/My Song/samples/"*.wav || fail "KEEP CUT kept nothing"
+long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/samples/"*.wav)
+python3 -c "import sys; sys.exit(not 1.2 < $long < 1.8)" || fail "the cut is $long s, not about half of 3"
+has deck_status '{}' '"seconds": 3.' || fail "keeping a cut changed the sound on the deck"
+# A folder that is double-clicked opens once: the sound beside the inner folder is then the second row.
+mkdir -p "$work/My Song/AA/inner"; cp "$work/My Song/tone.mp3" "$work/My Song/AA/second.mp3"
+click 935 663; sleep .4; click 1035 696; click 1035 696; sleep .4; click 1035 721; click 902 1081
+until_ok has deck_status '{}' 'second.mp3' || fail "a double-clicked folder didn't open just once"
+click 1001 663; click 1035 696; click 1035 696 # SAMPLES, then the first file twice
+until_ok has deck_status '{}' 'tone at 0m0' || fail "the sample didn't go from the list to the deck"
+say deck_audio '{"deck":"b","action":"lay","from":0.5}' | grep -q '"seconds": \(1.9\|2.[0-3]\)' || fail "overlay"
 has deck_library '{"search":"kept"}' '"hear": "HERE"' || fail "the library doesn't know what is on this computer"
 say deck_library '{"pick":"s-1","action":"deck_b"}' >/dev/null
 until_ok has deck_status '{}' 's-1.mp3' || fail "a library song didn't reach the deck"
-click 1200 200; sleep .2 # the first song in the list
+say deck_audio '{"deck":"b","action":"reverse"}' >/dev/null # left unsaved, for the end
+click 1739 198; sleep .2 # the first song in the list
 has deck_status '{}' 'Far Song' || fail "clicking a song didn't pick it"
 has deck_fire '{}' '[DECK]' || fail "it fired with nothing patched"
 has deck_tools '{}' 'Not signed in' || fail "it claims to have tools without a sign-in"
@@ -87,7 +102,7 @@ e.data[0] = atom(b"WM_DELETE_WINDOW")
 x.XSendEvent(d, ctypes.c_ulong(w), 0, 0, ctypes.byref(e)); x.XFlush(d)
 P
 until_ok bash -c "! kill -0 $pid" || fail "it didn't close"
-[ "$(ls "$work/My Song/takes" | wc -l)" = 1 ] || fail "unsaved edits were lost on closing"
+[ "$(ls "$work/My Song/takes" | wc -l)" -ge 1 ] || fail "unsaved edits were lost on closing"
 grep -q 'Hold the line' "$work/My Song/.sue-no-decks.toml" || fail "the script was lost on closing"
 ! ls "$work/run" | grep -q sock || fail "it left its socket behind: $(ls "$work/run")"
 echo "window: ok"

@@ -1,0 +1,1 @@
+`basic-pitch.onnx` is [Basic Pitch](https://github.com/spotify/basic-pitch) by Spotify, copyright 2022 Spotify AB, under the Apache License 2.0 (`LICENSE-basic-pitch.txt`). Unchanged; SHA-256 `2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec`.

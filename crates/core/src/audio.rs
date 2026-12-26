@@ -122,6 +122,19 @@ impl Clip {
         self.frames = join(head, &tail);
     }
 
+    /// Put another sound over this one from `at`, both playing together. It grows if need be.
+    pub fn lay(&mut self, at: usize, other: &Clip) {
+        let end = at + other.frames.len();
+        if self.frames.len() < end {
+            self.frames.resize(end, [0.0; 2]);
+        }
+        // Two loud sounds can add up to more than full. The top is rounded off, not chopped.
+        let round = |v: f32| if v.abs() < 0.8 { v } else { v.signum() * (0.8 + 0.2 * ((v.abs() - 0.8) / 0.2).tanh()) };
+        for (a, b) in self.frames[at..end].iter_mut().zip(&other.frames) {
+            *a = [round(a[0] + b[0]), round(a[1] + b[1])];
+        }
+    }
+
     pub fn fade(&mut self, r: Range<usize>, out: bool) {
         let n = r.len().max(1) as f32;
         for (i, f) in self.frames[r].iter_mut().enumerate() {
@@ -353,6 +366,17 @@ mod tests {
     fn pitch(c: &[Frame]) -> f32 {
         let ups = c.windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count();
         ups as f32 * RATE as f32 / c.len() as f32
+    }
+
+    #[test]
+    fn laying_one_sound_over_another() {
+        let mut a = Clip { frames: vec![[0.3; 2]; 10] };
+        a.lay(6, &Clip { frames: vec![[0.2; 2]; 8] });
+        assert_eq!(a.frames.len(), 14);
+        assert_eq!((a.frames[5][0], a.frames[12][0]), (0.3, 0.2));
+        assert!((a.frames[7][0] - 0.5).abs() < 1e-6);
+        a.lay(0, &Clip { frames: vec![[0.95; 2]; 14] });
+        assert!(a.frames.iter().all(|f| f[0] < 1.0), "never past full");
     }
 
     #[test]

@@ -19,13 +19,19 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn start(deck: usize, clip: &Clip, from: usize, end: usize) -> Result<Player, Fault> {
+    pub fn start(deck: usize, clip: &Arc<Clip>, from: usize, end: usize) -> Result<Player, Fault> {
         let device = cpal::default_host().default_output_device().ok_or_else(|| Fault::deck("No speakers or headphones found"))?;
         let bad = |e: &dyn std::fmt::Display| Fault::deck(format!("Can't play: {e}"));
         let config = device.default_output_config().map_err(|e| bad(&e))?;
         let (rate, ch) = (config.sample_rate().0, usize::from(config.channels()));
-        let part = clip.slice(from..end).frames;
-        let part = decks_core::audio::resample(&part, f64::from(RATE) / f64::from(rate));
+        // At the desk's own rate nothing is copied, so playing starts at once from anywhere.
+        let (part, first, last) = if rate == RATE {
+            (clip.clone(), from, end.min(clip.frames.len()))
+        } else {
+            let frames = decks_core::audio::resample(&clip.slice(from..end).frames, f64::from(RATE) / f64::from(rate));
+            let n = frames.len();
+            (Arc::new(Clip { frames }), 0, n)
+        };
         let (pos, lost) = (Arc::new(AtomicUsize::new(from)), Arc::new(AtomicBool::new(false)));
         let (p, l) = (pos.clone(), lost.clone());
         let mut i = 0usize;
@@ -34,7 +40,7 @@ impl Player {
             &wanted,
             move |out: &mut [f32], _| {
                 for o in out.chunks_mut(ch) {
-                    let f = part.get(i).copied().unwrap_or_default();
+                    let f = part.frames[..last].get(first + i).copied().unwrap_or_default();
                     o.fill(0.0);
                     if ch == 1 {
                         o[0] = (f[0] + f[1]) / 2.0
@@ -266,7 +272,7 @@ mod tests {
         assert!(third.peaks(1)[0] > 0.3 && first.peaks(1)[0] < 0.01, "{:?} {:?}", third.peaks(1), first.peaks(1));
 
         let quiet = Clip { frames: vec![[0.0; 2]; RATE as usize / 2] };
-        let p = Player::start(0, &quiet, 0, quiet.frames.len()).unwrap();
+        let p = Player::start(0, &Arc::new(quiet.clone()), 0, quiet.frames.len()).unwrap();
         std::thread::sleep(Duration::from_millis(250));
         assert!(p.at() > 0 && !p.done());
         std::thread::sleep(Duration::from_millis(900));

@@ -222,6 +222,53 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, Fault> {
     Ok(out)
 }
 
+/// Fetch a large file, and only keep it if it is exactly the one expected. `go` hears how far
+/// it is, and says whether to carry on.
+pub fn download(url: &str, file: &std::path::Path, sha256: &str, go: impl Fn(f32) -> bool) -> Result<(), Fault> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let lost = |e: &dyn std::fmt::Display| Fault::line(format!("the download stopped: {e}"));
+    let disk = |e: std::io::Error| Fault::deck(format!("Can't save {}: {e}", file.display()));
+    let res = agent(1800).get(url).call().map_err(|e| lost(&e))?;
+    if !res.status().is_success() {
+        return Err(Fault::line(format!("the download was refused: HTTP {}", res.status().as_u16())));
+    }
+    let all = res.body().content_length().unwrap_or(0).max(1);
+    if let Some(d) = file.parent() {
+        std::fs::create_dir_all(d).map_err(disk)?;
+    }
+    let part = file.with_extension("part");
+    let mut out = std::fs::File::create(&part).map_err(disk)?;
+    let mut body = res.into_body().into_with_config().limit(2 << 30).reader();
+    let (mut sum, mut got, mut buf) = (Sha256::new(), 0u64, vec![0; 1 << 18]);
+    let kept = loop {
+        let n = match body.read(&mut buf) {
+            Ok(0) => break Ok(()),
+            Ok(n) => n,
+            Err(e) => break Err(lost(&e)),
+        };
+        sum.update(&buf[..n]);
+        got += n as u64;
+        if let Err(e) = out.write_all(&buf[..n]) {
+            break Err(disk(e));
+        }
+        if !go(got as f32 / all as f32) {
+            break Err(Fault::deck("The download was stopped"));
+        }
+    };
+    let found: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let kept = kept.and_then(|()| {
+        if found != sha256 {
+            return Err(Fault::line("the download isn't the file that was expected, so it was thrown away"));
+        }
+        out.sync_all().and_then(|()| std::fs::rename(&part, file)).map_err(disk)
+    });
+    if kept.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +352,19 @@ mod tests {
         let (url, t) = server(vec![(200, "text/event-stream", "data: {\"method\":\"notifications/progress\"}\n\n")]);
         assert_eq!(suno(&url).call("make", &json!({})).unwrap_err().origin, Origin::Line);
         assert_eq!(t.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_download_is_kept_only_if_it_is_the_right_one() {
+        let file = std::env::temp_dir().join(format!("decks-dl-{}", std::process::id()));
+        let good = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        let (url, t) = server(vec![(200, J, "hello"), (200, J, "hellO"), (200, J, "hello")]);
+        download(&url, &file, good, |_| true).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"hello");
+        std::fs::remove_file(&file).unwrap();
+        assert!(download(&url, &file, good, |_| true).is_err());
+        assert_eq!(download(&url, &file, good, |_| false).unwrap_err().origin, Origin::Deck);
+        assert!(!file.exists() && !file.with_extension("part").exists());
+        t.join().unwrap();
     }
 }

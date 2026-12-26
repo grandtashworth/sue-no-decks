@@ -4,6 +4,25 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- The decks work like tape. The whole sound is drawn as a graph: click anywhere to move there and play, pause, and mark CUT IN and CUT OUT as it runs. KEEP CUT copies the marked piece into the project's `samples` folder and leaves the sound whole.
+- OVERLAY puts one deck's cut over the other, both playing, beside INSERT, which joins it in. Together with samples, that is a mixing desk.
+- FILES: browse any folder on the desk, with keys for the project, its samples, parts and takes. Double-click a sound to load it, or a score to open it in its own program.
+- SPLIT + SCORE: splits a song into voice, guitar, bass, piano, drums and the rest, and writes down the notes of each, on your own computer and for nothing. Out come WAV files, a Guitar Pro 5 file with strings and frets for TuxGuitar, MusicXML for notation programs, and MIDI that keeps time with the WAV files for mixing programs. It is a draft by ear, and wants checking.
+- SCORE ONLY for one instrument, which takes seconds.
+- The same for Claude: `keep`, `lay`, `split_and_score` and `score` in `deck_audio`.
+- Keys: I and O mark a cut, P plays it, K keeps it, left and right move along.
+
+### Changed
+
+- The desk is laid out on a finer grid, with wider graphs. No text is smaller for it.
+- PLAY goes on from the line, and pauses where it is, instead of always starting at the selection.
+- Two quick clicks in different places are no longer taken for a double-click.
+- Building needs Rust 1.92, and the package needs Debian 13, Ubuntu 24.04 or newer: the splitter's library does not link with older ones.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed
@@ -56,6 +75,6 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 - Projects: a dotfile per folder, and a question when there isn't one. Window size remembered per screen.
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
-[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.0...HEAD
 [0.1.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/grandtashworth/sue-no-decks/releases/tag/v0.1.0

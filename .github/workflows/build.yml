@@ -16,7 +16,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container: rust:1.88-bookworm
+    container: rust:1.92-trixie
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -50,8 +50,8 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    # An old glibc, so the package runs on older systems too.
-    container: rust:1.88-bookworm
+    # The oldest Debian whose glibc (2.38 or newer) ONNX Runtime links with.
+    container: rust:1.92-trixie
     permissions:
       contents: write
     steps:
@@ -65,6 +65,7 @@ jobs:
           grep -qx "version = \"$v\"" Cargo.toml
           grep -q "\"version\": \"$v\"" plugin/.claude-plugin/plugin.json
           grep -q "^## \[$v\]" CHANGELOG.md
+      - run: cargo build --locked --profile dist -p sue-no-decks-ear
       - run: cargo deb --locked -p sue-no-decks --profile dist --output dist/
       - name: Publish
         env:

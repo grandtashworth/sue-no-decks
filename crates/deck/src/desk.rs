@@ -1,19 +1,20 @@
 //! Where everything sits and what it looks like. The desk is laid out in its own units and
 //! scaled to the window as one piece, so nothing is ever hidden, folded away or off the edge.
 
-use crate::app::{Act, App, Field, KNOBS, Op, Wire};
+use crate::app::{Act, App, Field, KNOBS, Op, PLACES, Wire};
 use crate::editor::{Editor, wrap};
 use crate::explain::{Note, explain, hear};
 use crate::paint::{Face, Fonts, Painter, Rect, Rgb, blend, ink};
 use decks_core::audio::RATE;
-use decks_core::price::{self, Kind};
+use decks_core::files::Kind;
+use decks_core::price::{self, Kind as Cost};
 use decks_core::{Level, Origin, board};
 use std::cell::RefCell;
 use tiny_skia::Pixmap;
 
 /// The desk is never narrower or lower than this, in its own units.
-const WIDE: f32 = 1920.0;
-const HIGH: f32 = 1080.0;
+const WIDE: f32 = 2240.0;
+const HIGH: f32 = 1260.0;
 
 pub fn scale(w: u32, h: u32) -> f32 {
     (w as f32 / WIDE).min(h as f32 / HIGH)
@@ -138,7 +139,7 @@ pub struct Plate {
     name: &'static str,
 }
 
-const SMALL: f32 = 12.5;
+const SMALL: f32 = 13.5;
 const TITLE: f32 = 21.0;
 
 pub struct Desk {
@@ -158,8 +159,8 @@ impl Desk {
     fn zones(&self) -> [Rect; 2] {
         let all = Rect::new(8.0, 112.0, self.w - 16.0, self.h - 120.0);
         let mut right = all;
-        let left = right.left((self.w - 16.0) * 0.525);
-        right.bottom(self.h * 0.145);
+        let left = right.left((self.w - 16.0) * 0.56);
+        right.bottom(self.h * 0.15);
         [Rect { w: left.w - 5.0, ..left }, Rect { x: right.x + 5.0, w: right.w - 5.0, ..right }]
     }
 
@@ -172,12 +173,14 @@ impl Desk {
         let console = Rect::new(suno.x, suno.y + suno.h + 6.0, suno.w, self.h - 8.0 - (suno.y + suno.h + 6.0));
         let inner = |z: Rect| Rect::new(z.x + 4.0, z.y + 30.0, z.w - 8.0, z.h - 34.0);
         let (mut left, mut right) = (inner(here), inner(suno));
-        let rack = left.bottom(132.0);
-        let mut decks = left.bottom((left.h * 0.335).max(256.0));
-        let a = decks.left(decks.w / 2.0);
-        let script = left.left(left.w * 0.38);
-        let library = right.top(right.h * 0.385);
-        let patch = right.bottom((right.h * 0.41).max(196.0));
+        let mut rack = left.bottom(138.0);
+        let score = rack.right(rack.w * 0.34);
+        let mut decks = left.bottom((left.h * 0.52).max(480.0));
+        let files = decks.right(decks.w * 0.34);
+        let a = decks.top(decks.h / 2.0);
+        let script = left.left(left.w * 0.36);
+        let library = right.top(right.h * 0.39);
+        let patch = right.bottom((right.h * 0.30).max(200.0));
         [
             (script, "SCRIPT"),
             (left, "STYLE"),
@@ -188,6 +191,8 @@ impl Desk {
             (right, "SUNO BOARD"),
             (patch, "PATCH BAY"),
             (console, "CONSOLE"),
+            (files, "FILES"),
+            (score, "SPLIT + SCORE"),
         ]
         .map(|(r, name)| Plate { at: r.inset(3.0), name })
         .into()
@@ -223,6 +228,8 @@ impl Desk {
         Self::suno(app, Self::room(&plates[6]), &mut out);
         self.patch(app, fonts, Self::room(&plates[7]), &mut out);
         self.console(app, fonts, Self::room(&plates[8]), &mut out);
+        self.files(app, fonts, plates[9].at.inset(8.0), &mut out);
+        Self::score(app, Self::room(&plates[10]), &mut out);
         out
     }
 
@@ -364,7 +371,7 @@ impl Desk {
 
     fn deck(app: &App, d: usize, mut r: Rect, out: &mut Vec<Widget>) {
         let k = &app.decks[d];
-        let keys = r.bottom(93.0);
+        let keys = r.bottom(66.0);
         r.bottom(6.0);
         let rec = app.recorder.as_ref().filter(|r| r.deck == d);
         let play = app.player.as_ref().filter(|p| p.deck == d);
@@ -375,48 +382,142 @@ impl Desk {
             }
             None => "No microphone found. Press INPUT below to look again.".into(),
         };
-        let note = if k.clip.is_empty() { format!("Empty. LOAD a sound file, or drop one here. {note}") } else { String::new() };
+        let note =
+            if k.clip.is_empty() { format!("Empty. Double-click a sound in FILES, press LOAD, or drop one here. {note}") } else { String::new() };
         let tape = rec.map(|r| ((r.seconds() * 10.0).floor() / 10.0, (r.level().min(1.0) * 100.0) as u32));
         let look = Look::Wave {
             deck: d,
             version: k.version,
             name: k.name.clone(),
             mark: k.mark,
-            head: play.map(|p| p.at()),
+            head: (!k.clip.is_empty()).then(|| app.line(d)),
             tape,
             active: app.active == d,
             note,
         };
         out.push(Widget { at: r, act: Act::Wave(d), look });
+        let cut = !k.selection().is_empty();
         let ops = [
+            (if play.is_some() { "PAUSE" } else { "PLAY" }, Op::Play),
+            ("CUT IN", Op::In),
+            ("CUT OUT", Op::Out),
+            ("PLAY CUT", Op::PlayCut),
+            ("KEEP CUT", Op::Keep),
+            (["INSERT B", "INSERT A"][d], Op::Splice),
+            (["OVERLAY B", "OVERLAY A"][d], Op::Lay),
+            ("UNDO", Op::Undo),
+            ("SAVE", Op::Save),
             ("LOAD", Op::Load),
             (if rec.is_some() { "STOP REC" } else { "REC MIC" }, Op::Rec),
-            (if play.is_some() { "STOP" } else { "PLAY" }, Op::Play),
-            ("SAVE", Op::Save),
-            ("UNDO", Op::Undo),
-            ("SELECT ALL", Op::All),
-            ("EJECT", Op::Eject),
+            ("MARK ALL", Op::All),
             ("TRIM", Op::Trim),
-            ("CUT", Op::Cut),
-            (["SPLICE B IN", "SPLICE A IN"][d], Op::Splice),
+            ("ERASE CUT", Op::Cut),
             ("FADE IN", Op::FadeIn),
             ("FADE OUT", Op::FadeOut),
             ("LEVEL", Op::Level),
             ("REVERSE", Op::Reverse),
+            ("EJECT", Op::Eject),
         ];
         for (i, (label, op)) in ops.into_iter().enumerate() {
             let (lit, tone) = match op {
                 Op::Rec => (rec.is_some(), Tone::Red),
                 Op::Play => (play.is_some(), Tone::Green),
+                Op::In | Op::Out | Op::PlayCut | Op::Keep | Op::Trim | Op::Cut => (false, Tone::Amber),
                 _ => (false, Tone::Green),
             };
-            out.push(key(keys.cell(i, 5, 3).inset(2.0), Act::Deck(d, op), label, lit, tone, false));
+            let dead = !cut && matches!(op, Op::PlayCut | Op::Keep | Op::Trim | Op::Cut);
+            out.push(key(keys.cell(i, 10, 2).inset(2.0), Act::Deck(d, op), label, lit, tone, dead));
         }
-        let mut send = key(keys.cell(14, 5, 3).inset(2.0), Act::Send(d), "TO SUNO", false, Tone::Blue, k.clip.is_empty());
-        if let Look::Key { tag, .. } = &mut send.look {
-            *tag = "FREE".into();
+        out.push(key(keys.cell(19, 10, 2).inset(2.0), Act::Send(d), "TO SUNO", false, Tone::Blue, k.clip.is_empty()));
+    }
+
+    /// The folder on show, and the keys for what is picked in it.
+    fn files(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
+        let f = &app.files;
+        let mut head = r.top(30.0);
+        head.left(92.0);
+        let cw = fonts.advance(Face::Mono, 13.0 * self.scale) / self.scale;
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dir = f.dir.display().to_string();
+        let dir = dir.strip_prefix(&home).filter(|_| !home.is_empty()).map_or(dir.clone(), |s| format!("~{s}"));
+        // The end of a long path says more than its start.
+        let (n, room) = (dir.chars().count(), (head.w / cw) as usize);
+        let dir = if n > room { format!("..{}", dir.chars().skip(n + 2 - room.max(2)).collect::<String>()) } else { dir };
+        out.push(Widget {
+            at: head,
+            act: Act::Nothing,
+            look: Look::Words { text: dir, face: Face::Mono, size: 13.0, color: ink::AMBER, middle: false },
+        });
+        let places = r.top(32.0);
+        for (i, name) in PLACES.iter().enumerate() {
+            let at = |p: &str| app.project.as_ref().is_some_and(|x| f.dir == x.root.join(p));
+            let lit = match *name {
+                "UP" | "HOME" => false,
+                "PROJECT" => at(""),
+                n => at(&n.to_lowercase()),
+            };
+            out.push(key(places.cell(i, PLACES.len(), 1).inset(2.0), Act::Place(i), name, lit, Tone::Green, false));
         }
-        out.push(send);
+        r.top(3.0);
+        let keys = r.bottom(33.0);
+        r.bottom(3.0);
+        let picked = app.file();
+        let sound = picked.is_some_and(|p| p.kind == Kind::Sound);
+        for (i, (label, act, dead)) in
+            [("TO DECK A", Act::FileDeck(0), !sound), ("TO DECK B", Act::FileDeck(1), !sound), ("OPEN", Act::FileOpen, picked.is_none())]
+                .into_iter()
+                .enumerate()
+        {
+            out.push(key(keys.cell(i, 3, 1).inset(2.0), act, label, false, Tone::Green, dead));
+        }
+        let lines = (r.h / 24.0).max(1.0) as usize;
+        let from = f.scroll.min(f.all.len().saturating_sub(lines));
+        for i in 0..lines {
+            let at = Rect::new(r.x, r.y + i as f32 * r.h / lines as f32, r.w, r.h / lines as f32);
+            let (act, look) = match f.all.get(from + i) {
+                Some(e) => {
+                    let look =
+                        Look::Row { title: e.name.clone(), facts: e.size(), hear: e.label(), picked: f.picked == Some(from + i), playing: false };
+                    (Act::File(from + i), look)
+                }
+                None => {
+                    let text = if i == 0 { "Nothing here the desk or a music program can open." } else { "" };
+                    (Act::Nothing, Look::Words { text: text.into(), face: Face::Mono, size: 13.0, color: ink::FAINT, middle: false })
+                }
+            };
+            out.push(Widget { at, act, look });
+        }
+    }
+
+    /// Splitting a song and writing down its notes.
+    fn score(app: &App, mut r: Rect, out: &mut Vec<Widget>) {
+        let d = app.on();
+        let busy = app.ear.is_some();
+        let empty = app.decks[d].clip.is_empty();
+        let keys = r.bottom(34.0);
+        let label = if app.ear_asked { "FETCH 136 MB" } else { ["SPLIT + SCORE A", "SPLIT + SCORE B"][d] };
+        let cells = [
+            (Act::Score(true), label, app.ear_asked, Tone::Green, busy || empty),
+            (Act::Score(false), ["SCORE A ONLY", "SCORE B ONLY"][d], false, Tone::Green, busy || empty),
+            (Act::ScoreStop, "STOP", false, Tone::Red, !busy),
+        ];
+        let mut row = keys;
+        for ((act, label, lit, tone, dead), w) in cells.into_iter().zip([0.42, 0.36, 0.22]) {
+            out.push(key(row.left(keys.w * w).inset(2.0), act, label, lit, tone, dead));
+        }
+        r.bottom(3.0);
+        let look = match &app.ear {
+            Some(w) => Look::Seek { title: w.step.clone(), time: format!("{:.0}%", w.done * 100.0), at: (w.done * 500.0).round() / 500.0 },
+            None => {
+                let text = if app.ear_asked {
+                    "Splitting needs a free helper file, fetched once. Press again to fetch it and begin."
+                } else {
+                    "Voice, guitar, bass, piano and drums, each as sound and as notes, for TuxGuitar, MuseScore and mixing programs."
+                };
+                Look::Words { text: text.into(), face: Face::Mono, size: 13.0, color: ink::DIM, middle: false }
+            }
+        };
+        out.push(Widget { at: r, act: Act::Nothing, look });
     }
 
     fn rack(app: &App, mut r: Rect, out: &mut Vec<Widget>) {
@@ -445,17 +546,17 @@ impl Desk {
         let typed = r.bottom(30.0);
         r.bottom(4.0);
         let sent = r.bottom(44.0);
-        let rows: usize = board::BANKS.iter().map(|b| b.words.len().div_ceil(5)).sum();
+        let rows: usize = board::BANKS.iter().map(|b| b.words.len().div_ceil(6)).sum();
         let name = 19.0;
         let high = ((r.h - name * board::BANKS.len() as f32) / rows as f32).min(34.0);
         for (b, bank) in board::BANKS.iter().enumerate() {
             let look = Look::Words { text: bank.name.into(), face: Face::Tube, size: 17.0, color: ink::PHOSPHOR, middle: false };
             out.push(Widget { at: r.top(name), act: Act::Nothing, look });
-            let n = bank.words.len().div_ceil(5);
+            let n = bank.words.len().div_ceil(6);
             let g = r.top(high * n as f32);
             for (i, w) in bank.words.iter().enumerate() {
                 let on = app.tags.iter().any(|t| t == w);
-                out.push(key(g.cell(i, 5, n).inset(1.5), Act::Tag(b, i), w, on, Tone::Green, false));
+                out.push(key(g.cell(i, 6, n).inset(1.5), Act::Tag(b, i), w, on, Tone::Green, false));
             }
         }
         let text = app.style_text();
@@ -566,11 +667,11 @@ impl Desk {
                 let p = price::of(t, &app.costs, &app.ledger);
                 // The colour says it before the words do: green looks, blue changes, amber spends.
                 let tone = match p.kind {
-                    Kind::Free => Tone::Green,
-                    Kind::Changes => Tone::Blue,
-                    Kind::Spends => Tone::Amber,
+                    Cost::Free => Tone::Green,
+                    Cost::Changes => Tone::Blue,
+                    Cost::Spends => Tone::Amber,
                 };
-                let tag = if p.kind == Kind::Spends { p.tag } else { String::new() };
+                let tag = if p.kind == Cost::Spends { p.tag } else { String::new() };
                 Widget {
                     at: cell,
                     act: Act::Tool(i),
@@ -589,7 +690,7 @@ impl Desk {
         let hint = "Pick a key on the Suno board. Its settings appear here, already filled from the desk. Nothing is sent until SEND.";
         out.push(self.text(r, Field::Patch, &app.patch, app.focus == Some(Field::Patch), hint, fonts));
         let p = tool.map(|t| price::of(t, &app.costs, &app.ledger));
-        let free = p.as_ref().is_some_and(|p| p.kind == Kind::Free);
+        let free = p.as_ref().is_some_and(|p| p.kind == Cost::Free);
         let send = side.bottom(40.0);
         let arm = side.bottom(36.0);
         let name = tool.map_or("NOTHING PICKED".into(), |t| board::short(&t.name));
@@ -598,7 +699,7 @@ impl Desk {
         };
         words(side.top(24.0), name, Face::Tube, 22.0, ink::BRIGHT);
         let why = p.as_ref().map_or("The price shows here before you send anything.".into(), |p| p.why.clone());
-        words(side, why, Face::Mono, 13.0, if p.as_ref().is_some_and(|p| p.kind == Kind::Spends) { ink::AMBER } else { ink::DIM });
+        words(side, why, Face::Mono, 13.0, if p.as_ref().is_some_and(|p| p.kind == Cost::Spends) { ink::AMBER } else { ink::DIM });
         let ready = tool.is_some() && (free || app.armed) && !app.firing;
         let arm_says = if free {
             "NO NEED TO ARM"
@@ -963,11 +1064,16 @@ impl Desk {
             };
             p.fill(Rect::new(r.x + i as f32 * step, mid - h, step * 0.72, h * 2.0), 0.0, c, 0.92);
         }
-        p.line((x(mark.1), r.y + 19.0), (x(mark.1), r.y + r.h - 4.0), 1.0, ink::AMBER, 0.95);
+        // Where the cut starts, even before it has an end.
+        for f in [a, b] {
+            if b > 0 {
+                p.line((x(f), r.y + 19.0), (x(f), r.y + r.h - 4.0), 1.0, ink::AMBER, 0.95);
+            }
+        }
         if let Some(h) = head {
             p.line((x(h), r.y + 19.0), (x(h), r.y + r.h - 4.0), 1.6, ink::TEXT, 1.0);
         }
-        let right = if a < b { format!("SELECTED {}   LENGTH {}", clock(b - a), clock(n)) } else { format!("LENGTH {}", clock(n)) };
+        let right = if a < b { format!("CUT {} TO {}, {}   OF {}", clock(a), clock(b), clock(b - a), clock(n)) } else { format!("OF {}", clock(n)) };
         let right = match head {
             Some(h) => format!("{}   {right}", clock(h)),
             None => right,
@@ -1006,13 +1112,13 @@ fn cut(text: &str, room: usize) -> String {
     if text.chars().count() <= room { text.into() } else { text.chars().take(room.saturating_sub(2)).chain("..".chars()).collect() }
 }
 
-const TAG: f32 = 11.0;
+const TAG: f32 = 12.0;
 
 /// The size a key's words are written at, and the room its price takes. Also what the test
 /// that every key can be read asks.
 fn key_text(fonts: &Fonts, r: Rect, label: &str, tag: &str) -> (f32, f32) {
     let price = if tag.is_empty() { 0.0 } else { fonts.width(Face::Bold, TAG, 0.0, tag) + 9.0 };
-    let size = (r.h * 0.5).clamp(11.0, 14.0);
+    let size = (r.h * 0.52).clamp(12.0, 15.0);
     let wide = fonts.width(Face::Bold, size, 0.2, label);
     ((size * ((r.w - 9.0 - price) / wide).min(1.0)), price)
 }
@@ -1106,7 +1212,7 @@ mod tests {
             assert!(w.at.x >= 0.0 && w.at.y >= 0.0 && w.at.x + w.at.w <= desk.w + 0.5 && w.at.y + w.at.h <= desk.h + 0.5, "off the desk: {w:?}");
             if let Look::Key { label, tag, .. } = &w.look {
                 let (size, _) = key_text(&fonts, w.at, label, tag);
-                assert!(size >= 10.0, "{label} {tag} is written at {size:.1}, too small to read");
+                assert!(size >= 11.0, "{label} {tag} is written at {size:.1}, too small to read");
                 assert!(w.at.h >= 18.0, "{label} is only {:.1} high", w.at.h);
                 keys += 1;
             }

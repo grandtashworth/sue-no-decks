@@ -36,6 +36,15 @@ pub fn install() -> Result<(), Fault> {
         write_file(&bin, &bytes, false).map_err(Fault::deck)?;
         std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(Fault::deck)?;
     }
+    // The listener lives beside it.
+    let ear = me.with_file_name("sue-no-decks-ear");
+    if ear.is_file() && bin.canonicalize().ok().as_ref() != Some(&me) {
+        let to = bin.with_file_name("sue-no-decks-ear");
+        write_file(&to, &std::fs::read(&ear).map_err(Fault::deck)?, false).map_err(Fault::deck)?;
+        std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(Fault::deck)?;
+    } else if !ear.is_file() {
+        println!("sue-no-decks-ear is not beside this program, so songs can't be split or written down. Build it with: cargo build --release");
+    }
     let share = home.join(".local/share");
     let png = icon(256).ok_or_else(|| Fault::deck("no icon"))?.encode_png().map_err(Fault::deck)?;
     write_file(&share.join("icons/hicolor/256x256/apps/sue-no-decks.png"), &png, false).map_err(Fault::deck)?;
@@ -95,6 +104,7 @@ fn fill(app: &mut App) {
         app.decks[d].version = 1;
     }
     app.decks[0].mark = (6 * RATE as usize, 11 * RATE as usize);
+    app.decks[0].at = 9 * RATE as usize;
     app.limits = Limits { five_hour: Some(Gauge { used: 41.0, resets_at: 0 }), week: Some(Gauge { used: 78.0, resets_at: 0 }) };
     app.ledger = Default::default();
     app.wire = app::Wire::On;
@@ -141,6 +151,31 @@ fn fill(app: &mut App) {
         Some(app::Track { id: "demo-1".into(), title: "Cold Harbour (first take)".into(), clip: Arc::new(wave(20, 0.4)), at: 7 * RATE as usize });
     app.act(app::Act::Tool(1));
     app.console.clear();
+    app.files.dir = "/music/cold-harbour/parts/Cold Harbour".into();
+    app.files.all = [
+        ("bass.wav", 34),
+        ("drums.wav", 34),
+        ("guitar.wav", 34),
+        ("other.wav", 34),
+        ("piano.wav", 34),
+        ("song.wav", 34),
+        ("vocals.wav", 34),
+        ("Cold Harbour.gp5", 0),
+        ("Cold Harbour.mid", 0),
+        ("Cold Harbour.musicxml", 1),
+    ]
+    .into_iter()
+    .map(|(name, mb)| {
+        let path = app.files.dir.join(name);
+        decks_core::files::Entry {
+            name: name.into(),
+            kind: decks_core::files::kind(&path).unwrap_or(decks_core::files::Kind::Sound),
+            path,
+            bytes: (mb << 20) + 41_000,
+        }
+    })
+    .collect();
+    app.files.picked = Some(7);
     app.hover = Some(app::Act::Tool(1));
     app.say(Origin::Deck, Level::Info, "Project cold-harbour is on the desk");
     app.say(Origin::Deck, Level::Good, "Deck A: 24.0 s loaded");

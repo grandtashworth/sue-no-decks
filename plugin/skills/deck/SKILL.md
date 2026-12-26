@@ -14,6 +14,12 @@ The desk is a window the person is looking at. Everything you do with the `deck_
 5. `deck_patch` puts the call on the patch bay. Plug in what is on the desk (`@script`, `@style`, `@title`, `@song`, `@deck-a`, `@file-a`), and leave `idempotency_key = "@new-key"` as it is, instead of repeating it. Read `will_send` in the answer: it is what Suno will really get.
 6. If it needs arming, tell the person in one sentence what will be sent and its price, and ask them to press ARM. Then `deck_fire`. One shot per arming, and any change disarms it.
 
+## Samples, parts and scores
+
+- To build a remix, `keep` the good pieces with `deck_audio`, then `splice` or `lay` them onto deck B. Nothing changes the person's own files.
+- For parts, tab, notation or MIDI, use `split_and_score`, or `score` for one instrument. Both are free and local, where Suno charges credits. Splitting can take four times as long as the music lasts: look at `listening` in `deck_status`, and don't poll more than once a minute.
+- Always say the score is a draft by ear, and that a person should check it.
+
 ## Rules
 
 - A song marked `1 DL` can't be played here without using a download. Only the person can agree to that. Offer its `url`, which plays free in a browser.
