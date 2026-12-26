@@ -12,7 +12,7 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 ### Changed
 
 - `unsafe` code is forbidden in every crate.
-- The window test waits for each step to show its result, so a slow machine can't fail it. On GitHub, lint, tests and window run side by side.
+- The window test waits for each step to show its result, so a slow machine can't fail it. It also gave up on a kept sample that arrived a moment late, which is what stopped 0.3.0 from being published. On GitHub, lint, tests and window run side by side.
 
 ## [0.3.1] - 2026-12-26
 
@@ -24,7 +24,7 @@ The first package with everything in 0.3.0, which was tagged but never published
 
 ### Fixed
 
-- The window test marked a cut before a slow machine had finished loading the song.
+- The window test marked a cut without waiting for the song to load.
 
 ## [0.3.0] - 2026-12-26
 

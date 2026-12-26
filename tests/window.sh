@@ -53,7 +53,8 @@ say deck_audio '{"deck":"b","action":"splice"}' | grep -q '"seconds": 1.0' || fa
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' '"seconds": 3.' || fail "the MP3 didn't load again"
 click 220 243; xdotool key i; click 610 243; xdotool key o k # a quarter and three quarters along
-until_ok ls "$work/My Song/samples/"*.wav || fail "KEEP CUT kept nothing: $(say deck_status | grep -A3 '"a"') $(say deck_console | tail -6)"
+kept() { ls "$work/My Song/samples/"*.wav; } # a function, so the * is looked up again on every try
+until_ok kept || fail "KEEP CUT kept nothing: $(say deck_status | grep -A3 '"a"') $(say deck_console | tail -6)"
 until_ok ffprobe -v error "$work/My Song/samples/"*.wav || fail "the sample can't be read"
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/samples/"*.wav)
 python3 -c "import sys; sys.exit(not 1.2 < $long < 1.8)" || fail "the cut is $long s, not about half of 3"
