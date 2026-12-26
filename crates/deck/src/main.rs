@@ -3,6 +3,7 @@
 mod app;
 mod desk;
 mod editor;
+mod explain;
 mod install;
 mod paint;
 mod sound;
@@ -281,6 +282,17 @@ impl Shell {
                     self.drag = Drag::Knob(k, self.mouse.1, *(KNOBS[k].get)(&mut self.app.voice));
                 }
             }
+            Act::Song(_) if twice => self.app.act(Act::SongPlay),
+            Act::Seek => {
+                let t = ((self.mouse.0 - w.at.x - 8.0) / (w.at.w - 16.0).max(1.0)).clamp(0.0, 1.0);
+                if let Some(track) = &mut self.app.track {
+                    let to = (f64::from(t) * track.clip.frames.len() as f64) as usize;
+                    track.at = to;
+                    if self.app.player.as_ref().is_some_and(|p| p.deck == 2) {
+                        self.app.play_track(to);
+                    }
+                }
+            }
             act => self.app.act(act),
         }
     }
@@ -294,6 +306,11 @@ impl Shell {
     fn moved(&mut self) {
         match self.drag {
             Drag::None => {
+                let over = self.under().map(|w| w.act);
+                if over != self.app.hover {
+                    self.app.hover = over;
+                    self.redraw();
+                }
                 let icon = match self.under().map(|w| w.act) {
                     Some(Act::Focus(_)) => CursorIcon::Text,
                     Some(Act::Wave(_)) => CursorIcon::Crosshair,
@@ -338,6 +355,10 @@ impl Shell {
                 let all = self.app.console.iter().map(|e| 1 + e.text.len() / 60).sum::<usize>();
                 self.app.console_back = step(self.app.console_back, -lines * 3.0).min(all.saturating_sub(5));
             }
+            Act::Song(_) => {
+                let most = self.app.songs().len().saturating_sub(1);
+                self.app.song_scroll = step(self.app.song_scroll, lines * 3.0).min(most);
+            }
             Act::Knob(k) => {
                 let now = *(KNOBS[k].get)(&mut self.app.voice);
                 self.turn(k, Some(now + lines * (KNOBS[k].high - KNOBS[k].low) / 48.0));
@@ -373,6 +394,15 @@ impl Shell {
         };
         let Some(f) = self.app.focus else {
             let d = self.app.active;
+            if d == 2 {
+                match key {
+                    Key::Named(NamedKey::Space) => self.app.act(Act::SongPlay),
+                    Key::Named(NamedKey::ArrowUp) => self.app.act(Act::SongStep(true)),
+                    Key::Named(NamedKey::ArrowDown) => self.app.act(Act::SongStep(false)),
+                    _ => {}
+                }
+                return;
+            }
             match (key, letter.as_str()) {
                 (Key::Named(NamedKey::Space), _) => self.app.act(Act::Deck(d, Op::Play)),
                 (Key::Named(NamedKey::Delete), _) => self.app.act(Act::Deck(d, Op::Cut)),
@@ -407,9 +437,9 @@ impl Shell {
                     NamedKey::Delete => e.erase(if ctrl { Go::WordRight } else { Go::Right }),
                     NamedKey::Enter if !e.single => e.insert("\n"),
                     NamedKey::Tab => {
-                        let order = [Field::Title, Field::Script, Field::Style, Field::Patch];
+                        let order = [Field::Title, Field::Script, Field::Style, Field::Search, Field::Patch];
                         let i = order.iter().position(|o| *o == f).unwrap_or(0);
-                        self.app.focus = Some(order[(i + if shift { 3 } else { 1 }) % 4]);
+                        self.app.focus = Some(order[(i + if shift { 4 } else { 1 }) % 5]);
                     }
                     NamedKey::Space => e.insert(" "),
                     _ => {}
@@ -442,7 +472,11 @@ impl Shell {
             }
         }
         if self.app.field(f).text != before {
-            self.app.edited();
+            if f == Field::Search {
+                self.app.song_scroll = 0;
+            } else {
+                self.app.edited();
+            }
         }
         self.reveal(f);
     }
@@ -546,7 +580,7 @@ impl ApplicationHandler<Event> for Shell {
             WindowEvent::DroppedFile(p) => {
                 let d = match self.under().map(|w| w.act) {
                     Some(Act::Wave(d) | Act::Deck(d, _)) => d,
-                    _ => self.app.active,
+                    _ => self.app.active.min(1),
                 };
                 if self.app.project.is_some() {
                     self.app.load(d, p);

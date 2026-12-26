@@ -97,6 +97,51 @@ fn fill(app: &mut App) {
     app.decks[0].mark = (6 * RATE as usize, 11 * RATE as usize);
     app.limits = Limits { five_hour: Some(Gauge { used: 41.0, resets_at: 0 }), week: Some(Gauge { used: 78.0, resets_at: 0 }) };
     app.ledger = Default::default();
+    app.wire = app::Wire::On;
+    app.costs = serde_json::json!({ "sound": { "default_cost": 1 }, "midi_transcription": { "default_cost": 10 },
+        "two_stem_split": { "default_cost": 10 }, "twelve_stem_split": { "default_cost": 50 } });
+    app.tools = decks_core::board::TOOLS
+        .iter()
+        .map(|(n, _)| decks_core::patch::Tool {
+            name: n.to_string(),
+            title: n.to_string(),
+            about: "What Suno says about this tool. ".into(),
+            schema: serde_json::json!({ "required": ["id", "idempotency_key"], "properties": { "id": { "type": "string" }, "lyrics": { "type": "string" },
+                "style": { "type": "string" }, "title": { "type": "string" }, "idempotency_key": { "type": "string" } } }),
+            read_only: ["list", "retrieve", "wait", "library", "search", "liked", "clips", "get", "show", "me", "usage", "costs", "analysis", "models", "alignment", "start"]
+                .iter()
+                .any(|e| n.ends_with(e))
+                || matches!(*n, "visuals-download" | "account-upgrade"),
+        })
+        .collect();
+    (app.credits, app.downloads) = (Some(2310), Some(18));
+    app.library = Default::default();
+    let song = |i: usize, title: &str, len: f64, model: &str, unlocked| decks_core::library::Song {
+        id: format!("demo-{i}"),
+        title: title.into(),
+        duration: len,
+        model: model.into(),
+        created_at: format!("2026-12-{:02}", 26 - i),
+        unlocked,
+        ..Default::default()
+    };
+    app.library.merge(vec![
+        song(0, "Cold Harbour", 203.0, "v6", false),
+        song(1, "Cold Harbour (first take)", 198.0, "v6", true),
+        song(2, "Pilot House", 176.0, "v6-wild", false),
+        song(3, "Nobody Maintains the Lights", 241.0, "v6", true),
+        song(4, "Slipway", 155.0, "v6-mini", false),
+        song(5, "Harbour Bell, a very long title that goes on past the edge of its row and then some more", 164.0, "v6", false),
+        song(6, "Rust Choir", 222.0, "v6", false),
+        song(7, "Low Water", 187.0, "v6", false),
+    ]);
+    app.library.arrived("demo-1");
+    app.act(app::Act::Song(1));
+    app.track =
+        Some(app::Track { id: "demo-1".into(), title: "Cold Harbour (first take)".into(), clip: Arc::new(wave(20, 0.4)), at: 7 * RATE as usize });
+    app.act(app::Act::Tool(1));
+    app.console.clear();
+    app.hover = Some(app::Act::Tool(1));
     app.say(Origin::Deck, Level::Info, "Project cold-harbour is on the desk");
     app.say(Origin::Deck, Level::Good, "Deck A: 24.0 s loaded");
     app.say(Origin::Claude, Level::Info, "write");

@@ -20,7 +20,7 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   projects, audio, patch bay, ledger, limits. No window, no network
+crates/core   projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
 crates/link   Claude's way in: a socket per project, and the stdio MCP server
 crates/deck   the program: app.rs (state, what controls do), desk.rs (layout, drawing),
@@ -30,13 +30,16 @@ plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
 
 Keep the crates apart: `core` must stay usable by something with no window.
 
-A frame: `Desk::widgets` lists every control as plain data, `View::update` draws only those whose `Look` changed. Anything a control shows has to be in its `Look`, or it won't be redrawn. Sizes are desk units (1600 x 900 at least), never pixels.
+A frame: `Desk::widgets` lists every control as plain data, `View::update` draws only those whose `Look` changed. Anything a control shows has to be in its `Look`, or it won't be redrawn. Sizes are desk units (1920 x 1080 at least), never pixels.
 
 ## Rules
 
 - **Every message says whose it is.** Build a `Fault` where it happens: `deck` for us, `suno` when the server answered, `line` when it didn't. Pass Suno's words on unchanged.
 - **Nothing that may cost credits is sent unless a person armed it.** Only `readOnlyHint: true` from Suno counts as free. There must never be a way for Claude to arm, and any change to what would be sent disarms.
 - **A call that was cut off is never sent again by itself.** It may have been paid for.
+- **Say the price before the press.** Every key that reaches Suno shows its price, and every control has a sentence in `explain.rs`. A test fails if one is missing, or if a key is too small to read.
+- **A download is spent only by a person's second press.** `Job::Song` sends `confirm` nowhere else.
+- **Look at the board with all the real tools on it** (`--snapshot --demo` has them), never with a few placeholders.
 - **Never invent Suno's abilities.** Tools and parameters come from `tools/list` at sign-in. Before that the board shows what Suno's help page lists, unlit.
 - **Nothing hidden.** No menus, tabs or folding. A new control has to fit on the desk.
 - **No graphics card.** `tests/window.sh` fails if a GL or Vulkan library is loaded.

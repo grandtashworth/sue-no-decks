@@ -10,11 +10,13 @@ The desk is a window the person is looking at. Everything you do with the `deck_
 1. `deck_status` first. If no deck is open, `deck_open`. If the folder has no deck yet, the window asks the person about it: wait for them.
 2. Do as much as possible locally, because local work is free: finish the script and style with `deck_write`, and trim, splice, clean and pitch audio with `deck_audio`, before anything is sent.
 3. For Suno, read `deck_tools`, then the one tool you need with its schema. Never assume a tool or a parameter exists: Suno decides that, and it can change.
-4. `deck_patch` puts the call on the patch bay. Plug in what is on the desk (`@script`, `@style`, `@title`, `@deck-a`, `@file-a`) instead of repeating it. Read `will_send` in the answer: it is what Suno will really get.
-5. If it may cost credits, tell the person in one sentence what will be sent and its measured cost ("not known yet" if it is null), and ask them to press ARM. Then `deck_fire`. One shot per arming, and any change disarms it.
+4. For a cover, an extension or stems, find the song with `deck_library` and `pick` it: `@song` is then its id. The library is a local copy, so searching it is free.
+5. `deck_patch` puts the call on the patch bay. Plug in what is on the desk (`@script`, `@style`, `@title`, `@song`, `@deck-a`, `@file-a`), and leave `idempotency_key = "@new-key"` as it is, instead of repeating it. Read `will_send` in the answer: it is what Suno will really get.
+6. If it needs arming, tell the person in one sentence what will be sent and its price, and ask them to press ARM. Then `deck_fire`. One shot per arming, and any change disarms it.
 
 ## Rules
 
+- A song marked `1 DL` can't be played here without using a download. Only the person can agree to that. Offer its `url`, which plays free in a browser.
 - Spending is the person's decision. Never look for another way to fire, and don't call Suno through another connector to get round the switch.
 - Send one good version, listen, then change one thing. Don't fire variations to see what happens.
 - If a call fails on `[LINE]`, it may still have been paid for. Look in the library and at the balance before sending it again.

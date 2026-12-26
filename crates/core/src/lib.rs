@@ -4,8 +4,10 @@ pub mod audio;
 pub mod board;
 pub mod console;
 pub mod ledger;
+pub mod library;
 pub mod limits;
 pub mod patch;
+pub mod price;
 pub mod project;
 
 pub use console::{Entry, Fault, Level, Origin};
@@ -28,6 +30,11 @@ pub fn config_dir() -> PathBuf {
 /// What the deck has seen: the ledger and Claude's last known limits.
 pub fn state_dir() -> PathBuf {
     base("XDG_STATE_HOME", ".local/state")
+}
+
+/// The song library: the catalogue, and the sound of downloaded songs.
+pub fn data_dir() -> PathBuf {
+    base("XDG_DATA_HOME", ".local/share")
 }
 
 /// Write beside the file and swap it in, so a crash never leaves half a file.

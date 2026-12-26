@@ -2,11 +2,13 @@
 
 use crate::editor::Editor;
 use crate::sound::{self, Mic, Player, Recorder};
-use crate::suno::{self, Job, News};
+use crate::suno::{self, Job, Money, News, To};
 use decks_core::audio::{Clip, Voice};
 use decks_core::ledger::Ledger;
+use decks_core::library::{Library, Song};
 use decks_core::limits::Limits;
 use decks_core::patch::{self, Material, Tool};
+use decks_core::price;
 use decks_core::project::{Config, Project};
 use decks_core::{Entry, Fault, Level, Origin, board};
 use serde_json::{Value, json};
@@ -21,6 +23,7 @@ pub type Post = Arc<dyn Fn(Event) + Send + Sync>;
 pub enum Event {
     Claude(Value, Sender<Value>),
     Suno(News),
+    Track(String, Result<Clip, Fault>),
     Loaded(usize, Result<(Clip, PathBuf), Fault>),
     Voiced(usize, u64, Clip),
     Picked(Pick, Option<PathBuf>),
@@ -38,6 +41,7 @@ pub enum Field {
     Title,
     Script,
     Style,
+    Search,
     Patch,
 }
 
@@ -81,7 +85,18 @@ pub enum Act {
     Documented(usize),
     Arm,
     Fire,
-    Pull,
+    Send(usize),
+    /// A row of the song list, counted from the top of what the search shows.
+    Song(usize),
+    SongPlay,
+    SongStop,
+    /// True goes up the list.
+    SongStep(bool),
+    Seek,
+    SongOpen,
+    SongGet,
+    SongDeck(usize),
+    Sync,
     Console,
 }
 
@@ -120,6 +135,14 @@ impl Deck {
         let n = self.clip.frames.len();
         self.mark = (self.mark.0.min(n), self.mark.1.min(n));
     }
+}
+
+pub struct Track {
+    pub id: String,
+    pub title: String,
+    pub clip: Arc<Clip>,
+    /// Where to carry on after a pause.
+    pub at: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,7 +203,26 @@ pub struct App {
     pub credits: Option<i64>,
     pub armed: bool,
     pub firing: bool,
+    /// The picked song's id.
     pub song: Option<String>,
+    pub library: Library,
+    pub search: Editor,
+    pub song_scroll: usize,
+    pub syncing: bool,
+    /// The song in the player.
+    pub track: Option<Track>,
+    /// The song that would use up a download, waiting for a second press.
+    pub locked: Option<String>,
+    pub costs: Value,
+    pub downloads: Option<i64>,
+    /// What the mouse is over.
+    pub hover: Option<Act>,
+    /// Songs being made, and when to look at them next.
+    making: Vec<(String, Instant)>,
+    looked: Instant,
+    /// The last call that got no answer: tool, arguments without the key, and the key.
+    lost: Option<(String, Value, String)>,
+    sent: Option<(String, Value, String)>,
     pub ledger: Ledger,
     pub limits: Limits,
     pub changed: Option<Instant>,
@@ -225,6 +267,19 @@ impl App {
             armed: false,
             firing: false,
             song: None,
+            library: Library::load(),
+            search: Editor::line(""),
+            song_scroll: 0,
+            syncing: false,
+            track: None,
+            locked: None,
+            costs: Value::Null,
+            downloads: None,
+            hover: None,
+            making: Vec::new(),
+            looked: Instant::now(),
+            lost: None,
+            sent: None,
             ledger: Ledger::load(),
             limits: Limits::default(),
             changed: None,
@@ -343,6 +398,15 @@ impl App {
     pub fn tick(&mut self) -> Duration {
         if self.player.as_ref().is_some_and(Player::done) {
             self.player = None;
+            if let Some(t) = &mut self.track {
+                t.at = 0;
+            }
+        }
+        // Songs take a minute or two to make, so look now and then, for ten minutes at most.
+        self.making.retain(|m| m.1.elapsed() < Duration::from_secs(600));
+        if !self.making.is_empty() && self.looked.elapsed() > Duration::from_secs(15) {
+            self.looked = Instant::now();
+            self.job(Job::Check(self.making.iter().map(|m| m.0.clone()).collect()));
         }
         if self.recorder.as_ref().is_some_and(Recorder::ended) {
             self.stop_recording();
@@ -364,6 +428,8 @@ impl App {
             Duration::from_millis(33)
         } else if self.changed.is_some() {
             Duration::from_secs(1)
+        } else if !self.making.is_empty() {
+            Duration::from_secs(5)
         } else {
             Duration::from_secs(10)
         }
@@ -378,6 +444,7 @@ impl App {
             Field::Title => &mut self.title,
             Field::Script => &mut self.script,
             Field::Style => &mut self.style,
+            Field::Search => &mut self.search,
             Field::Patch => &mut self.patch,
         }
     }
@@ -474,7 +541,7 @@ impl App {
                 } else {
                     self.armed = !self.armed;
                     if self.armed {
-                        self.say(Origin::Deck, Level::Warn, "Armed for one shot. FIRE may cost credits. Any change disarms it");
+                        self.say(Origin::Deck, Level::Warn, "Armed for one SEND. Any change puts the safety back on");
                     }
                 }
             }
@@ -483,16 +550,152 @@ impl App {
                     self.fault(f);
                 }
             }
-            Act::Pull => match (self.song.clone(), &self.project) {
-                (Some(url), Some(p)) => {
-                    let end = [".wav", ".flac", ".m4a"].into_iter().find(|e| url.contains(e)).unwrap_or(".mp3");
-                    let to = p.take("suno").with_extension(&end[1..]);
-                    self.job(Job::Fetch(url, to));
-                    self.deck_says("Fetching the song to deck B");
+            Act::Send(d) => {
+                let (name, clip) = (self.decks[d].name.clone(), self.decks[d].clip.clone());
+                if clip.is_empty() {
+                    return self.fault(Fault::deck(format!("Deck {} is empty", ["A", "B"][d])));
                 }
-                _ => self.fault(Fault::deck("Suno hasn't given a link to a song yet")),
+                let title = if self.title.text.trim().is_empty() { name } else { self.title.text.clone() };
+                match clip.wav() {
+                    Ok(wav) => {
+                        self.deck_says(format!("Uploading deck {} to Suno as \"{title}\"", ["A", "B"][d]));
+                        self.job(Job::Upload { title, wav });
+                    }
+                    Err(f) => self.fault(f),
+                }
+            }
+            Act::Song(i) => {
+                self.song = self.songs().get(i).map(|s| s.id.clone());
+                (self.locked, self.armed, self.active) = (None, false, 2);
+            }
+            Act::SongStep(back) => self.step(back),
+            Act::SongPlay => self.play_song(),
+            Act::SongStop => {
+                if self.player.as_ref().is_some_and(|p| p.deck == 2) {
+                    self.player = None;
+                }
+                if let Some(t) = &mut self.track {
+                    t.at = 0;
+                }
+            }
+            Act::SongOpen => match self.picked().map(|s| s.url.clone()) {
+                Some(url) if url.starts_with("https://suno.com/") => {
+                    if let Err(e) = suno::browse(&url) {
+                        self.fault(Fault::deck(format!("Can't open your browser: {e}")));
+                    }
+                }
+                _ => self.fault(Fault::deck("Pick a song in the list first")),
             },
-            Act::Nothing | Act::Focus(_) | Act::Wave(_) | Act::Knob(_) | Act::Console => {}
+            Act::SongGet => {
+                let sure = self.locked.is_some() && self.locked == self.song;
+                self.want(To::Keep, sure);
+            }
+            Act::SongDeck(d) => self.want(To::Deck(d), false),
+            Act::Sync => {
+                self.deck_says("Reading your whole song list from Suno");
+                self.sync(true);
+            }
+            Act::Nothing | Act::Focus(_) | Act::Wave(_) | Act::Knob(_) | Act::Seek | Act::Console => {}
+        }
+    }
+
+    fn money(&mut self, m: Money) {
+        self.credits = Some(m.credits);
+        self.downloads = m.downloads.or(self.downloads);
+    }
+
+    /// What the search shows, newest first.
+    pub fn songs(&self) -> Vec<&Song> {
+        self.library.find(&self.search.text)
+    }
+
+    pub fn picked(&self) -> Option<&Song> {
+        self.library.get(self.song.as_ref()?)
+    }
+
+    fn sync(&mut self, all: bool) {
+        if self.syncing || !self.tools.iter().any(|t| t.name == "library-list") {
+            return;
+        }
+        let songs = &self.library.songs;
+        let known = songs.iter().map(|s| s.id.clone()).collect();
+        let unlocked = songs.iter().filter(|s| s.unlocked).map(|s| s.id.clone()).collect();
+        self.job(Job::Library { known, unlocked, all: all || songs.is_empty() });
+        self.syncing = true;
+    }
+
+    fn step(&mut self, back: bool) {
+        let songs = self.songs();
+        let at = songs.iter().position(|s| Some(&s.id) == self.song.as_ref());
+        let to = match at {
+            None => 0,
+            Some(i) if back => i.saturating_sub(1),
+            Some(i) => (i + 1).min(songs.len().saturating_sub(1)),
+        };
+        let Some(next) = songs.get(to).map(|s| (s.id.clone(), self.library.is_here(&s.id) || s.unlocked)) else { return };
+        let playing = self.player.as_ref().is_some_and(|p| p.deck == 2);
+        (self.song, self.locked, self.armed) = (Some(next.0), None, false);
+        self.song_scroll = self.song_scroll.min(to).max((to + 1).saturating_sub(6));
+        if playing {
+            self.player = None;
+            if next.1 {
+                self.play_song();
+            }
+        }
+    }
+
+    /// Get the picked song's sound, from here if it is here.
+    fn want(&mut self, to: To, confirm: bool) {
+        let Some(id) = self.song.clone() else { return self.fault(Fault::deck("Pick a song in the list first")) };
+        if self.library.is_here(&id) {
+            return self.use_song(&id, to);
+        }
+        if self.wire != Wire::On {
+            return self.fault(Fault::deck("That song isn't on this computer, and Suno isn't connected"));
+        }
+        self.deck_says("Asking Suno for the song");
+        self.job(Job::Song { file: self.library.file(&id), id, confirm, to });
+    }
+
+    fn use_song(&mut self, id: &str, to: To) {
+        let path = self.library.file(id);
+        match to {
+            To::Keep => {}
+            To::Deck(d) => self.load(d, path),
+            To::Play => {
+                let (post, id) = (self.post.clone(), id.to_string());
+                std::thread::spawn(move || post(Event::Track(id, Clip::load(&path))));
+            }
+        }
+    }
+
+    pub fn play_song(&mut self) {
+        self.active = 2;
+        if let Some(p) = self.player.take_if(|p| p.deck == 2) {
+            if let Some(t) = &mut self.track {
+                t.at = p.at();
+            }
+            // The same key pauses, unless another song has been picked since.
+            if self.track.as_ref().map(|t| &t.id) == self.song.as_ref() {
+                return;
+            }
+        }
+        match &self.track {
+            Some(t) if Some(&t.id) == self.song.as_ref() => self.play_track(t.at),
+            _ => self.want(To::Play, false),
+        }
+    }
+
+    pub fn play_track(&mut self, from: usize) {
+        if self.recorder.is_some() {
+            return self.fault(Fault::deck("Recording. Press STOP first"));
+        }
+        let Some(t) = &self.track else { return };
+        let end = t.clip.frames.len();
+        self.player = None;
+        match Player::start(2, &t.clip, from.min(end), end) {
+            Ok(p) => self.player = Some(p),
+            Err(f) => self.fault(f),
         }
     }
 
@@ -513,7 +716,14 @@ impl App {
     }
 
     fn material(&self) -> Result<Material, Fault> {
-        let mut m = Material { title: self.title.text.clone(), script: self.script.text.clone(), style: self.style_text(), ..Default::default() };
+        let mut m = Material {
+            title: self.title.text.clone(),
+            script: self.script.text.clone(),
+            style: self.style_text(),
+            song: self.song.clone().unwrap_or_default(),
+            key: decks_suno::random()?,
+            ..Default::default()
+        };
         for (i, d) in self.decks.iter().enumerate() {
             // Making a WAV of a whole song is not free, so only when it is plugged in.
             let used = [["@deck-a", "@file-a"], ["@deck-b", "@file-b"]][i].iter().any(|t| self.patch.text.contains(t));
@@ -530,14 +740,28 @@ impl App {
         }
         let tool = self.tool.and_then(|i| self.tools.get(i)).cloned().ok_or_else(|| Fault::deck("Pick something on the Suno board first"))?;
         if !tool.read_only && !self.armed {
-            return Err(Fault::deck(format!("Safety is on. {} may cost credits: a person has to press ARM first", tool.name)));
+            return Err(Fault::deck(format!("Safety is on. {} changes or may cost something: a person has to press ARM first", tool.name)));
         }
         for (i, name) in ["@file-a", "@file-b"].iter().enumerate() {
             if self.patch.text.contains(name) && self.decks[i].path.is_none() && !self.decks[i].clip.is_empty() {
                 self.keep(i);
             }
         }
-        let args = patch::resolve(&tool, &self.patch.text, &self.material()?)?;
+        let mut m = self.material()?;
+        // Suno makes one thing per key. If the last answer was lost, the same call keeps its key,
+        // so sending it again fetches what was made and doesn't pay for another.
+        let bare = |v: &Value| {
+            let mut v = v.clone();
+            v.as_object_mut().map(|o| o.remove("idempotency_key"));
+            v
+        };
+        let mut args = patch::resolve(&tool, &self.patch.text, &m)?;
+        if let Some((_, _, key)) = self.lost.take_if(|l| l.0 == tool.name && l.1 == bare(&args)) {
+            m.key = key;
+            args = patch::resolve(&tool, &self.patch.text, &m)?;
+            self.deck_says("The last answer was lost, so this asks for the same songs again. Suno charges once per key");
+        }
+        self.sent = Some((tool.name.clone(), bare(&args), args["idempotency_key"].as_str().unwrap_or("").into()));
         self.armed = false;
         self.firing = true;
         self.deck_says(format!("Sent {} to Suno", tool.name));
@@ -571,8 +795,17 @@ impl App {
         });
     }
 
+    /// A library song goes by its title. Anything else goes by its file name.
+    fn called(&self, path: &Path) -> String {
+        let id = path.file_stem().unwrap_or_default().to_string_lossy();
+        match self.library.get(&id) {
+            Some(s) if self.library.file(&id) == path && !s.title.is_empty() => s.title.clone(),
+            _ => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        }
+    }
+
     pub fn load(&mut self, d: usize, path: PathBuf) {
-        self.deck_says(format!("Loading {} to deck {}", path.file_name().unwrap_or_default().to_string_lossy(), ["A", "B"][d]));
+        self.deck_says(format!("Loading {} to deck {}", self.called(&path), ["A", "B"][d]));
         let post = self.post.clone();
         std::thread::spawn(move || post(Event::Loaded(d, Clip::load(&path).map(|c| (c, path)))));
     }
@@ -704,16 +937,23 @@ impl App {
                 self.folder = p;
                 self.begin();
             }
+            Event::Track(_, Err(f)) => self.fault(f),
+            Event::Track(id, Ok(clip)) => {
+                let title = self.library.get(&id).map(|s| s.title.clone()).unwrap_or_default();
+                self.track = Some(Track { id, title, clip: clip.into(), at: 0 });
+                self.play_track(0);
+            }
             Event::Loaded(_, Err(f)) => self.fault(f),
             Event::Loaded(d, Ok((clip, path))) => {
                 self.say(Origin::Deck, Level::Good, format!("Deck {}: {:.1} s loaded", ["A", "B"][d], clip.seconds()));
                 if self.player.as_ref().is_some_and(|p| p.deck == d) {
                     self.player = None;
                 }
+                let name = self.called(&path);
                 let deck = &mut self.decks[d];
                 deck.change(clip);
                 deck.mark = (0, 0);
-                deck.name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                deck.name = name;
                 deck.path = Some(path);
                 self.edited();
             }
@@ -745,21 +985,85 @@ impl App {
                 self.wire = Wire::On;
                 self.say(Origin::Suno, Level::Good, format!("Connected. {} tools on the board, exactly as Suno lists them", t.len()));
                 (self.tools, self.tool, self.armed) = (t, None, false);
+                // The board keeps one order, whatever order Suno sends.
+                self.tools.sort_by_key(|t| board::place(&t.name));
+                self.sync(false);
             }
             News::Credits(Err(f)) => self.fault(f),
-            News::Credits(Ok(n)) => {
-                if self.credits != Some(n)
-                    && let Err(f) = self.ledger.add(&project, "", None, Some(n))
+            News::Credits(Ok(m)) => {
+                if self.credits != Some(m.credits)
+                    && let Err(f) = self.ledger.add(&project, "", None, Some(m.credits))
                 {
                     self.fault(f);
                 }
-                self.credits = Some(n);
+                self.money(m);
             }
-            News::Fetched(Ok(p)) => self.load(1, p),
-            News::Fetched(Err(f)) => self.fault(f),
+            News::Costs(v) => self.costs = v,
+            News::Songs(songs) => {
+                for s in &songs {
+                    if self.making.iter().any(|m| m.0 == s.id) {
+                        self.making.retain(|m| m.0 != s.id);
+                        self.song = Some(s.id.clone());
+                        self.say(Origin::Suno, Level::Good, format!("\"{}\" is ready, {}. It is at the top of your songs", s.title, s.clock()));
+                    }
+                }
+                self.library.merge(songs);
+                if !self.syncing
+                    && let Err(f) = self.library.save()
+                {
+                    self.fault(f);
+                }
+            }
+            News::Synced(r) => {
+                self.syncing = false;
+                match r {
+                    Ok(all) => {
+                        if let Some(all) = all {
+                            self.library.keep(&all);
+                        }
+                        self.say(Origin::Deck, Level::Good, format!("{} songs in your library", self.library.songs.len()));
+                    }
+                    Err(f) => self.fault(f),
+                }
+                if let Err(f) = self.library.save() {
+                    self.fault(f);
+                }
+            }
+            News::Locked(id) => {
+                let left = self.downloads.map_or(String::new(), |n| format!(" You have {n} left."));
+                let title = self.library.get(&id).map(|s| s.title.clone()).unwrap_or_default();
+                self.say(
+                    Origin::Suno,
+                    Level::Warn,
+                    format!("\"{title}\" would use 1 download.{left} Press USE 1 DOWNLOAD if you want that, or OPEN ON SUNO to hear it free"),
+                );
+                self.locked = Some(id);
+            }
+            News::Got(id, _, Err(f)) => {
+                self.making.retain(|m| m.0 != id);
+                self.fault(f);
+            }
+            News::Got(id, to, Ok(())) => {
+                self.library.arrived(&id);
+                self.locked = None;
+                if let Err(f) = self.library.save() {
+                    self.fault(f);
+                }
+                self.say(Origin::Deck, Level::Good, "The song is on this computer now");
+                self.use_song(&id, to);
+            }
+            News::Uploaded(Ok(id)) => {
+                self.say(Origin::Suno, Level::Good, "Upload received. Suno is checking it");
+                self.making.push((id, Instant::now()));
+            }
+            News::Uploaded(Err(f)) => self.fault(f),
             News::Fired { tool, before, after, result } => {
                 self.firing = false;
-                self.credits = after.or(self.credits);
+                if let Some(m) = after {
+                    self.money(m);
+                }
+                let (before, after) = (before.map(|m| m.credits), after.map(|m| m.credits));
+                let sent = self.sent.take();
                 if !tool.read_only
                     && let Err(f) = self.ledger.add(&project, &tool.name, before, after)
                 {
@@ -768,11 +1072,24 @@ impl App {
                 let cost = before.zip(after).map(|(b, a)| b - a);
                 let reply = match result {
                     Ok(a) => {
-                        self.song = song_link(&a.value).or(self.song.take());
+                        let d = a.data();
+                        if tool.name.starts_with("audio-") || tool.name == "speech-create" {
+                            let ids = d["clip_ids"].as_array().cloned().unwrap_or_default();
+                            self.making.extend(ids.iter().filter_map(Value::as_str).map(|i| (i.to_string(), Instant::now())));
+                        }
+                        // Making a voice and buying credits happen on Suno's own pages.
+                        if let Some(url) = d["url"].as_str().filter(|u| u.starts_with("https://suno.com/"))
+                            && matches!(tool.name.as_str(), "voices-start" | "account-upgrade")
+                        {
+                            let _ = suno::browse(url);
+                        }
                         self.say(Origin::Suno, Level::Good, a.text.chars().take(1500).collect::<String>());
                         json!({ "suno": a.text, "credits_used": cost, "credits_left": self.credits })
                     }
                     Err(f) => {
+                        if f.origin == Origin::Line {
+                            self.lost = sent.filter(|s| !s.2.is_empty());
+                        }
                         let v = json!({ "fault": f.to_string() });
                         self.fault(f);
                         v
@@ -842,7 +1159,7 @@ impl App {
                 if self.wire != Wire::On {
                     return Err(Fault::deck("Not signed in to Suno. Ask the person to press SIGN IN on the deck"));
                 }
-                let one = |t: &Tool| json!({ "name": t.name, "about": t.about, "may_cost_credits": !t.read_only, "measured_cost": self.ledger.cost(&t.name).map(|c| c.0) });
+                let one = |t: &Tool| json!({ "name": t.name, "about": t.about, "needs_arming": !t.read_only, "price": price::of(t, &self.costs, &self.ledger).why });
                 match text("name") {
                     None => self.tools.iter().map(one).collect(),
                     Some(n) => {
@@ -861,11 +1178,38 @@ impl App {
                     self.patch = Editor::page(&patch::from_args(a));
                 }
                 let args = patch::resolve(&self.tools[i], &self.patch.text, &self.material()?)?;
-                json!({ "will_send": patch::preview(&args), "patch": self.patch.text, "needs_arming": !self.tools[i].read_only, "measured_cost": self.ledger.cost(n).map(|c| c.0) })
+                json!({ "will_send": patch::preview(&args), "patch": self.patch.text, "needs_arming": !self.tools[i].read_only, "price": price::of(&self.tools[i], &self.costs, &self.ledger).why })
             }
             "fire" => {
                 self.fire()?;
                 return Ok(None);
+            }
+            "library" => {
+                if let Some(id) = text("pick") {
+                    let id = self.library.get(id).ok_or_else(|| Fault::deck("There is no song with that id in the library"))?.id.clone();
+                    // Put it where the person can see it.
+                    self.search = Editor::line("");
+                    self.song_scroll = self.songs().iter().position(|s| s.id == id).unwrap_or(0).saturating_sub(2);
+                    (self.song, self.locked, self.armed) = (Some(id), None, false);
+                }
+                match text("action") {
+                    Some("play") => self.play_song(),
+                    Some("stop") => self.act(Act::SongStop),
+                    Some("deck_a") => self.want(To::Deck(0), false),
+                    Some("deck_b") => self.want(To::Deck(1), false),
+                    _ => {}
+                }
+                let n = ask["limit"].as_u64().unwrap_or(20).min(200) as usize;
+                let found = self.library.find(text("search").unwrap_or(""));
+                let songs: Vec<Value> = found
+                    .iter()
+                    .take(n)
+                    .map(|s| {
+                        json!({ "id": s.id, "title": s.title, "made": s.created_at, "length": s.clock(), "model": s.model, "style": s.style,
+                            "liked": s.liked, "hear": crate::explain::hear(self, s), "url": s.url })
+                    })
+                    .collect();
+                json!({ "found": found.len(), "songs": songs })
             }
             "console" => {
                 let n = ask["lines"].as_u64().unwrap_or(20).clamp(1, 200) as usize;
@@ -937,25 +1281,10 @@ impl App {
             "playing": self.player.is_some(), "recording": self.recorder.is_some(),
             "suno": { "signed_in": self.wire == Wire::On, "credits_left": self.credits, "credits_spent_today": self.ledger.spent_today(),
                       "tool": self.tool.and_then(|i| self.tools.get(i)).map(|t| &t.name), "patch": self.patch.text, "armed": self.armed, "waiting": self.firing },
+            "song_picked": self.picked().map(|s| json!({ "id": s.id, "title": s.title })), "downloads_left": self.downloads,
             "claude_used_percent": { "five_hour": gauge(self.limits.five_hour), "week": gauge(self.limits.week) },
             "board": board::BANKS.iter().map(|b| (b.name.to_string(), json!(b.words))).collect::<serde_json::Map<_, _>>(),
         })
-    }
-}
-
-/// The first link to a sound file anywhere in an answer.
-fn song_link(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => s
-            .split(|c: char| c.is_whitespace() || "\"'<>()[]\\".contains(c))
-            .find(|w| {
-                let path = w.split(['?', '#']).next().unwrap_or("");
-                w.starts_with("https://") && [".mp3", ".wav", ".m4a", ".flac"].iter().any(|e| path.ends_with(e))
-            })
-            .map(String::from),
-        Value::Array(a) => a.iter().find_map(song_link),
-        Value::Object(o) => o.values().find_map(song_link),
-        _ => None,
     }
 }
 
@@ -1008,12 +1337,5 @@ mod tests {
         assert_eq!(a.decks[1].clip.seconds(), 0.5);
         a.operate(0, Op::Undo).unwrap();
         assert_eq!(a.decks[0].clip.seconds(), 1.0);
-    }
-
-    #[test]
-    fn finds_the_song() {
-        let v = json!({ "content": [{ "text": "Ready: https://x.example/a.mp3?t=1 enjoy" }] });
-        assert_eq!(song_link(&v).unwrap(), "https://x.example/a.mp3?t=1");
-        assert!(song_link(&json!("https://suno.com/song/1")).is_none());
     }
 }

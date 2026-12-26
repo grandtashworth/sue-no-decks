@@ -21,11 +21,13 @@ fn tools() -> Value {
             "action": { "type": "string", "enum": ["load", "save", "trim", "cut", "splice", "fade_in", "fade_out", "normalise", "reverse", "voice", "undo", "play", "stop"] },
             "path": { "type": "string", "description": "For load." }, "from": { "type": "number" }, "to": { "type": "number" },
             "voice": { "type": "object", "description": "low_cut Hz 0-400, gate 0-1, warmth dB -12-12, presence dB -12-12, squeeze 0-1, pitch semitones -12-12, gain dB -24-24" } } } },
-        { "name": "deck_tools", "description": "Suno's own tools for this account, exactly as Suno lists them, with parameters, whether each may cost credits, and its measured cost so far.",
+        { "name": "deck_tools", "description": "Suno's own tools for this account, exactly as Suno lists them, with parameters, whether each needs arming, and its price.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "One tool, with its full schema." } } }, "annotations": { "readOnlyHint": true } },
-        { "name": "deck_patch", "description": "Put a Suno tool on the patch bay with its arguments, ready to fire. Free. Use \"@script\", \"@style\", \"@title\", \"@deck-a\" (base64 WAV) or \"@file-a\" (saved path) to plug in what is on the deck. The answer's `will_send` is what Suno will really get: check it before asking for ARM.",
+        { "name": "deck_library", "description": "The person's own Suno songs, catalogued on this computer, newest first. Free. `search` looks in title, style and model. `pick` puts a song in the player and behind the \"@song\" label. `action` plays it or puts it on a deck. `hear` says HERE (on this computer), FREE (downloaded before) or 1 DL (playing it here would use a download, which only the person can agree to; its url plays free in a browser).",
+          "inputSchema": { "type": "object", "properties": { "search": { "type": "string" }, "limit": { "type": "integer" }, "pick": { "type": "string", "description": "A song id." }, "action": { "type": "string", "enum": ["play", "stop", "deck_a", "deck_b"] } } } },
+        { "name": "deck_patch", "description": "Put a Suno tool on the patch bay with its arguments, ready to fire. Free. Use \"@script\", \"@style\", \"@title\", \"@song\" (the picked song's id), \"@new-key\" (for idempotency_key), \"@deck-a\" (base64 WAV) or \"@file-a\" (saved path) to plug in what is on the deck. The answer's `will_send` is what Suno will really get: check it before asking for ARM.",
           "inputSchema": { "type": "object", "required": ["tool"], "properties": { "tool": { "type": "string" }, "arguments": { "type": "object" } } } },
-        { "name": "deck_fire", "description": "Send the patch to Suno and wait for the answer. A tool that may cost credits is refused unless the person has pressed ARM on the deck: say what it will do and what it has cost before, then ask them to arm it. Never try to get round this.",
+        { "name": "deck_fire", "description": "Send the patch to Suno and wait for the answer. A tool that may cost credits is refused unless the person has pressed ARM on the deck: say what it will do and its price, then ask them to arm it. Never try to get round this.",
           "inputSchema": none, "annotations": { "destructiveHint": true } },
         { "name": "deck_console", "description": "The last messages on the deck's console, each marked DECK, SUNO, LINE (the connection) or CLAUDE.",
           "inputSchema": { "type": "object", "properties": { "lines": { "type": "integer" } } }, "annotations": { "readOnlyHint": true } }
@@ -37,6 +39,18 @@ fn here() -> PathBuf {
     Project::find(&from).unwrap_or(from)
 }
 
+/// This program's file. After an update the running copy's own file is gone, and Linux says so
+/// at the end of its name; the new one is in its place.
+fn program() -> PathBuf {
+    let me = std::env::current_exe().unwrap_or_default();
+    if me.is_file() {
+        return me;
+    }
+    let name = me.to_string_lossy();
+    let new = PathBuf::from(name.strip_suffix(" (deleted)").unwrap_or(&name));
+    if new.is_file() { new } else { "sue-no-decks".into() }
+}
+
 fn open(folder: Option<&str>) -> Result<Value, Fault> {
     use std::process::{Command, Stdio};
     let folder = folder.map_or_else(here, PathBuf::from);
@@ -46,7 +60,7 @@ fn open(folder: Option<&str>) -> Result<Value, Fault> {
     if crate::send(&folder, &json!({ "do": "raise" })).is_ok() {
         return Ok("The deck is already open, so it was brought to the front.".into());
     }
-    let me = std::env::current_exe().map_err(Fault::deck)?;
+    let me = program();
     let mut deck = Command::new(me);
     deck.arg("--project").arg(&folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     std::os::unix::process::CommandExt::process_group(&mut deck, 0);
@@ -122,7 +136,7 @@ fn claude_is_told_whose_fault_it_was() {
     let mut p = PathBuf::from("/nonexistent");
     let mut ask = |v: Value| respond(&v, &mut p, "0");
     assert!(ask(json!({ "method": "notifications/initialized" })).is_none());
-    assert_eq!(ask(json!({ "id": 1, "method": "tools/list" })).unwrap()["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(ask(json!({ "id": 1, "method": "tools/list" })).unwrap()["result"]["tools"].as_array().unwrap().len(), 9);
     let r = ask(json!({ "id": 2, "method": "tools/call", "params": { "name": "deck_status" } })).unwrap();
     assert_eq!(r["result"]["isError"], true);
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().starts_with("[DECK]"));

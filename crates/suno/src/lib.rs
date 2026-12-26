@@ -3,7 +3,7 @@
 
 mod oauth;
 
-pub use oauth::{Credentials, sign_in};
+pub use oauth::{Credentials, random, sign_in};
 
 use decks_core::{Fault, patch::Tool};
 use serde_json::{Value, json};
@@ -29,6 +29,16 @@ pub(crate) fn agent(seconds: u64) -> ureq::Agent {
 pub struct Answer {
     pub value: Value,
     pub text: String,
+}
+
+impl Answer {
+    /// The answer as data. Suno sends it as JSON inside a piece of text.
+    pub fn data(&self) -> Value {
+        match &self.value["structuredContent"] {
+            Value::Null => serde_json::from_str(&self.text).unwrap_or_default(),
+            v => v.clone(),
+        }
+    }
 }
 
 pub struct Suno {
@@ -185,6 +195,16 @@ fn read_stream(r: impl Read, id: Option<u64>) -> Result<Value, Fault> {
         }
     }
     Err(Fault::line("Suno hung up before answering"))
+}
+
+/// Send a file to the one-time address Suno gave for it.
+pub fn put(url: &str, bytes: &[u8]) -> Result<(), Fault> {
+    if !url.starts_with("https://") {
+        return Err(Fault::deck("files are only sent over https"));
+    }
+    let res = agent(300).put(url).send(bytes).map_err(|e| Fault::line(format!("the upload didn't arrive: {e}")))?;
+    let status = res.status();
+    if status.is_success() { Ok(()) } else { Err(Fault::suno(format!("HTTP {} for the upload", status.as_u16()))) }
 }
 
 /// Fetch a finished song from a link Suno gave.

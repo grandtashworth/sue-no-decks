@@ -45,11 +45,15 @@ pub struct Material {
     pub title: String,
     pub script: String,
     pub style: String,
+    /// The id of the song picked in the library.
+    pub song: String,
+    /// Suno makes and charges for one thing per key, however often it is sent.
+    pub key: String,
     /// WAV bytes and saved path for decks A and B, when they hold something.
     pub audio: [Option<(Vec<u8>, String)>; 2],
 }
 
-fn plug(name: &str, spec: &Value) -> Option<&'static str> {
+fn plug(tool: &str, name: &str, spec: &Value) -> Option<&'static str> {
     let n = name.to_lowercase();
     let kind = spec["type"].as_str().unwrap_or("string");
     if kind != "string" || spec.get("enum").is_some() || n.contains("negative") || n.contains("exclude") {
@@ -57,6 +61,9 @@ fn plug(name: &str, spec: &Value) -> Option<&'static str> {
     }
     match n.as_str() {
         _ if n.contains("lyric") => Some("@script"),
+        "id" if tool.starts_with("audio-") && !tool.contains("upload") && tool != "audio-listen-wait" => Some("@song"),
+        "song_id" => Some("@song"),
+        "idempotency_key" => Some("@new-key"),
         "style" | "styles" | "tags" | "style_prompt" | "style_of_music" => Some("@style"),
         "title" | "song_title" => Some("@title"),
         _ if n.contains("base64") || n == "audio_data" => Some("@deck-a"),
@@ -71,14 +78,17 @@ pub fn lines(tool: &Tool) -> String {
     let mut out = String::new();
     let Some(props) = tool.schema["properties"].as_object() else { return out };
     let mut names: Vec<&String> = props.keys().collect();
-    names.sort_by_key(|n| (!required.contains(&n.as_str()), plug(n, &props[*n]).is_none()));
+    names.sort_by_key(|n| (!required.contains(&n.as_str()), plug(&tool.name, n, &props[*n]).is_none()));
     for name in names {
         let spec = &props[name];
         let must = required.contains(&name.as_str());
-        if let Some(p) = plug(name, spec) {
+        if let Some(p) = plug(&tool.name, name, spec) {
             out += &format!("{name} = {p}\n");
         } else if must {
             let start = spec.get("default").map(show).unwrap_or_default();
+            if let Some(e) = spec["enum"].as_array() {
+                out += &format!("# {name} is one of: {}\n", e.iter().map(show).collect::<Vec<_>>().join(" | "));
+            }
             out += &format!("{name} = {start}\n");
         } else {
             let hint = match (spec["enum"].as_array(), spec["type"].as_str()) {
@@ -97,7 +107,7 @@ fn show(v: &Value) -> String {
 }
 
 /// The labels that stand for what is on the desk.
-const LABELS: [&str; 7] = ["@script", "@style", "@title", "@deck-a", "@deck-b", "@file-a", "@file-b"];
+const LABELS: [&str; 9] = ["@song", "@new-key", "@script", "@style", "@title", "@deck-a", "@deck-b", "@file-a", "@file-b"];
 
 /// Turn arguments, for example from Claude, into lines.
 pub fn from_args(args: &Map<String, Value>) -> String {
@@ -164,6 +174,8 @@ fn read(name: &str, value: &str, spec: &Value, m: &Material) -> Result<Value, Fa
         "@script" => return filled(&m.script, "the script"),
         "@style" => return filled(&m.style, "the style board"),
         "@title" => return filled(&m.title, "the title"),
+        "@song" => return filled(&m.song, "the song picked in the library, and none is"),
+        "@new-key" => return filled(&m.key, "a new key"),
         "@deck-a" | "@deck-b" => {
             use base64::Engine;
             let wav = &audio(usize::from(value == "@deck-b"))?.0;
@@ -260,5 +272,15 @@ mod tests {
         }
         let ok = resolve(&tool(), "lyrics = \"@someone sings\"\ncount = 1", &m).unwrap();
         assert_eq!(ok["lyrics"], "@someone sings", "other words may start with @");
+    }
+
+    #[test]
+    fn the_picked_song_and_a_fresh_key_plug_themselves_in() {
+        let t = Tool::from_mcp(&json!({"name": "audio-covers-create", "inputSchema": {"required": ["id", "idempotency_key"],
+            "properties": {"id": {"type": "string"}, "idempotency_key": {"type": "string"}}}}))
+        .unwrap();
+        let m = Material { song: "s1".into(), key: "k1".into(), ..Default::default() };
+        assert_eq!(resolve(&t, &lines(&t), &m).unwrap(), json!({"id": "s1", "idempotency_key": "k1"}));
+        assert!(resolve(&t, &lines(&t), &Material::default()).is_err(), "no song picked");
     }
 }

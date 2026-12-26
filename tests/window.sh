@@ -6,7 +6,7 @@
 set -euo pipefail
 deck=$(realpath "$1"); shots=${2:-}
 work=$(mktemp -d); mkdir -p "$work/My Song" "$work/run"; chmod 700 "$work/run"
-export DISPLAY=:97 XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$work/run
+export DISPLAY=:97 XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_DATA_HOME=$work/data XDG_RUNTIME_DIR=$work/run
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 "${XVFB:-Xvfb}" :97 -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 & screen=$!
 pid=
@@ -15,13 +15,17 @@ fail() { echo "FAIL: $*"; exit 1; }
 # Wait for something to become true, for up to ten seconds.
 until_ok() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep .1; done; return 1; }
 shot() { [ -z "$shots" ] || { mkdir -p "$shots"; ffmpeg -loglevel error -y -f x11grab -video_size 1920x1080 -i :97 -frames:v 1 "$shots/$1.png"; }; }
-# Click at a place given in desk units (the window is 1440 wide, 0.9 of 1600, and starts at 240,135).
-click() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; sleep .15; }
+# Click at a place given in desk units (the window is 1440 wide, 0.75 of 1920, and starts at 240,135).
+click() { xdotool mousemove $(( 240 + $1 * 3 / 4 )) $(( 135 + $2 * 3 / 4 )) click 1; sleep .15; }
 say() { # a tool for Claude, then its arguments
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'
 }
 has() { say "$1" "$2" | grep -qF -- "$3"; }
+
+mkdir -p "$work/data/sue-no-decks/songs"
+echo '[{"id":"s-2","title":"Far Song","created_at":"2026-01-02","duration":2},{"id":"s-1","title":"Kept Song","created_at":"2026-01-01","duration":2,"unlocked":true}]' > "$work/data/sue-no-decks/library.json"
+ffmpeg -loglevel error -f lavfi -i 'sine=330:duration=2' "$work/data/sue-no-decks/songs/s-1.mp3"
 
 until_ok xdotool getdisplaygeometry || fail "no screen"
 (cd "$work/My Song" && exec "$deck") 2>"$work/err" & pid=$!
@@ -30,19 +34,24 @@ xdotool windowfocus "$(xdotool search --name '^Sue-No-Decks$')" # no window mana
 sleep 1; shot 1-asks
 [ ! -e "$work/My Song/.sue-no-decks.toml" ] || fail "it made a dotfile without asking"
 xdotool search --name '^Sue-No-Decks$' getwindowgeometry | grep -q 1440x810 || fail "not three quarters of the screen"
-click 560 370
+click 745 447
 until_ok test -e "$work/My Song/.sue-no-decks.toml" || fail "YES did nothing"
 until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
 until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" || fail "the size was not written down"
 
-click 200 200; xdotool type --delay 5 'Hold the line'; click 340 559 # then the CHORUS key
+click 200 350; xdotool type --delay 5 'Hold the line'; click 330 587 # then the CHORUS key
 has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
-click 1190 140; say deck_status | python3 -c 'import json,sys; assert json.load(sys.stdin)["tags"], "a style key did nothing"'
+click 458 203; say deck_status | python3 -c 'import json,sys; assert json.load(sys.stdin)["tags"], "a style key did nothing"'
 ffmpeg -loglevel error -f lavfi -i 'sine=220:duration=3' -af volume=0.5 "$work/My Song/tone.mp3"
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' 'tone.mp3' || fail "the MP3 didn't load"
 say deck_audio '{"deck":"a","action":"trim","from":1,"to":2}' | grep -q '"seconds": 1.0' || fail "trim"
 say deck_audio '{"deck":"b","action":"splice"}' | grep -q '"seconds": 1.0' || fail "splice"
+has deck_library '{"search":"kept"}' '"hear": "HERE"' || fail "the library doesn't know what is on this computer"
+say deck_library '{"pick":"s-1","action":"deck_b"}' >/dev/null
+until_ok has deck_status '{}' 's-1.mp3' || fail "a library song didn't reach the deck"
+click 1200 200; sleep .2 # the first song in the list
+has deck_status '{}' 'Far Song' || fail "clicking a song didn't pick it"
 has deck_fire '{}' '[DECK]' || fail "it fired with nothing patched"
 has deck_tools '{}' 'Not signed in' || fail "it claims to have tools without a sign-in"
 sleep .3; shot 2-desk
@@ -70,7 +79,7 @@ e.data[0] = atom(b"WM_DELETE_WINDOW")
 x.XSendEvent(d, ctypes.c_ulong(w), 0, 0, ctypes.byref(e)); x.XFlush(d)
 P
 until_ok bash -c "! kill -0 $pid" || fail "it didn't close"
-[ "$(ls "$work/My Song/takes" | wc -l)" = 2 ] || fail "unsaved edits were lost on closing"
+[ "$(ls "$work/My Song/takes" | wc -l)" = 1 ] || fail "unsaved edits were lost on closing"
 grep -q 'Hold the line' "$work/My Song/.sue-no-decks.toml" || fail "the script was lost on closing"
 ! ls "$work/run" | grep -q sock || fail "it left its socket behind: $(ls "$work/run")"
 echo "window: ok"

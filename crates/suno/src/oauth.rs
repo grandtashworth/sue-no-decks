@@ -82,7 +82,8 @@ fn post_form(url: &str, form: &[(&str, &str)]) -> Result<Value, Fault> {
     answer(agent(30).post(url).send_form(form.iter().copied()))
 }
 
-fn random() -> Result<String, Fault> {
+/// 256 random bits, as text.
+pub fn random() -> Result<String, Fault> {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).map_err(Fault::deck)?;
     Ok(URL_SAFE_NO_PAD.encode(b))

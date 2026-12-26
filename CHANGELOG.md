@@ -4,6 +4,29 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- Your songs: the account's whole library, listed on the desk and kept on this computer. New songs are found when the deck opens. Search, pick, play, pause, step and seek. Songs you have downloaded before play here for nothing; the others open on Suno's page, or use a download if you press twice.
+- A price on every key that spends, before anything is pressed, taken from Suno's own price list or measured. SEND shows it again.
+- A strip under the header that says what the control under the mouse does, whether it works here or at Suno, and what it costs.
+- TO SUNO on each deck uploads it to your library. Tried against a pretend server only so far.
+- New songs appear by themselves once Suno has made them.
+- If a call's answer is lost, sending the same thing again reuses its key, so Suno doesn't charge twice.
+- `deck_library` for Claude, and the labels `@song` and `@new-key`.
+
+### Changed
+
+- The desk is two marked halves: green for this computer, amber for Suno. The console sits outside both.
+- The Suno board has short names in a fixed order, large enough to read, coloured by what they do: green looks, blue changes your account, amber spends.
+- REC is now REC MIC, and an empty deck says which input it will record.
+- FIRE is now SEND.
+
+### Fixed
+
+- After an update, Claude couldn't open the deck from a session that was already running.
+
 ## [0.1.1] - 2026-12-26
 
 ### Fixed
@@ -27,6 +50,6 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 - Projects: a dotfile per folder, and a question when there isn't one. Window size remembered per screen.
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
-[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.2.0...HEAD
 [0.1.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/grandtashworth/sue-no-decks/releases/tag/v0.1.0
