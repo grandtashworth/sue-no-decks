@@ -45,14 +45,17 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Focus(f) => here(match f {
             Field::Title => "The song's title. Goes to Suno only when you SEND something that uses it.",
             Field::Script => "The words. Everything typed here stays here until you SEND.",
-            Field::Style => "Style in your own words, added after the keys you picked.",
+            Field::Style => "Describe the song you want Suno to make, in any words you like. They go with the keys you picked.",
             Field::Search => "Finds songs in the list by title, style or model as you type.",
             Field::Patch => {
                 "The settings of the picked Suno tool. @script, @style, @title and @song stand for what is on the desk. Lines starting with # are off."
             }
         }),
         Act::Section(i) => here(format!("Puts a [{}] mark into the script where the cursor is.", board::SECTIONS[i])),
-        Act::Tag(b, i) => here(format!("Adds or removes \"{}\" in the style. Suno reads it as a plain word.", board::BANKS[b].words[i])),
+        Act::Tag(b, i) => here(format!(
+            "A shortcut: adds or removes the word \"{}\" in what Suno is told. It isn't a Suno setting, and it changes nothing on your decks.",
+            board::BANKS[b].words[i]
+        )),
         Act::Wave(d) => here(format!(
             "Deck {}. Click to move the line and play from there. Drag to mark a cut. Left and right move two seconds. You can also drop a sound file here.",
             ab(d)

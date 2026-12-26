@@ -4,6 +4,18 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-26
+
+The first package with everything in 0.3.0, which was tagged but never published.
+
+### Changed
+
+- The decks come first. The script and style moved below them, in Suno's colour and under a heading of their own, because they are words for a new Suno song and change nothing on the decks. The box for your own style words now comes before the keys, which are only shortcuts.
+
+### Fixed
+
+- The window test marked a cut before a slow machine had finished loading the song.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added
@@ -75,6 +87,6 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 - Projects: a dotfile per folder, and a question when there isn't one. Window size remembered per screen.
 - A Claude Code plugin that works the open desk, and a status line that shows Claude's 5-hour and weekly use.
 
-[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/grandtashworth/sue-no-decks/compare/v0.3.1...HEAD
 [0.1.1]: https://github.com/grandtashworth/sue-no-decks/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/grandtashworth/sue-no-decks/releases/tag/v0.1.0

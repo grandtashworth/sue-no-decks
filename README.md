@@ -8,14 +8,14 @@ Unofficial. Not made by, or connected with, Suno. It talks to Suno only through 
 
 ## What is on the desk
 
-The left half, in green, is this computer: free, and nothing leaves it. The right half, in amber, is Suno, with the price on every key that has one. Point at any control and the strip along the top says what it does, where, and what it costs.
+Green is your own sound, on this computer: free, and nothing leaves it. Amber is Suno: at the bottom left the words for a new song, and on the right Suno itself, with the price on every key that has one. Point at any control and the strip along the top says what it does, where, and what it costs.
 
 - **Script**: title, words, and keys for section marks.
 - **Decks A and B**: load WAV, MP3, FLAC, OGG, M4A or AIFF, or record from any input and channel. The whole sound is a graph: click to move there and play, mark a cut as it runs, and keep it as a sample. Insert or overlay one deck on the other, trim, erase, fade, level, reverse, undo. Joins are crossfaded so they don't click. Your original files are never changed, and recordings are saved the moment you stop.
 - **Files**: your folders, samples, parts and takes, one double-click from a deck.
 - **Split + score**: see [below](#splitting-and-scores).
 - **Voice rack**: low cut, gate, warmth, presence, squeeze, pitch and gain, for getting your own voice right before you spend anything on it.
-- **Style board**: genres, instruments, voices and moods as keys. Suno has no fixed list of these: its style box takes plain words, so the keys write words, and you can type others.
+- **Style**: say what a new song should sound like, in any words you like. The keys for genres, instruments, voices and moods are only shortcuts that write common words: Suno has no fixed list of these. None of it changes the sound on your decks.
 - **Your songs**: your whole Suno library, listed here and kept for when you are offline. `HERE` is on this computer, `FREE` was downloaded before and plays for nothing, `1 DL` would use one of your plan's downloads. Suno gives other programs no sound for a song until it is downloaded, so for those OPEN ON SUNO plays them in your browser.
 - **Suno board**: every tool Suno gives your account, read at sign-in. Green ones only look, blue ones change something in your account, amber ones spend.
 - **Patch bay**: the picked tool's own settings, already filled from the desk.

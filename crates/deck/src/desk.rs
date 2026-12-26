@@ -156,12 +156,16 @@ impl Desk {
     }
 
     /// The two halves of the desk: this computer, and Suno.
-    fn zones(&self) -> [Rect; 2] {
+    /// Sound on this computer, words for Suno, and Suno itself.
+    fn zones(&self) -> [Rect; 3] {
         let all = Rect::new(8.0, 112.0, self.w - 16.0, self.h - 120.0);
         let mut right = all;
-        let left = right.left((self.w - 16.0) * 0.56);
+        let mut left = right.left((self.w - 16.0) * 0.56);
+        left.w -= 5.0;
+        let sound = left.top((left.h * 0.56).max(638.0));
+        left.top(6.0);
         right.bottom(self.h * 0.15);
-        [Rect { w: left.w - 5.0, ..left }, Rect { x: right.x + 5.0, w: right.w - 5.0, ..right }]
+        [sound, left, Rect { x: right.x + 5.0, w: right.w - 5.0, ..right }]
     }
 
     fn plates(&self, app: &App) -> Vec<Plate> {
@@ -169,21 +173,21 @@ impl Desk {
             let (w, h) = (820.0, 560.0);
             return vec![Plate { at: Rect::new((self.w - w) / 2.0, (self.h - h) / 2.0, w, h), name: "" }];
         }
-        let [here, suno] = self.zones();
+        let [here, words, suno] = self.zones();
         let console = Rect::new(suno.x, suno.y + suno.h + 6.0, suno.w, self.h - 8.0 - (suno.y + suno.h + 6.0));
         let inner = |z: Rect| Rect::new(z.x + 4.0, z.y + 30.0, z.w - 8.0, z.h - 34.0);
-        let (mut left, mut right) = (inner(here), inner(suno));
+        let (mut left, mut words, mut right) = (inner(here), inner(words), inner(suno));
         let mut rack = left.bottom(138.0);
         let score = rack.right(rack.w * 0.34);
-        let mut decks = left.bottom((left.h * 0.52).max(480.0));
+        let mut decks = left;
         let files = decks.right(decks.w * 0.34);
         let a = decks.top(decks.h / 2.0);
-        let script = left.left(left.w * 0.36);
+        let script = words.left(words.w * 0.36);
         let library = right.top(right.h * 0.39);
         let patch = right.bottom((right.h * 0.30).max(200.0));
         [
             (script, "SCRIPT"),
-            (left, "STYLE"),
+            (words, "STYLE"),
             (a, "DECK A"),
             (decks, "DECK B"),
             (rack, "VOICE RACK"),
@@ -543,14 +547,14 @@ impl Desk {
     }
 
     fn style(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
-        let typed = r.bottom(30.0);
-        r.bottom(4.0);
-        let sent = r.bottom(44.0);
+        let typed = r.top(30.0);
+        r.top(3.0);
+        let sent = r.bottom(40.0);
         let rows: usize = board::BANKS.iter().map(|b| b.words.len().div_ceil(6)).sum();
         let name = 19.0;
         let high = ((r.h - name * board::BANKS.len() as f32) / rows as f32).min(34.0);
         for (b, bank) in board::BANKS.iter().enumerate() {
-            let look = Look::Words { text: bank.name.into(), face: Face::Tube, size: 17.0, color: ink::PHOSPHOR, middle: false };
+            let look = Look::Words { text: format!("{} WORDS", bank.name), face: Face::Tube, size: 17.0, color: ink::AMBER, middle: false };
             out.push(Widget { at: r.top(name), act: Act::Nothing, look });
             let n = bank.words.len().div_ceil(6);
             let g = r.top(high * n as f32);
@@ -560,9 +564,20 @@ impl Desk {
             }
         }
         let text = app.style_text();
-        let text = if text.is_empty() { "What Suno will be told appears here.".into() } else { format!("SENT AS: {text}") };
+        let text = if text.is_empty() {
+            "What Suno will be told appears here. The keys are only shortcuts for common words.".into()
+        } else {
+            format!("SENT AS: {text}")
+        };
         out.push(Widget { at: sent, act: Act::Nothing, look: Look::Words { text, face: Face::Mono, size: SMALL, color: ink::DIM, middle: false } });
-        out.push(self.text(typed, Field::Style, &app.style, app.focus == Some(Field::Style), "Anything else, in your own words", fonts));
+        out.push(self.text(
+            typed,
+            Field::Style,
+            &app.style,
+            app.focus == Some(Field::Style),
+            "Type any style you like, or press the keys below for common words",
+            fonts,
+        ));
     }
 
     /// The account's songs, and the player for them.
@@ -758,10 +773,13 @@ impl Desk {
         let plates = self.plates(app);
         if app.project.is_some() {
             let names = [
-                "ON THIS COMPUTER   FREE. NOTHING LEAVES IT UNTIL YOU SEND",
+                "YOUR SOUND   ON THIS COMPUTER, FREE",
+                "WORDS FOR A NEW SUNO SONG   THEY DON'T CHANGE THE SOUND ON YOUR DECKS",
                 "SUNO   ONLINE. AMBER SPENDS, BLUE CHANGES YOUR ACCOUNT, GREEN IS FREE",
             ];
-            for ((z, name), (deep, light)) in self.zones().into_iter().zip(names).zip([((9, 34, 18), ink::PHOSPHOR), ((52, 34, 8), ink::AMBER)]) {
+            for ((z, name), (deep, light)) in
+                self.zones().into_iter().zip(names).zip([((9, 34, 18), ink::PHOSPHOR), ((52, 34, 8), ink::AMBER), ((52, 34, 8), ink::AMBER)])
+            {
                 p.fill(z, 9.0, deep, 1.0);
                 p.outline(z, 9.0, 1.6, light, 0.75);
                 p.fill(Rect::new(z.x, z.y, z.w, 28.0), 9.0, light, 0.20);
@@ -794,7 +812,7 @@ impl Desk {
                 let a = cx * 1.7 + cy;
                 p.line((cx - a.cos() * 1.9, cy - a.sin() * 1.9), (cx + a.cos() * 1.9, cy + a.sin() * 1.9), 0.8, ink::VOID, 0.9);
             }
-            let online = matches!(q.name, "YOUR SONGS" | "SUNO BOARD" | "PATCH BAY");
+            let online = matches!(q.name, "SCRIPT" | "STYLE" | "YOUR SONGS" | "SUNO BOARD" | "PATCH BAY");
             p.text(q.at.x + 20.0, q.at.y + 21.0, Face::Tube, TITLE, 1.5, if online { ink::AMBER } else { ink::PHOSPHOR }, q.name);
             if !q.name.is_empty() {
                 let x = q.at.x + 32.0 + fonts.width(Face::Tube, TITLE, 1.5, q.name);

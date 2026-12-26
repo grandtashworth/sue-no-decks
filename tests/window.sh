@@ -39,26 +39,27 @@ until_ok test -e "$work/My Song/.sue-no-decks.toml" || fail "YES did nothing"
 until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
 until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" || fail "the size was not written down"
 
-click 200 330; xdotool type --delay 5 'Hold the line'; click 395 523 # then the CHORUS key
+click 200 1000; xdotool type --delay 5 'Hold the line'; click 392 1163 # then the CHORUS key
 has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
-click 532 204; say deck_status | python3 -c 'import json,sys; assert json.load(sys.stdin)["tags"], "a style key did nothing"'
+click 532 886; say deck_status | python3 -c 'import json,sys; assert json.load(sys.stdin)["tags"], "a style key did nothing"'
 ffmpeg -loglevel error -f lavfi -i 'sine=220:duration=3' -af volume=0.5 "$work/My Song/tone.mp3"
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' 'tone.mp3' || fail "the MP3 didn't load"
 say deck_audio '{"deck":"a","action":"trim","from":1,"to":2}' | grep -q '"seconds": 1.0' || fail "trim"
 say deck_audio '{"deck":"b","action":"splice"}' | grep -q '"seconds": 1.0' || fail "splice"
 # The tape: mark a cut on the graph, keep it, find it in the list, and put it back on a deck.
-say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null; sleep 1
-click 220 713; xdotool key i; click 610 713; xdotool key o k # a quarter and three quarters along
-until_ok ls "$work/My Song/samples/"*.wav || fail "KEEP CUT kept nothing"
+say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
+until_ok has deck_status '{}' '"seconds": 3.' || fail "the MP3 didn't load again"
+click 220 243; xdotool key i; click 610 243; xdotool key o k # a quarter and three quarters along
+until_ok ls "$work/My Song/samples/"*.wav || fail "KEEP CUT kept nothing: $(say deck_status | grep -A3 '"a"') $(say deck_console | tail -6)"
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/samples/"*.wav)
 python3 -c "import sys; sys.exit(not 1.2 < $long < 1.8)" || fail "the cut is $long s, not about half of 3"
 has deck_status '{}' '"seconds": 3.' || fail "keeping a cut changed the sound on the deck"
 # A folder that is double-clicked opens once: the sound beside the inner folder is then the second row.
 mkdir -p "$work/My Song/AA/inner"; cp "$work/My Song/tone.mp3" "$work/My Song/AA/second.mp3"
-click 935 663; sleep .4; click 1035 696; click 1035 696; sleep .4; click 1035 721; click 902 1081
+click 935 199; sleep .4; click 1035 230; click 1035 230; sleep .4; click 1035 254; click 902 581
 until_ok has deck_status '{}' 'second.mp3' || fail "a double-clicked folder didn't open just once"
-click 1001 663; click 1035 696; click 1035 696 # SAMPLES, then the first file twice
+click 1001 199; click 1035 230; click 1035 230 # SAMPLES, then the first file twice
 until_ok has deck_status '{}' 'tone at 0m0' || fail "the sample didn't go from the list to the deck"
 say deck_audio '{"deck":"b","action":"lay","from":0.5}' | grep -q '"seconds": \(1.9\|2.[0-3]\)' || fail "overlay"
 has deck_library '{"search":"kept"}' '"hear": "HERE"' || fail "the library doesn't know what is on this computer"
