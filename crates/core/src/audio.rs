@@ -1,0 +1,414 @@
+//! Slicing, splicing and voice work, all on this machine and all free.
+//! A clip is always stereo at 48 kHz, so any two clips can be joined.
+
+use crate::Fault;
+use serde::{Deserialize, Serialize};
+use std::f32::consts::{PI, TAU};
+use std::ops::Range;
+use std::path::Path;
+
+pub const RATE: u32 = 48_000;
+/// Joins are crossfaded over 5 ms, which is enough to stop a click.
+const JOIN: usize = RATE as usize / 200;
+
+pub type Frame = [f32; 2];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Clip {
+    pub frames: Vec<Frame>,
+}
+
+fn db(v: f32) -> f32 {
+    10f32.powf(v / 20.0)
+}
+
+fn mix(a: Frame, b: Frame, t: f32) -> Frame {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+/// Put `b` after `a`, overlapping by the length of the join.
+fn join(mut a: Vec<Frame>, b: &[Frame]) -> Vec<Frame> {
+    let n = JOIN.min(a.len()).min(b.len());
+    let at = a.len() - n;
+    for i in 0..n {
+        a[at + i] = mix(a[at + i], b[i], (i as f32 + 0.5) / n as f32);
+    }
+    a.extend_from_slice(&b[n..]);
+    a
+}
+
+impl Clip {
+    pub fn seconds(&self) -> f32 {
+        self.frames.len() as f32 / RATE as f32
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    pub fn load(path: &Path) -> Result<Clip, Fault> {
+        use symphonia::core::{audio::SampleBuffer, errors::Error, io::MediaSourceStream, probe::Hint};
+        let name = path.display();
+        let file = std::fs::File::open(path).map_err(|e| Fault::deck(format!("Can't open {name}: {e}")))?;
+        let mut hint = Hint::new();
+        if let Some(e) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(e);
+        }
+        let unknown = |e: Error| Fault::deck(format!("{name} isn't audio this deck can read: {e}"));
+        let stream = MediaSourceStream::new(Box::new(file), Default::default());
+        let probed = symphonia::default::get_probe().format(&hint, stream, &Default::default(), &Default::default()).map_err(unknown)?;
+        let mut format = probed.format;
+        let track = format.default_track().ok_or_else(|| Fault::deck(format!("{name} has no sound in it")))?;
+        let id = track.id;
+        let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(unknown)?;
+        let (mut frames, mut rate) = (Vec::new(), RATE);
+        loop {
+            let packet = match format.next_packet() {
+                Ok(p) => p,
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(unknown(e)),
+            };
+            if packet.track_id() != id {
+                continue;
+            }
+            match decoder.decode(&packet) {
+                Ok(buf) => {
+                    let spec = *buf.spec();
+                    rate = spec.rate;
+                    let ch = spec.channels.count().max(1);
+                    let mut s = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
+                    s.copy_interleaved_ref(buf);
+                    frames.extend(s.samples().chunks_exact(ch).map(|c| [c[0], c[usize::from(ch > 1)]]));
+                }
+                Err(Error::DecodeError(_)) => {}
+                Err(e) => return Err(unknown(e)),
+            }
+        }
+        if frames.is_empty() {
+            return Err(Fault::deck(format!("{name} has no sound in it")));
+        }
+        Ok(Clip { frames: resample(&frames, f64::from(rate) / f64::from(RATE)) })
+    }
+
+    /// 24-bit WAV.
+    pub fn wav(&self) -> Result<Vec<u8>, Fault> {
+        let spec = hound::WavSpec { channels: 2, sample_rate: RATE, bits_per_sample: 24, sample_format: hound::SampleFormat::Int };
+        let mut out = std::io::Cursor::new(Vec::with_capacity(self.frames.len() * 6 + 64));
+        let mut w = hound::WavWriter::new(&mut out, spec).map_err(Fault::deck)?;
+        for s in self.frames.iter().flatten() {
+            w.write_sample((s.clamp(-1.0, 1.0) * 8_388_607.0) as i32).map_err(Fault::deck)?;
+        }
+        w.finalize().map_err(Fault::deck)?;
+        Ok(out.into_inner())
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), Fault> {
+        crate::write_file(path, &self.wav()?, false).map_err(|e| Fault::deck(format!("Can't save {}: {e}", path.display())))
+    }
+
+    pub fn slice(&self, r: Range<usize>) -> Clip {
+        Clip { frames: self.frames[r].to_vec() }
+    }
+
+    pub fn cut(&mut self, r: Range<usize>) {
+        let tail = self.frames.split_off(r.end);
+        self.frames.truncate(r.start);
+        self.frames = join(std::mem::take(&mut self.frames), &tail);
+    }
+
+    pub fn splice(&mut self, at: usize, other: &Clip) {
+        let tail = self.frames.split_off(at.min(self.frames.len()));
+        let head = join(std::mem::take(&mut self.frames), &other.frames);
+        self.frames = join(head, &tail);
+    }
+
+    pub fn fade(&mut self, r: Range<usize>, out: bool) {
+        let n = r.len().max(1) as f32;
+        for (i, f) in self.frames[r].iter_mut().enumerate() {
+            let t = (i as f32 + 0.5) / n;
+            let g = if out { (t * PI / 2.0).cos() } else { (t * PI / 2.0).sin() };
+            *f = [f[0] * g, f[1] * g];
+        }
+    }
+
+    /// Bring the loudest point to -1 dB.
+    pub fn normalise(&mut self, r: Range<usize>) {
+        let top = self.frames[r.clone()].iter().flatten().fold(0f32, |m, s| m.max(s.abs()));
+        if top > 1e-5 {
+            let g = db(-1.0) / top;
+            self.frames[r].iter_mut().for_each(|f| *f = [f[0] * g, f[1] * g]);
+        }
+    }
+
+    pub fn reverse(&mut self, r: Range<usize>) {
+        self.frames[r].reverse();
+    }
+
+    /// The highest point in each of `n` equal parts, for drawing.
+    pub fn peaks(&self, n: usize) -> Vec<f32> {
+        let len = self.frames.len();
+        (0..n)
+            .map(|i| {
+                let (a, b) = (i * len / n, ((i + 1) * len / n).min(len));
+                self.frames[a..b].iter().flatten().fold(0f32, |m, s| m.max(s.abs()))
+            })
+            .collect()
+    }
+
+    /// Run the voice rack over part of the clip. The length never changes.
+    pub fn voice(&mut self, r: Range<usize>, v: &Voice) {
+        let mut part = self.frames[r.clone()].to_vec();
+        if v.pitch.abs() > 0.01 {
+            part = shift_pitch(&part, v.pitch);
+        }
+        v.run(&mut part);
+        self.frames[r].copy_from_slice(&part);
+    }
+}
+
+/// Windowed-sinc resampling. `step` is how far to move in the source per frame out.
+pub fn resample(src: &[Frame], step: f64) -> Vec<Frame> {
+    if (step - 1.0).abs() < 1e-9 || src.is_empty() {
+        return src.to_vec();
+    }
+    const HALF: isize = 16;
+    let cutoff = (1.0 / step).min(1.0) as f32;
+    let len = (src.len() as f64 / step).round() as usize;
+    (0..len)
+        .map(|i| {
+            let pos = i as f64 * step;
+            let mid = pos.floor() as isize;
+            let (mut out, mut sum) = ([0f32; 2], 0f32);
+            for k in mid - HALF + 1..=mid + HALF {
+                let x = (pos - k as f64) as f32;
+                let sinc = if x.abs() < 1e-6 { cutoff } else { (PI * x * cutoff).sin() / (PI * x) };
+                let w = sinc * (0.5 + 0.5 * (PI * x / HALF as f32).cos());
+                let s = src[k.clamp(0, src.len() as isize - 1) as usize];
+                out = [out[0] + s[0] * w, out[1] + s[1] * w];
+                sum += w;
+            }
+            [out[0] / sum, out[1] / sum]
+        })
+        .collect()
+}
+
+/// Change pitch and keep the length: stretch by overlapping matched slices, then resample back.
+fn shift_pitch(src: &[Frame], semitones: f32) -> Vec<Frame> {
+    let ratio = 2f64.powf(f64::from(semitones) / 12.0);
+    const WIN: usize = 2048;
+    const HOP: usize = WIN / 2;
+    const SEEK: isize = 480;
+    if src.len() < WIN * 2 {
+        return src.to_vec();
+    }
+    let mono: Vec<f32> = src.iter().map(|f| f[0] + f[1]).collect();
+    let want = (src.len() as f64 * ratio) as usize;
+    let mut out = vec![[0f32; 2]; want + WIN];
+    let (mut at, mut last) = (0usize, None::<usize>);
+    while at < want {
+        let ideal = (at as f64 / ratio) as isize;
+        let top = (src.len() - WIN) as isize;
+        let start = match last {
+            None => 0,
+            // Find the slice nearest the ideal place that carries on from the last one.
+            Some(prev) => {
+                let follow = (prev + HOP).min(src.len() - WIN);
+                let score = |c: isize| -> f32 {
+                    let c = c as usize;
+                    let (mut dot, mut power) = (0f32, 1e-6f32);
+                    for i in (0..HOP).step_by(4) {
+                        dot += mono[c + i] * mono[follow + i];
+                        power += mono[c + i] * mono[c + i];
+                    }
+                    dot / power.sqrt()
+                };
+                let (lo, hi) = ((ideal - SEEK).clamp(0, top), (ideal + SEEK).clamp(0, top));
+                let best = |r: Vec<isize>| r.into_iter().map(|c| (score(c), c)).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(lo, |b| b.1);
+                let rough = best((lo..=hi).step_by(8).collect());
+                best(((rough - 7).max(lo)..=(rough + 7).min(hi)).collect()) as usize
+            }
+        };
+        for i in 0..WIN {
+            let w = 0.5 - 0.5 * (TAU * i as f32 / WIN as f32).cos();
+            let w = if last.is_none() && i < HOP { 1.0 } else { w };
+            let s = src[start + i];
+            let o = &mut out[at + i];
+            *o = [o[0] + s[0] * w, o[1] + s[1] * w];
+        }
+        last = Some(start);
+        at += HOP;
+    }
+    out.truncate(want);
+    let mut back = resample(&out, ratio);
+    back.resize(src.len(), [0.0; 2]);
+    back
+}
+
+/// The voice rack. Everything at rest leaves the sound alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Voice {
+    /// Hz; 0 is off.
+    pub low_cut: f32,
+    /// How hard quiet gaps are closed, 0 to 1.
+    pub gate: f32,
+    /// dB at 220 Hz.
+    pub warmth: f32,
+    /// dB at 3.5 kHz.
+    pub presence: f32,
+    /// 0 to 1.
+    pub squeeze: f32,
+    /// Semitones.
+    pub pitch: f32,
+    /// dB.
+    pub gain: f32,
+}
+
+struct Biquad {
+    c: [f32; 5],
+    z: [[f32; 2]; 2],
+}
+
+impl Biquad {
+    fn new(b: [f32; 3], a: [f32; 3]) -> Self {
+        Biquad { c: [b[0] / a[0], b[1] / a[0], b[2] / a[0], a[1] / a[0], a[2] / a[0]], z: [[0.0; 2]; 2] }
+    }
+    fn high_pass(hz: f32) -> Self {
+        let w = TAU * hz / RATE as f32;
+        let (s, c) = w.sin_cos();
+        let q = s / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+        Self::new([(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0], [1.0 + q, -2.0 * c, 1.0 - q])
+    }
+    fn bell(hz: f32, gain: f32, width: f32) -> Self {
+        let w = TAU * hz / RATE as f32;
+        let (s, c) = w.sin_cos();
+        let (a, q) = (10f32.powf(gain / 40.0), s / (2.0 * width));
+        Self::new([1.0 + q * a, -2.0 * c, 1.0 - q * a], [1.0 + q / a, -2.0 * c, 1.0 - q / a])
+    }
+    fn run(&mut self, f: &mut Frame) {
+        let c = self.c;
+        for (x, z) in f.iter_mut().zip(&mut self.z) {
+            let y = c[0] * *x + z[0];
+            z[0] = c[1] * *x - c[3] * y + z[1];
+            z[1] = c[2] * *x - c[4] * y;
+            *x = y;
+        }
+    }
+}
+
+impl Voice {
+    fn run(&self, frames: &mut [Frame]) {
+        let mut eq = Vec::new();
+        if self.low_cut >= 20.0 {
+            eq.push(Biquad::high_pass(self.low_cut));
+        }
+        if self.warmth.abs() > 0.05 {
+            eq.push(Biquad::bell(220.0, self.warmth, 0.7));
+        }
+        if self.presence.abs() > 0.05 {
+            eq.push(Biquad::bell(3500.0, self.presence, 0.8));
+        }
+        let gate_at = db(-60.0 + 30.0 * self.gate);
+        let (threshold, power) = (db(-24.0 * self.squeeze), 0.75 * self.squeeze);
+        let makeup = db(12.0 * self.squeeze * self.squeeze);
+        let gain = db(self.gain);
+        let (rise, fall) = (0.005, 0.0002);
+        let (mut heard, mut open, mut level) = (0f32, 1f32, 0f32);
+        for f in frames {
+            let peak = f[0].abs().max(f[1].abs());
+            heard = peak.max(heard * 0.9997);
+            let mut g = gain;
+            if self.gate > 0.01 {
+                let target = if heard > gate_at { 1.0 } else { 1.0 - self.gate };
+                open += (target - open) * if target > open { 0.02 } else { 0.001 };
+                g *= open;
+            }
+            eq.iter_mut().for_each(|b| b.run(f));
+            if self.squeeze > 0.01 {
+                let peak = f[0].abs().max(f[1].abs());
+                level += (peak - level) * if peak > level { rise } else { fall };
+                if level > threshold {
+                    g *= (threshold / level).powf(power);
+                }
+                g *= makeup;
+            }
+            // Round off anything over the top instead of clipping it.
+            *f = f.map(|s| {
+                let s = s * g;
+                if s.abs() > 0.9 { s.signum() * (0.9 + 0.1 * ((s.abs() - 0.9) / 0.1).tanh()) } else { s }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(hz: f32, seconds: f32) -> Clip {
+        let n = (seconds * RATE as f32) as usize;
+        Clip { frames: (0..n).map(|i| [(TAU * hz * i as f32 / RATE as f32).sin() * 0.5; 2]).collect() }
+    }
+
+    fn pitch(c: &[Frame]) -> f32 {
+        let ups = c.windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count();
+        ups as f32 * RATE as f32 / c.len() as f32
+    }
+
+    #[test]
+    fn a_saved_clip_loads_back() {
+        let path = std::env::temp_dir().join(format!("clip-{}.wav", std::process::id()));
+        let c = tone(440.0, 0.5);
+        c.save(&path).unwrap();
+        let back = Clip::load(&path).unwrap();
+        assert_eq!(back.frames.len(), c.frames.len());
+        assert!(back.frames.iter().zip(&c.frames).all(|(a, b)| (a[0] - b[0]).abs() < 1e-5));
+        std::fs::write(&path, b"not a sound").unwrap();
+        assert_eq!(Clip::load(&path).unwrap_err().origin, crate::Origin::Deck);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn cutting_and_splicing_do_not_click() {
+        let mut c = tone(100.0, 1.0);
+        let step = |c: &Clip| c.frames.windows(2).fold(0f32, |m, w| m.max((w[1][0] - w[0][0]).abs()));
+        let before = step(&c);
+        c.cut(10_000..20_123);
+        assert_eq!(c.frames.len(), 48_000 - 10_123 - JOIN);
+        c.splice(5_000, &tone(100.0, 0.2));
+        assert_eq!(c.frames.len(), 48_000 - 10_123 - JOIN + 9_600 - 2 * JOIN);
+        assert!(step(&c) < before + 1.1 / JOIN as f32, "{} {}", step(&c), before);
+        let mut e = Clip::default();
+        e.splice(0, &tone(100.0, 0.1));
+        e.cut(0..e.frames.len());
+        assert!(e.is_empty());
+    }
+
+    #[test]
+    fn resampling_keeps_the_note() {
+        let r = resample(&tone(440.0, 1.0).frames, 44_100.0 / 48_000.0);
+        assert!((pitch(&r) - 440.0 * 44_100.0 / 48_000.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn pitch_moves_and_length_does_not() {
+        for semis in [-12.0, -5.0, 4.0, 12.0] {
+            let mut c = tone(220.0, 1.0);
+            c.voice(0..48_000, &Voice { pitch: semis, ..Default::default() });
+            let want = 220.0 * 2f32.powf(semis / 12.0);
+            let got = pitch(&c.frames[4_000..40_000]);
+            assert_eq!(c.frames.len(), 48_000);
+            assert!((got / want - 1.0).abs() < 0.03, "{semis}: {got} not {want}");
+        }
+    }
+
+    #[test]
+    fn a_rack_at_rest_changes_nothing() {
+        let mut c = tone(220.0, 0.2);
+        c.voice(0..9_600, &Voice::default());
+        assert_eq!(c, tone(220.0, 0.2));
+        let mut low = tone(40.0, 0.5);
+        low.voice(0..24_000, &Voice { low_cut: 200.0, ..Default::default() });
+        assert!(low.frames[12_000..].iter().all(|f| f[0].abs() < 0.05));
+    }
+}

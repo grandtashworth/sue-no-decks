@@ -1,0 +1,129 @@
+//! The deck as an MCP server, for Claude Code. It can do everything on the deck except
+//! spend: a tool that may cost credits fires only while a person holds the deck armed.
+
+use decks_core::{Fault, project::Project};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+fn tools() -> Value {
+    let none = json!({ "type": "object", "properties": {} });
+    let deck = json!({ "type": "string", "enum": ["a", "b"] });
+    json!([
+        { "name": "deck_open", "description": "Open the Sue-No-Decks window for a project folder. If the folder has no .sue-no-decks.toml the window asks the person whether it is the right one.",
+          "inputSchema": { "type": "object", "properties": { "folder": { "type": "string", "description": "Absolute path. Defaults to the current project." } } } },
+        { "name": "deck_status", "description": "Everything on the deck now: title, script, style, both audio decks, the patch, whether it is armed, Suno credits left and spent today, and how much of Claude's own 5-hour and weekly allowance is used.",
+          "inputSchema": none, "annotations": { "readOnlyHint": true } },
+        { "name": "deck_write", "description": "Change the title, script or style on the deck. Free. Only what you send is changed. `tags` replaces the picked style buttons and must use words from deck_status `board`; anything else goes in `style`.",
+          "inputSchema": { "type": "object", "properties": { "title": { "type": "string" }, "script": { "type": "string", "description": "Lyrics, with [Verse] style section marks." }, "style": { "type": "string" }, "tags": { "type": "array", "items": { "type": "string" } } } } },
+        { "name": "deck_audio", "description": "Work on audio locally. Free. Times are in seconds; leave them out for the whole clip. `splice` puts the other deck's selection in at `from`. `voice` runs the voice rack with the settings given in `voice`.",
+          "inputSchema": { "type": "object", "required": ["deck", "action"], "properties": { "deck": deck,
+            "action": { "type": "string", "enum": ["load", "save", "trim", "cut", "splice", "fade_in", "fade_out", "normalise", "reverse", "voice", "undo", "play", "stop"] },
+            "path": { "type": "string", "description": "For load." }, "from": { "type": "number" }, "to": { "type": "number" },
+            "voice": { "type": "object", "description": "low_cut Hz 0-400, gate 0-1, warmth dB -12-12, presence dB -12-12, squeeze 0-1, pitch semitones -12-12, gain dB -24-24" } } } },
+        { "name": "deck_tools", "description": "Suno's own tools for this account, exactly as Suno lists them, with parameters, whether each may cost credits, and its measured cost so far.",
+          "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "One tool, with its full schema." } } }, "annotations": { "readOnlyHint": true } },
+        { "name": "deck_patch", "description": "Put a Suno tool on the patch bay with its arguments, ready to fire. Free. Use \"@script\", \"@style\", \"@title\", \"@deck-a\" (base64 WAV) or \"@file-a\" (saved path) to plug in what is on the deck.",
+          "inputSchema": { "type": "object", "required": ["tool"], "properties": { "tool": { "type": "string" }, "arguments": { "type": "object" } } } },
+        { "name": "deck_fire", "description": "Send the patch to Suno and wait for the answer. A tool that may cost credits is refused unless the person has pressed ARM on the deck: say what it will do and what it has cost before, then ask them to arm it. Never try to get round this.",
+          "inputSchema": none, "annotations": { "destructiveHint": true } },
+        { "name": "deck_console", "description": "The last messages on the deck's console, each marked DECK, SUNO, LINE (the connection) or CLAUDE.",
+          "inputSchema": { "type": "object", "properties": { "lines": { "type": "integer" } } }, "annotations": { "readOnlyHint": true } }
+    ])
+}
+
+fn here() -> PathBuf {
+    let from = std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+    Project::find(&from).unwrap_or(from)
+}
+
+fn open(folder: Option<&str>) -> Result<Value, Fault> {
+    use std::process::{Command, Stdio};
+    let folder = folder.map_or_else(here, PathBuf::from);
+    if !folder.is_dir() {
+        return Err(Fault::deck(format!("{} is not a folder", folder.display())));
+    }
+    if crate::send(&folder, &json!({ "do": "raise" })).is_ok() {
+        return Ok("The deck is already open, so it was brought to the front.".into());
+    }
+    let me = std::env::current_exe().map_err(Fault::deck)?;
+    let mut deck = Command::new(me);
+    deck.arg("--project").arg(&folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    std::os::unix::process::CommandExt::process_group(&mut deck, 0);
+    let mut child = deck.spawn().map_err(|e| Fault::deck(format!("Can't open the deck: {e}")))?;
+    std::thread::spawn(move || child.wait());
+    Ok(match Project::open(&folder)? {
+        Some(_) => format!("Opening the deck for {}.", folder.display()),
+        None => format!("{} has no deck yet. The window is asking the person whether it is the right folder.", folder.display()),
+    }
+    .into())
+}
+
+fn call(project: &mut PathBuf, name: &str, args: &Value) -> Result<Value, Fault> {
+    if name == "deck_open" {
+        let folder = args["folder"].as_str();
+        let said = open(folder)?;
+        *project = folder.map_or_else(here, PathBuf::from);
+        return Ok(said);
+    }
+    let verb = name.strip_prefix("deck_").ok_or_else(|| Fault::deck(format!("There is no tool called {name}")))?;
+    let mut ask = json!({ "do": verb });
+    for (k, v) in args.as_object().into_iter().flatten() {
+        if k != "do" {
+            ask[k] = v.clone();
+        }
+    }
+    crate::send(project, &ask)
+}
+
+/// Serve MCP on stdin and stdout until Claude hangs up.
+pub fn serve(version: &str) {
+    let mut project = here();
+    let mut out = std::io::stdout();
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let Ok(ask) = serde_json::from_str::<Value>(&line) else { continue };
+        if let Some(answer) = respond(&ask, &mut project, version)
+            && writeln!(out, "{answer}").and_then(|()| out.flush()).is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn respond(ask: &Value, project: &mut PathBuf, version: &str) -> Option<Value> {
+    let id = ask.get("id")?.clone();
+    let params = &ask["params"];
+    let result = match ask["method"].as_str()? {
+        "initialize" => json!({
+            "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "sue-no-decks", "version": version },
+        }),
+        "ping" => json!({}),
+        "tools/list" => json!({ "tools": tools() }),
+        "tools/call" => {
+            let r = call(project, params["name"].as_str().unwrap_or(""), &params["arguments"]);
+            let (text, bad) = match r {
+                Ok(v) => match v["fault"].as_str() {
+                    Some(f) => (f.to_string(), true),
+                    None => (v.as_str().map_or_else(|| serde_json::to_string_pretty(&v).unwrap_or_default(), Into::into), false),
+                },
+                Err(f) => (f.to_string(), true),
+            };
+            json!({ "content": [{ "type": "text", "text": text }], "isError": bad })
+        }
+        m => return Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("No method {m}") } })),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+#[test]
+fn claude_is_told_whose_fault_it_was() {
+    let mut p = PathBuf::from("/nonexistent");
+    let mut ask = |v: Value| respond(&v, &mut p, "0");
+    assert!(ask(json!({ "method": "notifications/initialized" })).is_none());
+    assert_eq!(ask(json!({ "id": 1, "method": "tools/list" })).unwrap()["result"]["tools"].as_array().unwrap().len(), 8);
+    let r = ask(json!({ "id": 2, "method": "tools/call", "params": { "name": "deck_status" } })).unwrap();
+    assert_eq!(r["result"]["isError"], true);
+    assert!(r["result"]["content"][0]["text"].as_str().unwrap().starts_with("[DECK]"));
+}

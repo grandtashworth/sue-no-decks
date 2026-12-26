@@ -1,0 +1,753 @@
+//! Where everything sits and what it looks like. The desk is laid out in its own units and
+//! scaled to the window as one piece, so nothing is ever hidden, folded away or off the edge.
+
+use crate::app::{Act, App, Field, KNOBS, Op, Wire};
+use crate::editor::{Editor, wrap};
+use crate::paint::{Face, Fonts, Painter, Rect, Rgb, blend, ink};
+use decks_core::audio::RATE;
+use decks_core::{Level, Origin, board};
+use std::cell::RefCell;
+use tiny_skia::Pixmap;
+
+/// The desk is never narrower or lower than this, in its own units.
+const WIDE: f32 = 1600.0;
+const HIGH: f32 = 900.0;
+
+pub fn scale(w: u32, h: u32) -> f32 {
+    (w as f32 / WIDE).min(h as f32 / HIGH)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tone {
+    Green,
+    Amber,
+    Red,
+}
+
+impl Tone {
+    fn ink(self) -> (Rgb, Rgb) {
+        match self {
+            Tone::Green => (ink::PHOSPHOR, ink::BRIGHT),
+            Tone::Amber => (ink::AMBER, (255, 205, 130)),
+            Tone::Red => (ink::RED, (255, 120, 105)),
+        }
+    }
+}
+
+/// One row of the console: when and who, on the first row of a message, then how bad and what.
+type Line = (Option<(String, Origin)>, Level, String);
+
+/// Everything needed to draw a control. If it hasn't changed, it isn't drawn again.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Look {
+    Key { label: String, lit: bool, tone: Tone, dead: bool },
+    Knob { name: &'static str, value: String, turn: f32 },
+    Text { rows: Vec<String>, cursor: Option<(usize, usize)>, marked: Vec<(usize, usize, usize)>, hint: &'static str, size: f32 },
+    Wave { deck: usize, version: u64, name: String, mark: (usize, usize), head: Option<usize>, tape: Option<(f32, u32)>, active: bool },
+    Readout { name: &'static str, value: String, tone: Tone },
+    Bar { name: &'static str, value: String, fill: f32, tone: Tone },
+    Lamp { name: &'static str, lit: bool, tone: Tone },
+    Console { rows: Vec<Line>, back: bool },
+    Words { text: String, face: Face, size: f32, color: Rgb, middle: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widget {
+    pub at: Rect,
+    pub act: Act,
+    pub look: Look,
+}
+
+impl std::fmt::Debug for Face {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", *self as u8)
+    }
+}
+
+/// A steel plate with a name.
+pub struct Plate {
+    at: Rect,
+    name: &'static str,
+}
+
+const SMALL: f32 = 12.5;
+const TITLE: f32 = 21.0;
+
+pub struct Desk {
+    pub w: f32,
+    pub h: f32,
+    pub scale: f32,
+    peaks: RefCell<[(u64, usize, Vec<f32>); 2]>,
+}
+
+impl Desk {
+    pub fn new(w: u32, h: u32) -> Desk {
+        let scale = scale(w, h);
+        Desk { w: w as f32 / scale, h: h as f32 / scale, scale, peaks: RefCell::default() }
+    }
+
+    fn plates(&self, app: &App) -> Vec<Plate> {
+        if app.project.is_none() {
+            let (w, h) = (820.0, 560.0);
+            return vec![Plate { at: Rect::new((self.w - w) / 2.0, (self.h - h) / 2.0, w, h), name: "" }];
+        }
+        let mut all = Rect::new(8.0, 72.0, self.w - 16.0, self.h - 80.0);
+        let mut low = all.bottom(250.0);
+        // A bigger window gives its extra room to the waves, the script and the console.
+        let left = all.left((self.w * 0.245).min(560.0));
+        let right = all.right(476.0);
+        let mut mid = all;
+        let rack = mid.bottom(128.0);
+        let a = mid.top(mid.h / 2.0);
+        let suno = low.left((self.w * 0.36).min(760.0));
+        let patch = low.left((self.w * 0.26).min(520.0));
+        [
+            (left, "SCRIPT"),
+            (a, "DECK A"),
+            (mid, "DECK B"),
+            (rack, "VOICE RACK"),
+            (right, "STYLE BOARD"),
+            (suno, "SUNO BOARD"),
+            (patch, "PATCH BAY"),
+            (low, "CONSOLE"),
+        ]
+        .map(|(r, name)| Plate { at: r.inset(4.0), name })
+        .into()
+    }
+
+    /// The room for controls inside plate `i`, under its name.
+    fn room(p: &Plate) -> Rect {
+        let mut r = p.at.inset(10.0);
+        r.top(20.0);
+        r
+    }
+
+    pub fn widgets(&self, app: &App, fonts: &Fonts) -> Vec<Widget> {
+        let mut out = Vec::with_capacity(220);
+        let plates = self.plates(app);
+        if app.project.is_none() {
+            self.gate(app, plates[0].at.inset(30.0), &mut out);
+            return out;
+        }
+        self.head(app, &mut out);
+        self.script(app, fonts, Self::room(&plates[0]), &mut out);
+        for d in 0..2 {
+            Self::deck(app, d, Self::room(&plates[1 + d]), &mut out);
+        }
+        Self::rack(app, Self::room(&plates[3]), &mut out);
+        self.style(app, fonts, Self::room(&plates[4]), &mut out);
+        Self::suno(app, Self::room(&plates[5]), &mut out);
+        self.patch(app, fonts, Self::room(&plates[6]), &mut out);
+        self.console(app, fonts, Self::room(&plates[7]), &mut out);
+        out
+    }
+
+    fn gate(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
+        let words =
+            |at, text: String, face, size, color| Widget { at, act: Act::Nothing, look: Look::Words { text, face, size, color, middle: false } };
+        out.push(words(r.top(62.0), "NO DECK IN THIS FOLDER".into(), Face::Tube, 54.0, ink::BRIGHT));
+        out.push(words(r.top(26.0), app.folder.display().to_string(), Face::Bold, 17.0, ink::AMBER));
+        r.top(10.0);
+        out.push(words(
+            r.top(22.0),
+            "Is this the project you meant? Setting it up adds one small file, .sue-no-decks.toml.".into(),
+            Face::Mono,
+            14.0,
+            ink::DIM,
+        ));
+        r.top(14.0);
+        let mut keys = r.top(46.0);
+        let key = |at: Rect, act, label: &str, lit| Widget {
+            at: at.inset(3.0),
+            act,
+            look: Look::Key { label: label.into(), lit, tone: Tone::Green, dead: false },
+        };
+        out.push(key(keys.left(330.0), Act::UseFolder, "YES, SET UP A DECK HERE", true));
+        out.push(key(keys.left(330.0), Act::PickFolder, "NO, CHOOSE A FOLDER", false));
+        r.top(16.0);
+        if !app.config.recent.is_empty() {
+            out.push(words(r.top(26.0), "OR GO BACK TO".into(), Face::Tube, TITLE, ink::PHOSPHOR));
+        }
+        let mut log = r.bottom(40.0);
+        let rows = r.top((r.h - 6.0).min(200.0));
+        for (i, p) in app.config.recent.iter().enumerate().take(8) {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let label = p.display().to_string();
+            let label = label.strip_prefix(&home).filter(|_| !home.is_empty()).map_or(label.clone(), |s| format!("~{s}"));
+            out.push(key(rows.cell(i, 2, 4), Act::Recent(i), &label, false));
+        }
+        if let Some(e) = app.console.last() {
+            let text = format!("[{}] {}", e.origin.label(), e.text);
+            let color = if e.level == Level::Fault { ink::RED } else { ink::DIM };
+            out.push(words(log.top(24.0), text, Face::Mono, 13.0, color));
+        }
+    }
+
+    fn head(&self, app: &App, out: &mut Vec<Widget>) {
+        let mut r = Rect::new(20.0, 16.0, self.w - 40.0, 52.0);
+        let mut put = |at: Rect, act, look| out.push(Widget { at, act, look });
+        put(r.left(230.0), Act::Nothing, Look::Words { text: "SUE-NO-DECKS".into(), face: Face::Tube, size: 52.0, color: ink::BRIGHT, middle: false });
+        let name = app.project.as_ref().map(|p| p.name()).unwrap_or_default();
+        put(r.left(250.0), Act::Nothing, Look::Words { text: name, face: Face::Bold, size: 17.0, color: ink::AMBER, middle: false });
+
+        let (label, lit, tone) = match app.wire {
+            Wire::Out => ("SIGN IN TO SUNO", false, Tone::Amber),
+            Wire::Waiting => ("WAITING FOR SUNO", true, Tone::Amber),
+            Wire::On => ("SUNO CONNECTED", true, Tone::Green),
+        };
+        put(r.right(184.0).inset(7.0), Act::SignIn, Look::Key { label: label.into(), lit, tone, dead: false });
+        for (name, g) in [("CLAUDE WEEK", app.limits.week), ("CLAUDE 5-HOUR", app.limits.five_hour)] {
+            let used = g.map_or(0.0, |g| g.used as f32);
+            let tone = if used >= 90.0 {
+                Tone::Red
+            } else if used >= 75.0 {
+                Tone::Amber
+            } else {
+                Tone::Green
+            };
+            let value = g.map_or("NO READING".into(), |g| format!("{:.0}% USED", g.used));
+            put(r.right(166.0).inset(5.0), Act::Nothing, Look::Bar { name, value, fill: used / 100.0, tone });
+        }
+        let spent = app.ledger.spent_today();
+        put(r.right(134.0).inset(5.0), Act::Balance, Look::Readout { name: "SPENT TODAY", value: spent.to_string(), tone: Tone::Amber });
+        let left = app.credits.map_or("----".into(), |c| c.to_string());
+        put(r.right(144.0).inset(5.0), Act::Balance, Look::Readout { name: "CREDITS LEFT", value: left, tone: Tone::Green });
+        let on_air = app.recorder.is_some();
+        put(r.right(74.0), Act::Nothing, Look::Lamp { name: "ARMED", lit: app.armed, tone: Tone::Amber });
+        put(r.right(74.0), Act::Nothing, Look::Lamp { name: "REC", lit: on_air, tone: Tone::Red });
+        put(r.right(74.0), Act::Nothing, Look::Lamp { name: "SENDING", lit: app.firing, tone: Tone::Amber });
+    }
+
+    fn cells(at: Rect, size: f32, fonts: &Fonts, scale: f32) -> (usize, usize, f32, f32) {
+        let cw = fonts.advance(Face::Mono, size * scale) / scale;
+        let lh = size * 1.4;
+        (((at.w - 14.0) / cw).max(4.0) as usize, ((at.h - 8.0) / lh).max(1.0) as usize, cw, lh)
+    }
+
+    fn text(&self, at: Rect, field: Field, e: &Editor, focus: bool, hint: &'static str, fonts: &Fonts) -> Widget {
+        let size = size_of(field);
+        let (cols, lines, ..) = Self::cells(at, size, fonts, self.scale);
+        let all = e.rows(cols);
+        let (skip_row, skip_col) = if e.single { (0, e.scroll) } else { (e.scroll.min(all.len() - 1), 0) };
+        let shown = all.iter().enumerate().skip(skip_row).take(lines);
+        let rows = shown.clone().map(|(_, r)| e.text[r.clone()].chars().skip(skip_col).take(cols).collect()).collect();
+        let sel = e.selection();
+        let marked = if sel.is_empty() {
+            Vec::new()
+        } else {
+            shown
+                .filter_map(|(i, r)| {
+                    let (a, b) = (sel.start.max(r.start), sel.end.min(r.end));
+                    let col = |at: usize| e.text[r.start..at].chars().count().saturating_sub(skip_col).min(cols);
+                    (a <= b && sel.start <= r.end && sel.end > r.start).then(|| (i - skip_row, col(a), col(b) + usize::from(sel.end > r.end)))
+                })
+                .collect()
+        };
+        let (row, col) = e.place(&all, e.at);
+        let seen = row >= skip_row && row < skip_row + lines && col >= skip_col;
+        let cursor = (focus && seen).then(|| (row - skip_row, (col - skip_col).min(cols)));
+        Widget { at, act: Act::Focus(field), look: Look::Text { rows, cursor, marked, hint: if e.text.is_empty() { hint } else { "" }, size } }
+    }
+
+    /// Which letter is under a point in a text box.
+    pub fn letter(&self, at: Rect, field: Field, e: &Editor, p: (f32, f32), fonts: &Fonts) -> usize {
+        let (cols, _, cw, lh) = Self::cells(at, size_of(field), fonts, self.scale);
+        let rows = e.rows(cols);
+        let row = ((p.1 - at.y - 4.0) / lh).max(0.0) as usize;
+        let col = ((p.0 - at.x - 7.0) / cw).round().max(0.0) as usize;
+        if e.single { e.offset(&rows, 0, col + e.scroll) } else { e.offset(&rows, row + e.scroll, col) }
+    }
+
+    pub fn grid(&self, at: Rect, field: Field, fonts: &Fonts) -> (usize, usize) {
+        let c = Self::cells(at, size_of(field), fonts, self.scale);
+        (c.0, c.1)
+    }
+
+    fn script(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
+        let is = |f| app.focus == Some(f);
+        out.push(self.text(r.top(30.0), Field::Title, &app.title, is(Field::Title), "Title", fonts));
+        r.top(6.0);
+        let marks = r.bottom(84.0);
+        r.bottom(6.0);
+        let hint = "Write or paste the words here. The keys below drop in section marks.";
+        out.push(self.text(r, Field::Script, &app.script, is(Field::Script), hint, fonts));
+        for (i, s) in board::SECTIONS.iter().enumerate() {
+            out.push(key(marks.cell(i, 4, 3).inset(2.0), Act::Section(i), s, false, Tone::Green, false));
+        }
+    }
+
+    fn deck(app: &App, d: usize, mut r: Rect, out: &mut Vec<Widget>) {
+        let k = &app.decks[d];
+        let keys = r.bottom(60.0);
+        r.bottom(6.0);
+        let rec = app.recorder.as_ref().filter(|r| r.deck == d);
+        let play = app.player.as_ref().filter(|p| p.deck == d);
+        let tape = rec.map(|r| ((r.seconds() * 10.0).floor() / 10.0, (r.level().min(1.0) * 100.0) as u32));
+        let look =
+            Look::Wave { deck: d, version: k.version, name: k.name.clone(), mark: k.mark, head: play.map(|p| p.at()), tape, active: app.active == d };
+        out.push(Widget { at: r, act: Act::Wave(d), look });
+        let ops = [
+            ("LOAD", Op::Load),
+            (if rec.is_some() { "STOP" } else { "REC" }, Op::Rec),
+            (if play.is_some() { "STOP" } else { "PLAY" }, Op::Play),
+            ("SAVE", Op::Save),
+            ("UNDO", Op::Undo),
+            ("SELECT ALL", Op::All),
+            ("EJECT", Op::Eject),
+            ("TRIM", Op::Trim),
+            ("CUT", Op::Cut),
+            (["SPLICE B IN", "SPLICE A IN"][d], Op::Splice),
+            ("FADE IN", Op::FadeIn),
+            ("FADE OUT", Op::FadeOut),
+            ("LEVEL", Op::Level),
+            ("REVERSE", Op::Reverse),
+        ];
+        for (i, (label, op)) in ops.into_iter().enumerate() {
+            let (lit, tone) = match op {
+                Op::Rec => (rec.is_some(), Tone::Red),
+                Op::Play => (play.is_some(), Tone::Green),
+                _ => (false, Tone::Green),
+            };
+            out.push(key(keys.cell(i, 7, 2).inset(2.0), Act::Deck(d, op), label, lit, tone, false));
+        }
+    }
+
+    fn rack(app: &App, mut r: Rect, out: &mut Vec<Widget>) {
+        let mic = app.mics.get(app.mic);
+        let input = r.left(168.0);
+        let name = mic.map_or("NO INPUT FOUND".into(), |m| m.name.replace(" Analog Stereo", "").chars().take(26).collect::<String>());
+        out.push(key(input.cell(0, 1, 2).inset(2.0), Act::Mic, &format!("INPUT: {name}"), mic.is_some(), Tone::Green, false));
+        let ch = if app.channel == 0 { "CHANNEL 1+2".to_string() } else { format!("CHANNEL {}", app.channel) };
+        let of = mic.map_or(String::new(), |m| format!(" OF {}", m.channels));
+        out.push(key(input.cell(1, 1, 2).inset(2.0), Act::Channel, &(ch + &of), false, Tone::Green, mic.is_none()));
+        let side = r.right(132.0);
+        for (i, (label, act)) in
+            [("APPLY TO A", Act::Deck(0, Op::Voice)), ("APPLY TO B", Act::Deck(1, Op::Voice)), ("RESET", Act::Rest)].into_iter().enumerate()
+        {
+            out.push(key(side.cell(i, 1, 3).inset(2.0), act, label, false, Tone::Green, false));
+        }
+        let mut voice = app.voice;
+        for (i, k) in KNOBS.iter().enumerate() {
+            let v = *(k.get)(&mut voice);
+            let look = Look::Knob { name: k.name, value: (k.show)(v), turn: (v - k.low) / (k.high - k.low) };
+            out.push(Widget { at: r.cell(i, KNOBS.len(), 1).inset(1.0), act: Act::Knob(i), look });
+        }
+    }
+
+    fn style(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
+        let typed = r.bottom(30.0);
+        r.bottom(4.0);
+        let sent = r.bottom(50.0);
+        let rows: usize = board::BANKS.iter().map(|b| b.words.len().div_ceil(4)).sum();
+        let name = 19.0;
+        let high = ((r.h - name * board::BANKS.len() as f32) / rows as f32).min(34.0);
+        for (b, bank) in board::BANKS.iter().enumerate() {
+            let look = Look::Words { text: bank.name.into(), face: Face::Tube, size: 17.0, color: ink::PHOSPHOR, middle: false };
+            out.push(Widget { at: r.top(name), act: Act::Nothing, look });
+            let n = bank.words.len().div_ceil(4);
+            let g = r.top(high * n as f32);
+            for (i, w) in bank.words.iter().enumerate() {
+                let on = app.tags.iter().any(|t| t == w);
+                out.push(key(g.cell(i, 4, n).inset(1.5), Act::Tag(b, i), w, on, Tone::Green, false));
+            }
+        }
+        let text = app.style_text();
+        let text = if text.is_empty() { "What Suno will be told appears here.".into() } else { format!("SENT AS: {text}") };
+        out.push(Widget { at: sent, act: Act::Nothing, look: Look::Words { text, face: Face::Mono, size: SMALL, color: ink::DIM, middle: false } });
+        out.push(self.text(typed, Field::Style, &app.style, app.focus == Some(Field::Style), "Anything else, in your own words", fonts));
+    }
+
+    fn suno(app: &App, r: Rect, out: &mut Vec<Widget>) {
+        let live = app.wire == Wire::On && !app.tools.is_empty();
+        let n = if live { app.tools.len() } else { board::DOCUMENTED.len() };
+        // The fewest columns that keep the keys tall enough to read, however many tools there are.
+        let cols = (3..=8).find(|c| r.h / n.div_ceil(*c) as f32 >= 23.0).unwrap_or(8);
+        let rows = n.div_ceil(cols);
+        let at = Rect { h: r.h.min(rows as f32 * 40.0), ..r };
+        for i in 0..n {
+            let cell = at.cell(i, cols, rows).inset(2.0);
+            out.push(if live {
+                let t = &app.tools[i];
+                let tone = if t.read_only { Tone::Green } else { Tone::Amber };
+                key(cell, Act::Tool(i), &t.title, app.tool == Some(i), tone, false)
+            } else {
+                key(cell, Act::Documented(i), board::DOCUMENTED[i], false, Tone::Amber, true)
+            });
+        }
+    }
+
+    fn patch(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
+        let keys = r.bottom(38.0);
+        r.bottom(3.0);
+        let note = r.bottom(20.0);
+        let tool = app.tool.and_then(|i| app.tools.get(i));
+        let hint = "Pick a control on the Suno board. Its settings appear here, already filled from the desk.";
+        out.push(self.text(r, Field::Patch, &app.patch, app.focus == Some(Field::Patch), hint, fonts));
+        let text = match tool {
+            None => String::new(),
+            Some(t) if t.read_only => "Suno says this only reads, so it needs no arming".into(),
+            Some(t) => match app.ledger.cost(&t.name) {
+                Some((c, n)) => format!("Measured cost: {c:.0} credits on average, {n} so far"),
+                None => "Cost not known yet. The deck measures it when you fire".into(),
+            },
+        };
+        out.push(Widget { at: note, act: Act::Nothing, look: Look::Words { text, face: Face::Mono, size: SMALL, color: ink::AMBER, middle: false } });
+        let free = tool.is_some_and(|t| t.read_only);
+        let ready = tool.is_some() && (free || app.armed) && !app.firing;
+        out.push(key(keys.cell(0, 3, 1).inset(2.0), Act::Arm, if app.armed { "ARMED" } else { "ARM" }, app.armed, Tone::Amber, free));
+        out.push(key(keys.cell(1, 3, 1).inset(2.0), Act::Fire, if app.firing { "SENDING" } else { "FIRE" }, ready, Tone::Green, !ready));
+        out.push(key(keys.cell(2, 3, 1).inset(2.0), Act::Pull, "SONG TO DECK B", false, Tone::Green, app.song.is_none()));
+    }
+
+    fn console(&self, app: &App, fonts: &Fonts, r: Rect, out: &mut Vec<Widget>) {
+        let (cols, lines, ..) = Self::cells(r, SMALL, fonts, self.scale);
+        let cols = cols.saturating_sub(18).max(10);
+        let mut rows = Vec::new();
+        let mut skip = app.console_back;
+        // From the newest back, until the glass is full.
+        'all: for e in app.console.iter().rev() {
+            let parts = wrap(&e.text, cols);
+            for (i, p) in parts.iter().enumerate().rev() {
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                let head = (i == 0).then(|| (e.time.clone(), e.origin));
+                rows.push((head, e.level, e.text[p.clone()].to_string()));
+                if rows.len() == lines {
+                    break 'all;
+                }
+            }
+        }
+        rows.reverse();
+        out.push(Widget { at: r, act: Act::Console, look: Look::Console { rows, back: app.console_back > 0 } });
+    }
+
+    // ---- drawing --------------------------------------------------------------
+
+    /// Everything that never changes until the window does.
+    pub fn chrome(&self, app: &App, pix: Pixmap, fonts: &Fonts) -> Pixmap {
+        let mut p = Painter::new(pix, fonts, self.scale, (0.0, 0.0));
+        let all = Rect::new(0.0, 0.0, self.w + 1.0, self.h + 1.0);
+        p.shade(all, 0.0, (24, 27, 29), (12, 14, 15));
+        let plates = self.plates(app);
+        for q in &plates {
+            p.fill(Rect::new(q.at.x + 1.0, q.at.y + 3.0, q.at.w, q.at.h), 7.0, ink::VOID, 0.8);
+            p.shade(q.at, 6.0, ink::STEEL, ink::STEEL_DARK);
+        }
+        p.grain(7);
+        // Hazard tape along the top of the housing.
+        p.fill(Rect::new(0.0, 0.0, self.w + 1.0, 9.0), 0.0, (21, 21, 21), 1.0);
+        let mut x = -12.0;
+        while x < self.w + 12.0 {
+            for i in 0..9 {
+                let i = i as f32;
+                p.fill(Rect::new(x + 9.0 - i, i, 12.0, 1.1), 0.0, blend(ink::TAPE, (70, 56, 10), ((x * 0.37).sin() * 0.5 + 0.5) * 0.45), 1.0);
+            }
+            x += 24.0;
+        }
+        p.fill(Rect::new(0.0, 9.0, self.w + 1.0, 1.0), 0.0, ink::EDGE, 0.6);
+        for q in &plates {
+            p.outline(q.at, 6.0, 1.0, ink::EDGE, 0.55);
+            p.line((q.at.x + 6.0, q.at.y + 1.0), (q.at.x + q.at.w - 6.0, q.at.y + 1.0), 1.0, ink::TEXT, 0.16);
+            for (cx, cy) in [(8.0, 8.0), (q.at.w - 8.0, 8.0), (8.0, q.at.h - 8.0), (q.at.w - 8.0, q.at.h - 8.0)] {
+                let (cx, cy) = (q.at.x + cx, q.at.y + cy);
+                p.disc((cx, cy + 0.6), 3.6, ink::VOID, ink::VOID, 1.0);
+                p.disc((cx, cy), 3.0, (120, 128, 132), (45, 50, 53), 1.0);
+                let a = cx * 1.7 + cy;
+                p.line((cx - a.cos() * 1.9, cy - a.sin() * 1.9), (cx + a.cos() * 1.9, cy + a.sin() * 1.9), 0.8, ink::VOID, 0.9);
+            }
+            p.text(q.at.x + 20.0, q.at.y + 21.0, Face::Tube, TITLE, 1.5, ink::PHOSPHOR, q.name);
+            if !q.name.is_empty() {
+                let x = q.at.x + 32.0 + fonts.width(Face::Tube, TITLE, 1.5, q.name);
+                p.line((x, q.at.y + 15.0), (q.at.x + q.at.w - 20.0, q.at.y + 15.0), 1.0, ink::VOID, 0.8);
+                p.line((x, q.at.y + 16.0), (q.at.x + q.at.w - 20.0, q.at.y + 16.0), 1.0, ink::EDGE, 0.5);
+            }
+        }
+        p.pix
+    }
+
+    /// The part of the window a widget may touch, in pixels: room for its glow included.
+    pub fn pixels(&self, w: &Widget, size: (u32, u32)) -> (u32, u32, u32, u32) {
+        let pad = if matches!(w.look, Look::Key { .. }) { 1.5 } else { 0.0 };
+        let s = self.scale;
+        let x = ((w.at.x - pad) * s).floor().max(0.0) as u32;
+        let y = ((w.at.y - pad) * s).floor().max(0.0) as u32;
+        let right = (((w.at.x + w.at.w + pad) * s).ceil() as u32).min(size.0);
+        let low = (((w.at.y + w.at.h + pad) * s).ceil() as u32).min(size.1);
+        (x, y, right.saturating_sub(x), low.saturating_sub(y))
+    }
+
+    pub fn draw(&self, app: &App, w: &Widget, p: &mut Painter) {
+        let r = w.at;
+        match &w.look {
+            Look::Key { label, lit, tone, dead } => draw_key(p, r, label, *lit, *tone, *dead),
+            Look::Knob { name, value, turn } => draw_knob(p, r, name, value, *turn),
+            Look::Text { rows, cursor, marked, hint, size } => {
+                glass(p, r, cursor.is_some());
+                let cw = p.fonts.advance(Face::Mono, size * self.scale) / self.scale;
+                let lh = size * 1.4;
+                for (row, a, b) in marked {
+                    let m = Rect::new(r.x + 7.0 + *a as f32 * cw, r.y + 4.0 + *row as f32 * lh, (b - a) as f32 * cw, lh);
+                    p.fill(m, 0.0, ink::LOW, 0.9);
+                }
+                for (i, t) in rows.iter().enumerate() {
+                    let t = t.as_str();
+                    let mark = t.trim_start().starts_with('[');
+                    let color = if t.starts_with('#') {
+                        ink::FAINT
+                    } else if mark {
+                        ink::BRIGHT
+                    } else {
+                        ink::TEXT
+                    };
+                    p.text(r.x + 7.0, r.y + 4.0 + i as f32 * lh + size, Face::Mono, *size, 0.0, color, t);
+                }
+                if !hint.is_empty() {
+                    let cols = ((r.w - 14.0) / cw) as usize;
+                    for (i, l) in wrap(hint, cols).into_iter().enumerate() {
+                        p.text(r.x + 7.0, r.y + 4.0 + i as f32 * lh + size, Face::Mono, *size, 0.0, ink::FAINT, &hint[l]);
+                    }
+                }
+                if let Some((row, col)) = cursor {
+                    p.fill(Rect::new(r.x + 7.0 + *col as f32 * cw - 0.8, r.y + 4.0 + *row as f32 * lh, 1.8, lh), 0.0, ink::BRIGHT, 1.0);
+                }
+            }
+            Look::Wave { deck, version, name, mark, head, tape, active } => {
+                self.draw_wave(app, p, r, *deck, *version, name, *mark, *head, *tape, *active)
+            }
+            Look::Readout { name, value, tone } => {
+                glass(p, r, false);
+                p.text(r.x + 7.0, r.y + 12.5, Face::Mono, 10.5, 0.6, ink::DIM, name);
+                p.label(Rect::new(r.x + 6.0, r.y + 12.0, r.w - 12.0, r.h - 12.0), Face::Tube, 31.0, 1.0, tone.ink().1, value);
+            }
+            Look::Bar { name, value, fill, tone } => {
+                glass(p, r, false);
+                p.text(r.x + 7.0, r.y + 12.5, Face::Mono, 10.5, 0.6, ink::DIM, name);
+                p.text(r.x + 7.0, r.y + 26.5, Face::Mono, 12.0, 0.0, tone.ink().1, value);
+                let n = 20;
+                for i in 0..n {
+                    let seg = Rect::new(r.x + 7.0 + i as f32 * (r.w - 14.0) / n as f32, r.y + r.h - 10.0, (r.w - 14.0) / n as f32 - 1.5, 5.0);
+                    let on = (i as f32 + 0.5) / (n as f32) < *fill;
+                    p.fill(seg, 0.0, if on { tone.ink().0 } else { ink::LOW }, if on { 1.0 } else { 0.35 });
+                }
+            }
+            Look::Lamp { name, lit, tone } => {
+                let c = (r.x + r.w / 2.0, r.y + 19.0);
+                if *lit {
+                    p.disc(c, 17.0, tone.ink().0, tone.ink().0, 0.0);
+                }
+                p.disc(c, 8.5, ink::EDGE, ink::STEEL_DARK, 1.0);
+                let (a, b) =
+                    if *lit { (tone.ink().1, tone.ink().0) } else { (blend(tone.ink().0, ink::VOID, 0.65), blend(tone.ink().0, ink::VOID, 0.88)) };
+                p.disc(c, 6.2, a, b, 1.0);
+                p.label(Rect::new(r.x, r.y + 33.0, r.w, 14.0), Face::Mono, 10.5, 0.8, ink::DIM, name);
+            }
+            Look::Console { rows, back } => {
+                glass(p, r, false);
+                let lh = SMALL * 1.4;
+                for (i, (head, level, text)) in rows.iter().enumerate() {
+                    let base = r.y + 4.0 + i as f32 * lh + SMALL;
+                    if let Some((time, from)) = head {
+                        p.text(r.x + 7.0, base, Face::Mono, SMALL, 0.0, ink::FAINT, time);
+                        let color = match from {
+                            Origin::Deck => ink::PHOSPHOR,
+                            Origin::Suno => ink::AMBER,
+                            Origin::Line => ink::BLUE,
+                            Origin::Claude => ink::TEXT,
+                        };
+                        p.text(r.x + 7.0 + p.fonts.width(Face::Mono, SMALL, 0.0, "00:00:00 "), base, Face::Bold, SMALL, 0.0, color, from.label());
+                    }
+                    let color = match level {
+                        Level::Info => ink::DIM,
+                        Level::Good => ink::BRIGHT,
+                        Level::Warn => ink::AMBER,
+                        Level::Fault => (255, 112, 98),
+                    };
+                    p.text(r.x + 7.0 + p.fonts.width(Face::Mono, SMALL, 0.0, "00:00:00 CLAUDE  "), base, Face::Mono, SMALL, 0.0, color, text);
+                }
+                if *back {
+                    p.fill(Rect::new(r.x + r.w - 118.0, r.y + r.h - 22.0, 112.0, 17.0), 2.0, ink::LOW, 1.0);
+                    p.text(r.x + r.w - 112.0, r.y + r.h - 9.0, Face::Mono, 11.0, 0.0, ink::TEXT, "OLDER MESSAGES");
+                }
+            }
+            Look::Words { text, face, size, color, middle } => {
+                if *middle {
+                    p.label(r, *face, *size, 0.0, *color, text);
+                    return;
+                }
+                // Long text gets smaller before any of it is lost.
+                let mut size = *size;
+                let (rows, lh) = loop {
+                    let cw = p.fonts.advance(*face, size * self.scale) / self.scale;
+                    let rows = wrap(text, (r.w / cw) as usize);
+                    let lh = size * 1.25;
+                    if rows.len() as f32 * lh <= r.h || size < 6.0 {
+                        break (rows, lh);
+                    }
+                    size -= 0.5;
+                };
+                let fit = ((r.h / lh) as usize).max(1);
+                let high = lh * rows.len().min(fit) as f32;
+                for (i, l) in rows.into_iter().take(fit).enumerate() {
+                    p.text(r.x, r.y + (r.h - high) / 2.0 + i as f32 * lh + size * 0.92, *face, size, 0.0, *color, &text[l]);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_wave(
+        &self,
+        app: &App,
+        p: &mut Painter,
+        r: Rect,
+        d: usize,
+        version: u64,
+        name: &str,
+        mark: (usize, usize),
+        head: Option<usize>,
+        tape: Option<(f32, u32)>,
+        active: bool,
+    ) {
+        glass(p, r, active);
+        let mid = r.y + r.h / 2.0 + 8.0;
+        let half = r.h / 2.0 - 16.0;
+        for i in 1..12 {
+            let x = r.x + r.w * i as f32 / 12.0;
+            p.line((x, r.y + 20.0), (x, r.y + r.h - 5.0), 0.6, ink::LOW, 0.4);
+        }
+        p.line((r.x + 4.0, mid), (r.x + r.w - 4.0, mid), 0.7, ink::LOW, 0.9);
+        let clock = |f: usize| {
+            let s = f as f32 / RATE as f32;
+            format!("{}:{:05.2}", (s / 60.0) as u32, s % 60.0)
+        };
+        if let Some((seconds, level)) = tape {
+            p.text(r.x + 12.0, mid - 6.0, Face::Tube, 42.0, 1.0, Tone::Red.ink().1, &format!("RECORDING {seconds:.1} S"));
+            let n = 48;
+            for i in 0..n {
+                let x = r.x + 12.0 + i as f32 * (r.w - 24.0) / n as f32;
+                let on = i * 100 / n < level as usize;
+                let c = if i > n * 9 / 10 {
+                    ink::RED
+                } else if i > n * 7 / 10 {
+                    ink::AMBER
+                } else {
+                    ink::PHOSPHOR
+                };
+                p.fill(Rect::new(x, mid + 14.0, (r.w - 24.0) / n as f32 - 2.0, 12.0), 1.0, c, if on { 1.0 } else { 0.18 });
+            }
+            return;
+        }
+        let k = &app.decks[d];
+        let n = k.clip.frames.len();
+        if n == 0 {
+            p.label(Rect::new(r.x, mid - 14.0, r.w, 28.0), Face::Tube, 24.0, 1.0, ink::FAINT, "EMPTY. LOAD A SAMPLE, DROP A FILE HERE, OR PRESS REC");
+            return;
+        }
+        let bars = (r.w * self.scale / 2.0) as usize;
+        let mut cache = self.peaks.borrow_mut();
+        if (cache[d].0, cache[d].1) != (version, bars) {
+            cache[d] = (version, bars, k.clip.peaks(bars));
+        }
+        let x = |f: usize| r.x + r.w * f as f32 / n as f32;
+        let (a, b) = (mark.0.min(mark.1), mark.0.max(mark.1));
+        if a < b {
+            p.fill(Rect::new(x(a), r.y + 19.0, x(b) - x(a), r.h - 23.0), 0.0, ink::AMBER, 0.17);
+        }
+        let step = r.w / bars as f32;
+        for (i, v) in cache[d].2.iter().enumerate() {
+            let h = (v.min(1.0) * half).max(0.4);
+            let f = i * n / bars;
+            let c = if f >= a && f < b {
+                ink::AMBER
+            } else if *v > 0.98 {
+                ink::RED
+            } else {
+                ink::PHOSPHOR
+            };
+            p.fill(Rect::new(r.x + i as f32 * step, mid - h, step * 0.72, h * 2.0), 0.0, c, 0.92);
+        }
+        p.line((x(mark.1), r.y + 19.0), (x(mark.1), r.y + r.h - 4.0), 1.0, ink::AMBER, 0.95);
+        if let Some(h) = head {
+            p.line((x(h), r.y + 19.0), (x(h), r.y + r.h - 4.0), 1.6, ink::TEXT, 1.0);
+        }
+        p.text(r.x + 8.0, r.y + 14.0, Face::Bold, SMALL, 0.0, ink::TEXT, &name.chars().take(38).collect::<String>());
+        let right = if a < b { format!("SELECTED {}   LENGTH {}", clock(b - a), clock(n)) } else { format!("LENGTH {}", clock(n)) };
+        let right = match head {
+            Some(h) => format!("{}   {right}", clock(h)),
+            None => right,
+        };
+        p.text(r.x + r.w - 8.0 - p.fonts.width(Face::Mono, SMALL, 0.0, &right), r.y + 14.0, Face::Mono, SMALL, 0.0, ink::DIM, &right);
+    }
+}
+
+fn size_of(f: Field) -> f32 {
+    match f {
+        Field::Title => 15.0,
+        Field::Script => 14.0,
+        Field::Style => 14.0,
+        Field::Patch => 13.0,
+    }
+}
+
+fn key(at: Rect, act: Act, label: &str, lit: bool, tone: Tone, dead: bool) -> Widget {
+    Widget { at, act, look: Look::Key { label: label.to_uppercase(), lit, tone, dead } }
+}
+
+/// Dark glass sunk into the steel.
+fn glass(p: &mut Painter, r: Rect, lit: bool) {
+    p.fill(r, 4.0, ink::VOID, 1.0);
+    p.shade(r.inset(1.5), 3.0, (5, 7, 7), (12, 17, 15));
+    p.fill(Rect::new(r.x + 3.0, r.y + 1.5, r.w - 6.0, 3.0), 1.0, ink::VOID, 0.6);
+    p.outline(r, 4.0, 1.0, if lit { ink::PHOSPHOR } else { ink::EDGE }, if lit { 0.8 } else { 0.5 });
+}
+
+fn draw_key(p: &mut Painter, r: Rect, label: &str, lit: bool, tone: Tone, dead: bool) {
+    let (mid, high) = tone.ink();
+    p.fill(r, 3.5, ink::VOID, 1.0);
+    let cap = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 3.0);
+    let (top, low) = match (lit, dead) {
+        (true, _) => (blend(mid, ink::GLASS, 0.55), blend(mid, ink::VOID, 0.80)),
+        (_, true) => ((36, 40, 42), (27, 30, 32)),
+        _ => ((62, 68, 72), (36, 40, 43)),
+    };
+    p.shade(cap, 3.0, top, low);
+    p.line((cap.x + 3.0, cap.y + 0.8), (cap.x + cap.w - 3.0, cap.y + 0.8), 0.8, ink::TEXT, if dead { 0.08 } else { 0.28 });
+    // A strip of light along the top edge says what sort of key it is before it is pressed.
+    let strip = Rect::new(cap.x + cap.w * 0.3, cap.y + 2.2, cap.w * 0.4, 1.6);
+    if lit {
+        p.glow(r.inset(1.0), 3.0, mid);
+        p.outline(r, 3.5, 1.0, high, 0.9);
+        p.fill(strip, 0.8, high, 1.0);
+    } else {
+        p.fill(strip, 0.8, mid, if dead { 0.22 } else { 0.5 });
+    }
+    let color = if lit {
+        ink::TEXT
+    } else if dead {
+        ink::FAINT
+    } else {
+        (214, 219, 211)
+    };
+    let size = (r.h * 0.46).clamp(9.5, 13.0);
+    p.label(Rect::new(cap.x + 4.0, cap.y + 2.0, cap.w - 8.0, cap.h - 1.0), Face::Bold, size, 0.3, color, label);
+}
+
+fn draw_knob(p: &mut Painter, r: Rect, name: &str, value: &str, turn: f32) {
+    let rad = (r.h - 34.0).min(r.w) / 2.0 - 5.0;
+    let c = (r.x + r.w / 2.0, r.y + rad + 6.0);
+    let angle = |t: f32| (0.75 + 1.5 * t) * std::f32::consts::PI;
+    let spot = |t: f32, d: f32| (c.0 + angle(t).cos() * d, c.1 + angle(t).sin() * d);
+    for i in 0..=20 {
+        let t = i as f32 / 20.0;
+        let on = t <= turn + 0.01;
+        p.line(spot(t, rad + 1.5), spot(t, rad + 4.5), 1.3, if on { ink::PHOSPHOR } else { ink::EDGE }, if on { 1.0 } else { 0.7 });
+    }
+    p.disc((c.0, c.1 + 2.0), rad - 0.5, ink::VOID, ink::VOID, 1.0);
+    p.disc(c, rad - 1.0, (98, 105, 109), (22, 25, 27), 1.0);
+    p.disc(c, rad * 0.70, (66, 72, 76), (31, 35, 37), 1.0);
+    p.line(spot(turn, rad * 0.42), spot(turn, rad * 0.88), 2.4, ink::BRIGHT, 1.0);
+    p.label(Rect::new(r.x, r.y + r.h - 30.0, r.w, 14.0), Face::Mono, 11.0, 0.3, ink::DIM, name);
+    p.label(Rect::new(r.x, r.y + r.h - 16.0, r.w, 16.0), Face::Bold, 12.0, 0.0, ink::BRIGHT, value);
+}

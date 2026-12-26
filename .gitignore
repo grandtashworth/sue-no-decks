@@ -1,0 +1,6 @@
+/target
+/dist
+CLAUDE.local.md
+.claude/settings.local.json
+.sue-no-decks.toml
+/takes

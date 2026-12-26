@@ -1,0 +1,13 @@
+[package]
+name = "decks-link"
+description = "How Claude reaches an open deck: a private socket, and an MCP server over stdio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+decks-core.workspace = true
+serde_json.workspace = true

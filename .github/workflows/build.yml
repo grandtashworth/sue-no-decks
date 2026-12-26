@@ -1,0 +1,84 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: rust:1.88-bookworm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/cargo/registry
+            target
+          key: check-${{ hashFiles('Cargo.lock') }}
+      - run: |
+          rustup component add clippy rustfmt
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            libasound2-dev xvfb xdotool ffmpeg python3 desktop-file-utils libx11-6 libxkbcommon0 \
+            libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 >/dev/null
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: desktop-file-validate packaging/sue-no-decks.desktop
+      - run: cargo build --locked
+      - run: tests/window.sh target/debug/sue-no-decks shots
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: shots
+          path: shots
+          if-no-files-found: ignore
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # An old glibc, so the package runs on older systems too.
+    container: rust:1.88-bookworm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: apt-get update -qq && apt-get install -y -qq libasound2-dev >/dev/null
+      - run: cargo install cargo-deb --locked --version 3.6.3
+      - name: The tag, the program and the plugin must agree
+        shell: bash
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"$v\"" Cargo.toml
+          grep -q "\"version\": \"$v\"" plugin/.claude-plugin/plugin.json
+          grep -q "^## \[$v\]" CHANGELOG.md
+      - run: cargo deb --locked -p sue-no-decks --profile dist --output dist/
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          notes=$(awk -v v="## [$v]" 'index($0,v)==1{on=1;next} /^## \[|^\[/{on=0} on' CHANGELOG.md)
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"
+          apt-get install -y -qq jq >/dev/null
+          id=$(jq -n --arg t "$GITHUB_REF_NAME" --arg n "$notes" '{tag_name:$t,name:$t,body:$n,draft:true}' |
+            curl -fsS -H "Authorization: Bearer $TOKEN" -d @- "$api" | jq .id)
+          for f in dist/*.deb; do
+            curl -fsS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" --data-binary "@$f" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$(basename "$f")" >/dev/null
+          done
+          curl -fsS -X PATCH -H "Authorization: Bearer $TOKEN" -d '{"draft":false}' "$api/$id" >/dev/null

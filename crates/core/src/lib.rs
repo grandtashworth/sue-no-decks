@@ -1,0 +1,54 @@
+//! Everything the deck knows that needs neither a window nor a network.
+
+pub mod audio;
+pub mod board;
+pub mod console;
+pub mod ledger;
+pub mod limits;
+pub mod patch;
+pub mod project;
+
+pub use console::{Entry, Fault, Level, Origin};
+
+use std::path::{Path, PathBuf};
+
+fn base(var: &str, fallback: &str) -> PathBuf {
+    match std::env::var_os(var).map(PathBuf::from) {
+        Some(p) if p.is_absolute() => p,
+        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback),
+    }
+    .join("sue-no-decks")
+}
+
+/// Settings that belong to the person, not to a project.
+pub fn config_dir() -> PathBuf {
+    base("XDG_CONFIG_HOME", ".config")
+}
+
+/// What the deck has seen: the ledger and Claude's last known limits.
+pub fn state_dir() -> PathBuf {
+    base("XDG_STATE_HOME", ".local/state")
+}
+
+/// Write beside the file and swap it in, so a crash never leaves half a file.
+/// `private` makes it readable by the owner only, from the first byte.
+pub fn write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.part", std::process::id()));
+    let part = path.with_file_name(name);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let mut file = open.open(&part)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&part, path)
+}

@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+Sue-No-Decks is a one-window audio desk for Suno, in Rust, with a Claude Code plugin. `README.md` says what it does for a user. The `CLAUDE.md` in the folder above, if there is one, is about another project.
+
+## Commands
+
+```sh
+cargo build                                   # use this day to day; --release takes minutes
+cargo test --workspace
+cargo test -p sue-no-decks -- --ignored         # recording and playback, through a made-up input
+cargo clippy --all-targets -- -D warnings     # CI fails on any warning
+cargo fmt
+target/debug/sue-no-decks --snapshot /tmp/a.png --size 2880x1620 --demo   # look at the desk without a window
+tests/window.sh target/debug/sue-no-decks [shots/]    # real mouse and keyboard, on Xvfb :97
+claude plugin validate plugin
+```
+
+Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tests.
+
+## Layout
+
+```
+crates/core   projects, audio, patch bay, ledger, limits. No window, no network
+crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
+crates/link   Claude's way in: a socket per project, and the stdio MCP server
+crates/deck   the program: app.rs (state, what controls do), desk.rs (layout, drawing),
+              paint.rs, editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
+plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
+```
+
+Keep the crates apart: `core` must stay usable by something with no window.
+
+A frame: `Desk::widgets` lists every control as plain data, `View::update` draws only those whose `Look` changed. Anything a control shows has to be in its `Look`, or it won't be redrawn. Sizes are desk units (1600 x 900 at least), never pixels.
+
+## Rules
+
+- **Every message says whose it is.** Build a `Fault` where it happens: `deck` for us, `suno` when the server answered, `line` when it didn't. Pass Suno's words on unchanged.
+- **Nothing that may cost credits is sent unless a person armed it.** Only `readOnlyHint: true` from Suno counts as free. There must never be a way for Claude to arm, and any change to what would be sent disarms.
+- **A call that was cut off is never sent again by itself.** It may have been paid for.
+- **Never invent Suno's abilities.** Tools and parameters come from `tools/list` at sign-in. Before that the board shows what Suno's help page lists, unlit.
+- **Nothing hidden.** No menus, tabs or folding. A new control has to fit on the desk.
+- **No graphics card.** `tests/window.sh` fails if a GL or Vulkan library is loaded.
+- **Still means still.** At rest the program uses no processor time.
+- Nothing a person made may be lost: recordings are saved on stop, unsaved edits on closing.
+- Red means stop or fault. Green is the deck, amber is Suno and money.
+- Tokens stay in the credentials file (mode 600). Never print or log them, and never put them in a project folder.
+
+## Working here
+
+Little analysis up front: build, test, look at it, move on.
+
+Every change is committed before it is pushed, with a line under `Unreleased` in `CHANGELOG.md`. Versions are semantic. To release: move those lines under a new version, set it in `Cargo.toml` and `plugin/.claude-plugin/plugin.json`, build so `Cargo.lock` follows, commit, push, then push a tag `vX.Y.Z`. CI tests it and publishes the `.deb`.

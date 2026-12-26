@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/suno", "crates/link", "crates/deck"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-only"
+repository = "https://github.com/grandtashworth/sue-no-decks"
+publish = false
+
+[workspace.dependencies]
+decks-core = { path = "crates/core" }
+decks-suno = { path = "crates/suno" }
+decks-link = { path = "crates/link" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+strip = "symbols"
+incremental = true
+
+# Smallest and fastest, but slow to build: for packages only.
+[profile.dist]
+inherits = "release"
+incremental = false
+lto = "thin"
+codegen-units = 1

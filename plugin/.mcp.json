@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "deck": { "command": "sue-no-decks", "args": ["mcp"] }
+  }
+}

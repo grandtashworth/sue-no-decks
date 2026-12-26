@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sue-No-Decks
+Comment=Slice, splice, sing and send to Suno
+Exec=sue-no-decks
+Icon=sue-no-decks
+Categories=AudioVideo;Audio;AudioVideoEditing;
+StartupWMClass=sue-no-decks
+StartupNotify=true
+Terminal=false

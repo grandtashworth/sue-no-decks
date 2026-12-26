@@ -1,0 +1,8 @@
+{
+  "name": "sue-no-decks",
+  "owner": { "name": "Grandt Ashworth" },
+  "description": "The Sue-No-Decks plugin for Claude Code",
+  "plugins": [
+    { "name": "sue-no-decks", "source": "./plugin", "description": "Work the Sue-No-Decks audio desk from Claude" }
+  ]
+}

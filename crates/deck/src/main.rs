@@ -1,0 +1,662 @@
+//! Sue-No-Decks: one window, everything on it. See `sue-no-decks --help`.
+
+mod app;
+mod desk;
+mod editor;
+mod install;
+mod paint;
+mod sound;
+mod suno;
+
+use app::{Act, App, Event, Field, KNOBS, Op, Post};
+use decks_core::Fault;
+use decks_core::project::Window as Size;
+use desk::{Desk, Widget};
+use editor::Go;
+use paint::{Fonts, Painter, Rect};
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tiny_skia::Pixmap;
+use winit::application::ApplicationHandler;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{CursorIcon, Icon, UserAttentionType, Window, WindowId};
+
+const HELP: &str = "\
+Sue-No-Decks: a one-window audio desk for Suno
+
+  sue-no-decks                    open the desk for the folder you are in
+  sue-no-decks --project FOLDER   open it for another folder
+  sue-no-decks install            put it in your applications menu
+  sue-no-decks mcp                the desk as an MCP server, for Claude Code
+  sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
+  sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
+             [--size WxH] [--demo]
+  sue-no-decks --icon FILE        write the icon as a PNG
+  sue-no-decks --version
+";
+
+const SETTLE: Duration = Duration::from_millis(120);
+
+/// What is on the screen, kept so that only what changed is drawn.
+struct View {
+    desk: Desk,
+    back: Pixmap,
+    frame: Pixmap,
+    shown: Vec<Widget>,
+    gate: bool,
+}
+
+type Patch = (u32, u32, u32, u32);
+
+impl View {
+    fn new(app: &App, fonts: &Fonts, w: u32, h: u32) -> Option<View> {
+        fonts.clear();
+        let desk = Desk::new(w, h);
+        let back = desk.chrome(app, Pixmap::new(w, h)?, fonts);
+        Some(View { desk, frame: back.clone(), back, shown: Vec::new(), gate: app.project.is_none() })
+    }
+
+    /// Bring the frame up to date. `None` means all of it changed.
+    fn update(&mut self, app: &App, fonts: &Fonts) -> Option<Vec<Patch>> {
+        let next = self.desk.widgets(app, fonts);
+        let same = next.len() == self.shown.len() && next.iter().zip(&self.shown).all(|(a, b)| a.at == b.at);
+        if !same {
+            self.frame = self.back.clone();
+            self.shown.clear();
+        }
+        let size = (self.frame.width(), self.frame.height());
+        let mut changed = Vec::new();
+        for (i, w) in next.iter().enumerate() {
+            if self.shown.get(i).is_some_and(|s| s.look == w.look) {
+                continue;
+            }
+            let (x, y, pw, ph) = self.desk.pixels(w, size);
+            let Some(rect) = tiny_skia::IntRect::from_xywh(x as i32, y as i32, pw, ph) else { continue };
+            let Some(part) = self.back.clone_rect(rect) else { continue };
+            let mut p = Painter::new(part, fonts, self.desk.scale, (x as f32, y as f32));
+            self.desk.draw(app, w, &mut p);
+            p.onto(&mut self.frame);
+            changed.push((x, y, pw, ph));
+        }
+        self.shown = next;
+        same.then_some(changed)
+    }
+}
+
+enum Drag {
+    None,
+    Text(Field),
+    Wave(usize),
+    Knob(usize, f32, f32),
+}
+
+struct Shell {
+    app: App,
+    fonts: Fonts,
+    window: Option<Rc<Window>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    view: Option<View>,
+    mouse: (f32, f32),
+    keys: ModifiersState,
+    drag: Drag,
+    clicked: Option<(Instant, Act)>,
+    clipboard: Option<arboard::Clipboard>,
+    launched: bool,
+    /// When the window last changed size, until the desk has been redrawn for it.
+    resized: Option<Instant>,
+    next: Option<Instant>,
+    fatal: Option<String>,
+}
+
+impl Shell {
+    fn redraw(&self) {
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+
+    fn paint(&mut self) -> Result<(), String> {
+        let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return Ok(()) };
+        let size = window.inner_size();
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return Ok(()) };
+        let stale =
+            self.view.as_ref().is_none_or(|v| (v.frame.width(), v.frame.height()) != (w.get(), h.get()) || v.gate != self.app.project.is_none());
+        // While the edge is being dragged the last picture is stretched, which keeps up with the
+        // hand. The desk is drawn again, sharp, as soon as the size settles.
+        if stale
+            && self.resized.is_some_and(|t| t.elapsed() < SETTLE)
+            && let Some(v) = &self.view
+        {
+            surface.resize(w, h).map_err(|e| e.to_string())?;
+            let mut out = surface.buffer_mut().map_err(|e| e.to_string())?;
+            let (fw, fh) = (v.frame.width() as usize, v.frame.height() as usize);
+            let (nw, nh) = (w.get() as usize, h.get() as usize);
+            let across: Vec<usize> = (0..nw).map(|x| x * fw / nw * 4).collect();
+            let data = v.frame.data();
+            for (y, row) in out.chunks_exact_mut(nw).enumerate() {
+                let line = &data[y * fh / nh * fw * 4..][..fw * 4];
+                for (o, &x) in row.iter_mut().zip(&across) {
+                    *o = u32::from(line[x]) << 16 | u32::from(line[x + 1]) << 8 | u32::from(line[x + 2]);
+                }
+            }
+            return out.present().map_err(|e| e.to_string());
+        }
+        self.resized = None;
+        if stale {
+            surface.resize(w, h).map_err(|e| e.to_string())?;
+            self.view = View::new(&self.app, &self.fonts, w.get(), h.get());
+        }
+        let Some(view) = &mut self.view else { return Ok(()) };
+        let changed = view.update(&self.app, &self.fonts);
+        let mut out = surface.buffer_mut().map_err(|e| e.to_string())?;
+        let whole = vec![(0, 0, w.get(), h.get())];
+        // Only trust what is already in the buffer when it is the frame before this one.
+        let parts = match changed {
+            Some(c) if !stale && out.age() == 1 => c,
+            _ => whole,
+        };
+        if parts.is_empty() {
+            return Ok(());
+        }
+        let wide = w.get() as usize;
+        let data = view.frame.data();
+        for &(x, y, pw, ph) in &parts {
+            for row in y as usize..(y + ph) as usize {
+                let (a, b) = (row * wide + x as usize, row * wide + (x + pw) as usize);
+                for (o, p) in out[a..b].iter_mut().zip(data[a * 4..b * 4].chunks_exact(4)) {
+                    *o = u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2]);
+                }
+            }
+        }
+        let damage: Vec<_> = parts
+            .iter()
+            .filter_map(|&(x, y, w, h)| Some(softbuffer::Rect { x, y, width: NonZeroU32::new(w)?, height: NonZeroU32::new(h)? }))
+            .collect();
+        window.pre_present_notify();
+        out.present_with_damage(&damage).map_err(|e| e.to_string())?;
+        if stale {
+            self.launched = true;
+            self.remember_size();
+        }
+        Ok(())
+    }
+
+    /// The size is only written down once the desk has really been on the screen.
+    fn remember_size(&mut self) {
+        let Some(w) = &self.window else { return };
+        let screen = w.current_monitor().map_or(PhysicalSize::new(0, 0), |m| m.size());
+        let s = w.inner_size();
+        if screen.width == 0 || w.is_maximized() || w.fullscreen().is_some() {
+            return;
+        }
+        let size = Some(Size { width: s.width, height: s.height, screen_width: screen.width, screen_height: screen.height });
+        if self.app.config.window != size {
+            self.app.config.window = size;
+            if let Err(f) = self.app.config.save() {
+                self.app.fault(f);
+            }
+        }
+        if let Some(p) = &mut self.app.project
+            && p.prefs.window != size
+        {
+            p.prefs.window = size;
+            self.app.changed.get_or_insert_with(Instant::now);
+        }
+    }
+
+    fn under(&self) -> Option<Widget> {
+        self.view.as_ref()?.shown.iter().find(|w| w.act != Act::Nothing && w.at.has(self.mouse)).cloned()
+    }
+
+    fn field_at(&self, f: Field) -> Option<Rect> {
+        self.view.as_ref()?.shown.iter().find(|w| w.act == Act::Focus(f)).map(|w| w.at)
+    }
+
+    fn letter(&mut self, f: Field) -> Option<usize> {
+        let at = self.field_at(f)?;
+        let mouse = self.mouse;
+        Some(self.view.as_ref()?.desk.letter(at, f, self.app.field(f), mouse, &self.fonts))
+    }
+
+    fn frame_at(&self, d: usize) -> usize {
+        let at = self.view.as_ref().and_then(|v| v.shown.iter().find(|w| w.act == Act::Wave(d))).map_or(Rect::default(), |w| w.at);
+        let t = ((self.mouse.0 - at.x) / at.w.max(1.0)).clamp(0.0, 1.0);
+        (f64::from(t) * self.app.decks[d].clip.frames.len() as f64) as usize
+    }
+
+    fn press(&mut self) {
+        let Some(w) = self.under() else {
+            self.app.focus = None;
+            return;
+        };
+        let now = Instant::now();
+        let twice = self.clicked.is_some_and(|(t, a)| a == w.act && now - t < Duration::from_millis(350));
+        self.clicked = Some((now, w.act));
+        if !matches!(w.act, Act::Focus(_) | Act::Console) {
+            self.app.focus = None;
+        }
+        match w.act {
+            Act::Focus(f) => {
+                self.app.focus = Some(f);
+                let at = self.letter(f).unwrap_or(0);
+                let e = self.app.field(f);
+                if twice {
+                    e.go(Go::WordLeft, false, 80);
+                    e.go(Go::WordRight, true, 80);
+                } else {
+                    e.at = at;
+                    if !self.keys.shift_key() {
+                        e.anchor = at;
+                    }
+                    self.drag = Drag::Text(f);
+                }
+            }
+            Act::Wave(d) => {
+                let at = self.frame_at(d);
+                self.app.active = d;
+                let m = &mut self.app.decks[d].mark;
+                *m = if twice {
+                    (0, usize::MAX)
+                } else if self.keys.shift_key() {
+                    (m.0, at)
+                } else {
+                    (at, at)
+                };
+                if twice {
+                    m.1 = self.app.decks[d].clip.frames.len();
+                } else {
+                    self.drag = Drag::Wave(d);
+                }
+            }
+            Act::Knob(k) => {
+                if twice {
+                    self.turn(k, None);
+                } else {
+                    self.drag = Drag::Knob(k, self.mouse.1, *(KNOBS[k].get)(&mut self.app.voice));
+                }
+            }
+            act => self.app.act(act),
+        }
+    }
+
+    fn turn(&mut self, k: usize, to: Option<f32>) {
+        let s = &KNOBS[k];
+        *(s.get)(&mut self.app.voice) = to.unwrap_or(0.0).clamp(s.low, s.high);
+        self.app.changed.get_or_insert_with(Instant::now);
+    }
+
+    fn moved(&mut self) {
+        match self.drag {
+            Drag::None => {
+                let icon = match self.under().map(|w| w.act) {
+                    Some(Act::Focus(_)) => CursorIcon::Text,
+                    Some(Act::Wave(_)) => CursorIcon::Crosshair,
+                    Some(Act::Knob(_)) => CursorIcon::NsResize,
+                    Some(Act::Console) | None => CursorIcon::Default,
+                    Some(_) => CursorIcon::Pointer,
+                };
+                if let Some(w) = &self.window {
+                    w.set_cursor(icon);
+                }
+                return;
+            }
+            Drag::Text(f) => {
+                if let Some(at) = self.letter(f) {
+                    self.app.field(f).at = at;
+                    self.reveal(f);
+                }
+            }
+            Drag::Wave(d) => self.app.decks[d].mark.1 = self.frame_at(d),
+            Drag::Knob(k, y, start) => {
+                let fine = if self.keys.shift_key() { 800.0 } else { 160.0 };
+                let to = start + (y - self.mouse.1) / fine * (KNOBS[k].high - KNOBS[k].low);
+                self.turn(k, Some(to));
+            }
+        }
+        self.redraw();
+    }
+
+    fn wheel(&mut self, lines: f32) {
+        let Some(w) = self.under() else { return };
+        let step = |at: usize, by: f32| if by > 0.0 { at.saturating_sub(by.ceil() as usize) } else { at + (-by).ceil() as usize };
+        match w.act {
+            Act::Focus(f) => {
+                let Some(v) = &self.view else { return };
+                let (cols, room) = v.desk.grid(w.at, f, &self.fonts);
+                let e = self.app.field(f);
+                if !e.single {
+                    e.scroll = step(e.scroll, lines * 3.0).min(e.rows(cols).len().saturating_sub(room));
+                }
+            }
+            Act::Console => {
+                let all = self.app.console.iter().map(|e| 1 + e.text.len() / 60).sum::<usize>();
+                self.app.console_back = step(self.app.console_back, -lines * 3.0).min(all.saturating_sub(5));
+            }
+            Act::Knob(k) => {
+                let now = *(KNOBS[k].get)(&mut self.app.voice);
+                self.turn(k, Some(now + lines * (KNOBS[k].high - KNOBS[k].low) / 48.0));
+            }
+            _ => return,
+        }
+        self.redraw();
+    }
+
+    fn reveal(&mut self, f: Field) {
+        if let (Some(at), Some(v)) = (self.field_at(f), &self.view) {
+            let (cols, lines) = v.desk.grid(at, f, &self.fonts);
+            self.app.field(f).reveal(cols, lines);
+        }
+    }
+
+    fn copy(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(c) = &mut self.clipboard
+            && let Err(e) = c.set_text(text)
+        {
+            self.app.fault(Fault::deck(format!("Can't copy: {e}")));
+        }
+    }
+
+    fn key(&mut self, key: &Key, typed: Option<&str>) {
+        let (ctrl, shift) = (self.keys.control_key(), self.keys.shift_key());
+        let letter = match key {
+            Key::Character(c) if ctrl => c.to_lowercase(),
+            _ => String::new(),
+        };
+        let Some(f) = self.app.focus else {
+            let d = self.app.active;
+            match (key, letter.as_str()) {
+                (Key::Named(NamedKey::Space), _) => self.app.act(Act::Deck(d, Op::Play)),
+                (Key::Named(NamedKey::Delete), _) => self.app.act(Act::Deck(d, Op::Cut)),
+                (_, "z") => self.app.act(Act::Deck(d, Op::Undo)),
+                (_, "a") => self.app.act(Act::Deck(d, Op::All)),
+                (_, "s") => self.app.act(Act::Deck(d, Op::Save)),
+                _ => {}
+            }
+            return;
+        };
+        let Some(at) = self.field_at(f) else { return };
+        let Some(cols) = self.view.as_ref().map(|v| v.desk.grid(at, f, &self.fonts).0) else { return };
+        let before = self.app.field(f).text.clone();
+        let e = self.app.field(f);
+        match key {
+            Key::Named(n) => {
+                let go = match n {
+                    NamedKey::ArrowLeft => Some(if ctrl { Go::WordLeft } else { Go::Left }),
+                    NamedKey::ArrowRight => Some(if ctrl { Go::WordRight } else { Go::Right }),
+                    NamedKey::ArrowUp => Some(Go::Up),
+                    NamedKey::ArrowDown => Some(Go::Down),
+                    NamedKey::Home => Some(Go::Home),
+                    NamedKey::End => Some(Go::End),
+                    _ => None,
+                };
+                if let Some(go) = go {
+                    e.go(go, shift, cols);
+                }
+                match n {
+                    NamedKey::Escape => self.app.focus = None,
+                    NamedKey::Backspace => e.erase(if ctrl { Go::WordLeft } else { Go::Left }),
+                    NamedKey::Delete => e.erase(if ctrl { Go::WordRight } else { Go::Right }),
+                    NamedKey::Enter if !e.single => e.insert("\n"),
+                    NamedKey::Tab => {
+                        let order = [Field::Title, Field::Script, Field::Style, Field::Patch];
+                        let i = order.iter().position(|o| *o == f).unwrap_or(0);
+                        self.app.focus = Some(order[(i + if shift { 3 } else { 1 }) % 4]);
+                    }
+                    NamedKey::Space => e.insert(" "),
+                    _ => {}
+                }
+            }
+            _ if ctrl => match letter.as_str() {
+                "a" => (e.anchor, e.at) = (0, e.text.len()),
+                "z" => e.undo(),
+                "c" => {
+                    let t = e.selected().to_string();
+                    self.copy(t);
+                }
+                "x" => {
+                    let t = e.selected().to_string();
+                    if !t.is_empty() {
+                        e.insert("");
+                    }
+                    self.copy(t);
+                }
+                "v" => match self.clipboard.as_mut().map(|c| c.get_text()) {
+                    Some(Ok(t)) => self.app.field(f).insert(&t.replace("\r\n", "\n")),
+                    _ => self.app.fault(Fault::deck("There is no text to paste")),
+                },
+                _ => {}
+            },
+            _ => {
+                if let Some(t) = typed {
+                    e.insert(t);
+                }
+            }
+        }
+        if self.app.field(f).text != before {
+            self.app.edited();
+        }
+        self.reveal(f);
+    }
+}
+
+impl ApplicationHandler<Event> for Shell {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let monitor = el.primary_monitor().or_else(|| el.available_monitors().next());
+        let (screen, corner) = monitor.map_or((PhysicalSize::new(1920, 1080), PhysicalPosition::new(0, 0)), |m| (m.size(), m.position()));
+        let saved = self.app.project.as_ref().and_then(|p| p.prefs.window).or(self.app.config.window);
+        let size = Size::choose(saved, screen.width, screen.height);
+        let middle = PhysicalPosition::new(corner.x + (screen.width - size.width) as i32 / 2, corner.y + (screen.height - size.height) as i32 / 2);
+        let mut looks = Window::default_attributes()
+            .with_title("Sue-No-Decks")
+            .with_inner_size(PhysicalSize::new(size.width, size.height))
+            .with_min_inner_size(PhysicalSize::new(640, 360))
+            .with_position(middle)
+            .with_window_icon(install::icon(64).and_then(|p| Icon::from_rgba(p.data().to_vec(), 64, 64).ok()));
+        #[cfg(target_os = "linux")]
+        {
+            looks = winit::platform::x11::WindowAttributesExtX11::with_name(looks, "sue-no-decks", "sue-no-decks");
+            looks = winit::platform::wayland::WindowAttributesExtWayland::with_name(looks, "sue-no-decks", "sue-no-decks");
+        }
+        let opened = el.create_window(looks).map_err(|e| e.to_string()).and_then(|w| {
+            let w = Rc::new(w);
+            let c = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?;
+            let s = softbuffer::Surface::new(&c, w.clone()).map_err(|e| e.to_string())?;
+            Ok((w, s))
+        });
+        match opened {
+            Ok((w, s)) => {
+                w.set_ime_allowed(true);
+                (self.window, self.surface) = (Some(w), Some(s));
+                self.redraw();
+            }
+            Err(e) => {
+                self.fatal = Some(e);
+                el.exit();
+            }
+        }
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, e: Event) {
+        self.app.hear(e);
+        if std::mem::take(&mut self.app.raise)
+            && let Some(w) = &self.window
+        {
+            w.set_minimized(false);
+            w.focus_window();
+            w.request_user_attention(Some(UserAttentionType::Informational));
+        }
+        self.redraw();
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        match e {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::RedrawRequested => {
+                if let Err(e) = self.paint() {
+                    self.fatal = Some(e);
+                    el.exit();
+                }
+            }
+            WindowEvent::Resized(_) => {
+                if self.launched {
+                    self.resized = Some(Instant::now());
+                }
+                self.redraw();
+            }
+            WindowEvent::ModifiersChanged(m) => self.keys = m.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                let s = self.view.as_ref().map_or(1.0, |v| v.desk.scale);
+                self.mouse = (position.x as f32 / s, position.y as f32 / s);
+                self.moved();
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                match state {
+                    ElementState::Pressed => self.press(),
+                    ElementState::Released => self.drag = Drag::None,
+                }
+                self.redraw();
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.wheel(match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+            }),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.key(&event.logical_key, event.text.as_deref());
+                self.redraw();
+            }
+            WindowEvent::Ime(winit::event::Ime::Commit(t)) => {
+                if let Some(f) = self.app.focus {
+                    self.app.field(f).insert(&t);
+                    self.app.edited();
+                    self.redraw();
+                }
+            }
+            WindowEvent::DroppedFile(p) => {
+                let d = match self.under().map(|w| w.act) {
+                    Some(Act::Wave(d) | Act::Deck(d, _)) => d,
+                    _ => self.app.active,
+                };
+                if self.app.project.is_some() {
+                    self.app.load(d, p);
+                }
+                self.redraw();
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let Some(t) = self.resized {
+            if t.elapsed() >= SETTLE {
+                self.redraw();
+            }
+            return el.set_control_flow(ControlFlow::WaitUntil(t + SETTLE));
+        }
+        let moving = self.app.player.is_some() || self.app.recorder.is_some();
+        if self.app.project.is_some() {
+            let wait = self.app.tick();
+            // Finding nothing changed costs next to nothing, and then nothing is drawn.
+            let now = Instant::now();
+            let due = self.next.is_none_or(|t| now >= t);
+            if moving || due {
+                self.redraw();
+            }
+            self.next = Some(now + wait);
+            el.set_control_flow(ControlFlow::WaitUntil(now + wait));
+        } else {
+            el.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.app.quit();
+        (self.surface, self.clipboard, self.view) = (None, None, None);
+        self.window = None;
+    }
+}
+
+fn fail(text: impl std::fmt::Display) -> ! {
+    eprintln!("[DECK] {text}");
+    std::process::exit(1)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let after =
+        |flag: &str| args.iter().position(|a| a == flag).map(|i| args.get(i + 1).cloned().unwrap_or_else(|| fail(format!("{flag} needs a value"))));
+    let version = env!("CARGO_PKG_VERSION");
+    match args.first().map(String::as_str) {
+        Some("mcp") => return decks_link::claude::serve(version),
+        Some("statusline") => return statusline(),
+        Some("--icon") => {
+            let file = after("--icon").unwrap_or_default();
+            let png = install::icon(256).and_then(|p| p.encode_png().ok()).unwrap_or_else(|| fail("no icon"));
+            return decks_core::write_file(file.as_ref(), &png, false).unwrap_or_else(|e| fail(e));
+        }
+        Some("install") => return install::install().unwrap_or_else(|f| fail(f)),
+        Some("--version" | "-V") => return println!("sue-no-decks {version}"),
+        Some("--help" | "-h") => return print!("{HELP}"),
+        Some(a) if !["--project", "--snapshot", "--size", "--demo"].contains(&a) => fail(format!("I don't know \"{a}\".\n\n{HELP}")),
+        _ => {}
+    }
+    if let Some(file) = after("--snapshot") {
+        let size = after("--size").unwrap_or_else(|| "1600x900".into());
+        let size = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        let (w, h) = size.unwrap_or_else(|| fail("--size looks like 1600x900"));
+        return install::snapshot(&file, w, h, args.iter().any(|a| a == "--demo")).unwrap_or_else(|f| fail(f));
+    }
+    let folder = after("--project").map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
+    let folder: PathBuf = folder.canonicalize().unwrap_or_else(|e| fail(format!("{}: {e}", folder.display())));
+
+    let el = EventLoop::<Event>::with_user_event().build().unwrap_or_else(|e| fail(e));
+    let proxy = Mutex::new(el.create_proxy());
+    let post: Post = Arc::new(move |e| {
+        if let Ok(p) = proxy.lock() {
+            let _ = p.send_event(e);
+        }
+    });
+    let mut app = App::new(folder, post);
+    app.begin();
+    let mut shell = Shell {
+        app,
+        fonts: Fonts::new(),
+        window: None,
+        surface: None,
+        view: None,
+        mouse: (-1.0, -1.0),
+        keys: ModifiersState::empty(),
+        drag: Drag::None,
+        clicked: None,
+        clipboard: arboard::Clipboard::new().ok(),
+        launched: false,
+        resized: None,
+        next: None,
+        fatal: None,
+    };
+    if let Err(e) = el.run_app(&mut shell) {
+        fail(e);
+    }
+    if let Some(e) = shell.fatal {
+        fail(format!("The window could not be opened: {e}"));
+    }
+}
+
+/// Claude Code hands its status line the only copy of its limits; keep one for the desk.
+fn statusline() {
+    let v = serde_json::from_reader(std::io::stdin()).unwrap_or_default();
+    let limits = decks_core::limits::Limits::from_statusline(&v);
+    limits.save();
+    println!("{}", limits.line());
+}
