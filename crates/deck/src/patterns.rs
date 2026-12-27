@@ -7,7 +7,7 @@ use decks_core::mine::{self, Raw};
 use decks_core::pattern::Pattern;
 use decks_core::project::Config;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, files, fx, music, replay, shelf, touch, write_file};
+use decks_core::{Fault, files, fx, music, replay, rewrite, shelf, touch, write_file};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc;
@@ -200,6 +200,60 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             if let Some(o) = other {
                 println!("The tune is still by {o}. A remix of it is to practise with, unless they agree");
             }
+        }
+    }
+    Ok(())
+}
+
+/// A song as text, its test, and a changed text as a song again.
+pub fn script(what: &str, args: &[String]) -> Result<(), Fault> {
+    let first = args.first().filter(|a| !a.starts_with("--"));
+    let say = |s: &str| eprintln!("  {s}");
+    let text = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    match what {
+        "script" => {
+            let from = first.ok_or_else(|| Fault::deck("sue-no-decks script SONG [NEW.txt] [--time 6/8] [--mend] [--music KIND]"))?;
+            let from: &Path = from.as_ref();
+            let mut s = if text(from) { rewrite::open(from)? } else { rewrite::of(from, &kind_of_music(args)?)? };
+            if args.iter().any(|a| a == "--mend") {
+                let before = rewrite::check(&s).total();
+                rewrite::mend(&mut s)?.iter().for_each(|d| println!("{d}"));
+                println!(
+                    "{before:.0} of 100 before, {:.0} now. This is for notes a program heard: don't use it on notes you know are right",
+                    rewrite::check(&s).total()
+                );
+            }
+            if let Some(t) = value(args, "--time") {
+                let t = decks_score::script::time(t).ok_or_else(|| Fault::deck(format!("{t} isn't a time like 4/4 or 6/8")))?;
+                s = s.in_time(t);
+            }
+            let to = args.get(1).filter(|a| !a.starts_with("--")).map(PathBuf::from).unwrap_or_else(|| {
+                let dir = if from.is_dir() { from } else { from.parent().unwrap_or(Path::new(".")) };
+                let name = if s.title.is_empty() { "song".into() } else { files::safe_name(&s.title) };
+                files::free(dir, &format!("{name} script"), "txt")
+            });
+            if to.exists() {
+                return Err(Fault::deck(format!("{} is there already, and I don't write over it", to.display())));
+            }
+            rewrite::keep(&s, &to)?;
+            println!(
+                "{}\nSheet music and MIDI of it are beside it. Change the text, then: sue-no-decks regenerate \"{}\" FOLDER",
+                to.display(),
+                to.display()
+            );
+        }
+        "check" => {
+            let from: &Path = first.ok_or_else(|| Fault::deck("sue-no-decks check SCRIPT.txt or SONG"))?.as_ref();
+            let s = if text(from) { rewrite::open(from)? } else { rewrite::of(from, "")? };
+            print!("{}", rewrite::check(&s).text());
+        }
+        _ => {
+            let (Some(from), Some(to)) = (first, args.get(1)) else { return Err(Fault::deck("sue-no-decks regenerate SCRIPT.txt FOLDER")) };
+            let (s, to) = (rewrite::open(from.as_ref())?, Path::new(to));
+            let (r, did) = rewrite::regenerate(&s, &shelf::folder(), to, say)?;
+            save(&r, &s.title, to)?;
+            rewrite::keep(&s, &to.join("script.txt"))?;
+            println!("{}\nIn {}", did.join("\n"), to.display());
         }
     }
     Ok(())

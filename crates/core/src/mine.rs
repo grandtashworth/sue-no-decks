@@ -101,6 +101,9 @@ fn beats(tracks: &[decks_score::Track], bpm: f32) -> Vec<f32> {
 /// Read a song sheet, or a folder the listener filled.
 pub fn raw(path: &Path) -> Result<Raw, Fault> {
     let cant = |e: &dyn std::fmt::Display| Fault::deck(format!("I can't read {}: {e}", path.display()));
+    if path.join("SOURCE.json").is_file() {
+        return source(path);
+    }
     if path.is_dir() {
         let song: Song = serde_json::from_slice(
             &std::fs::read(path.join("notes.json"))
@@ -362,6 +365,12 @@ pub fn gather(raw: &Raw, shelf: &Path, other: Option<&str>, mut say: impl FnMut(
     save("PACK.json".into(), serde_json::to_vec_pretty(&pack).map_err(Fault::deck)?)?;
     // What it was taken from, so the whole song can be played again later.
     save("SOURCE.json".into(), serde_json::to_vec(raw).map_err(Fault::deck)?)?;
+    // And every note of it as text, to read, to change and to have played again.
+    say("the script is written");
+    let s = crate::rewrite::of(&dir, "")?;
+    save("script.txt".into(), s.text().into_bytes())?;
+    save("script.musicxml".into(), s.musicxml().into_bytes())?;
+    save("script.mid".into(), decks_score::midi(&s.song()))?;
     let list: Vec<(String, u64)> = wrote.into_iter().map(|f| (f.clone(), size(&dir.join(&f)))).collect();
     write_file(&made, &serde_json::to_vec(&list).map_err(Fault::deck)?, false).map_err(Fault::deck)?;
     Ok((dir, patterns, got))
@@ -415,6 +424,12 @@ mod tests {
         assert_eq!(got, Got { patterns: 1, loops: 1, hits: 0, notes: 8 });
         assert_eq!((patterns[0].bars, patterns[0].places.len()), (1, 4));
         assert!(home.join("bass/bass/040_r1.wav").is_file(), "the note is known by its key");
+        // All of it is there as text, and in another time too.
+        let s = crate::rewrite::open(&home.join("script.txt")).unwrap();
+        assert_eq!((s.lines.len(), s.lines[0].notes.len(), s.time), (1, 16, (4, 4)), "{}", s.text());
+        let six = crate::rewrite::shelved(&home, (6, 8)).unwrap();
+        assert_eq!(crate::rewrite::open(&six).unwrap().lines[0].notes.len(), 16);
+        assert!(crate::rewrite::check(&s).marks[0].of > 90.0, "{}", crate::rewrite::check(&s).text());
         let mine = home.join("patterns/BASS RIFF 1.txt");
         std::fs::write(&mine, "changed").unwrap();
         gather(&raw, &dir.join("shelf"), None, |_| {}).unwrap();

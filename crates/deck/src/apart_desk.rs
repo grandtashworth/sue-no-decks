@@ -208,6 +208,14 @@ impl Desk {
         let a = &app.apart;
         let title = a.open.as_ref().map_or(String::new(), |o| o.title.clone());
         out.push(words(r.top(26.0), title));
+        let dead = a.open.is_none() || a.job.is_some();
+        let time = crate::apart::TIMES[a.time];
+        let row = r.bottom(38.0);
+        out.push(key(row.cell(0, 2, 1).inset(2.0), Act::Apart(Apart::Time), &format!("TIME: {}/{}", time.0, time.1), false, Tone::Green, dead));
+        out.push(key(row.cell(1, 2, 1).inset(2.0), Act::Apart(Apart::Again), "REGENERATE", false, Tone::Green, dead));
+        out.push(key(r.bottom(38.0).inset(2.0), Act::Apart(Apart::Script), "OPEN THE SCRIPT", false, Tone::Green, dead));
+        out.push(words(r.bottom(40.0), "Or change the whole song, note by note: open its script, save it, regenerate."));
+        r.bottom(6.0);
         let lines = (r.h / 24.0).max(1.0) as usize;
         let from = a.scroll.1.min(a.patterns.len().saturating_sub(lines));
         for i in 0..lines {

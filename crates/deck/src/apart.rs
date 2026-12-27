@@ -10,7 +10,7 @@ use decks_core::mine::{self, Shelved};
 use decks_core::music::{self, Track};
 use decks_core::pattern::Pattern;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, Level, Origin, files, fx, replay, shelf, touch};
+use decks_core::{Fault, Level, Origin, files, fx, replay, rewrite, shelf, touch};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -50,7 +50,14 @@ pub enum Apart {
     Tab,
     Sheet,
     Remix,
+    /// The song note by note as text, the time it is in, and the song played from it.
+    Script,
+    Time,
+    Again,
 }
+
+/// The times a script can be put in from here. Any other can be written in the script.
+pub const TIMES: [(u8, u8); 6] = [(4, 4), (6, 8), (12, 8), (3, 4), (5, 4), (7, 8)];
 
 /// Where the sound of a pattern goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +74,8 @@ pub enum ApartNews {
     /// Which version of the pattern it is, and what it is for.
     Sound(u64, To, Result<Clip, Fault>),
     Remix(Result<(PathBuf, String), Fault>),
+    /// The script to open, and how the score did in its test.
+    Script(Result<(PathBuf, String), Fault>),
     /// The picture of the song in this folder: how loud it is all along, and how long it takes.
     Picture(PathBuf, Result<(Vec<f32>, f32), Fault>),
     /// The song itself, to be played.
@@ -104,6 +113,8 @@ pub struct Taken {
     pub style: &'static str,
     pub effects: &'static str,
     pub scroll: (usize, usize),
+    /// Which of `TIMES` the script is in.
+    pub time: usize,
     pub job: Option<Job>,
     pub making: bool,
     /// What the open song looks like, and how many seconds it has.
@@ -418,12 +429,25 @@ impl App {
                     Err(f) => self.fault(f),
                 }
             }
+            ApartNews::Script(r) => {
+                self.apart.job = None;
+                match r.and_then(|(f, how)| Ok((crate::ear::open(&f)?, f, how))) {
+                    Err(f) => self.fault(f),
+                    Ok((with, f, how)) => {
+                        self.say(
+                            Origin::Deck,
+                            Level::Good,
+                            format!("Opened with {with}: {}. {how}. Change it, save it, and press REGENERATE", f.display()),
+                        );
+                    }
+                }
+            }
             ApartNews::Remix(r) => {
                 self.apart.job = None;
                 match r {
                     Err(f) => self.fault(f),
                     Ok((file, who)) => {
-                        self.say(Origin::Deck, Level::Good, format!("Remixed. {who}"));
+                        self.say(Origin::Deck, Level::Good, format!("Ready, on deck B. {who}"));
                         self.load(1, file);
                         self.turn(Page::Cut);
                     }
@@ -587,6 +611,51 @@ impl App {
         });
     }
 
+    /// Write the script and open it, or play the song as the script has it now.
+    fn script(&mut self, play: bool) {
+        let Some(o) = self.apart.open.clone() else { return };
+        let Some(root) = self.project.as_ref().map(|p| p.root.join("remixes")) else { return };
+        if self.apart.job.is_some() {
+            return self.fault(Fault::deck("One song at a time. Press STOP first"));
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.apart.job = Some(Job { step: "Reading the script".into(), done: 0.0, stop: stop.clone() });
+        let (time, post) = (TIMES[self.apart.time], self.post.clone());
+        std::thread::spawn(move || {
+            let work = || {
+                let file = rewrite::shelved(&o.dir, time)?;
+                let s = rewrite::open(&file)?;
+                if !play {
+                    let r = rewrite::check(&s);
+                    let _ = decks_core::write_file(&file.with_extension("check"), r.text().as_bytes(), false);
+                    let sound = r
+                        .marks
+                        .iter()
+                        .find(|m| m.test == rewrite::SOUND.0 && m.looked > 0)
+                        .map_or(String::new(), |m| format!(", held against the sound {:.0}", m.of));
+                    return Ok((file, format!("As a score it gets {:.0} of 100{sound}", r.total())));
+                }
+                let dir = files::free(&root, &format!("{} from script", files::safe_name(&o.title)), "");
+                let (r, did) = rewrite::regenerate(&s, &shelf::folder(), &dir, |s| {
+                    if !stop.load(Relaxed) {
+                        post(Event::Apart(ApartNews::Step(format!("Playing the script: {s}"), 0.5)));
+                    }
+                })?;
+                if stop.load(Relaxed) {
+                    return Err(Fault::deck("Stopped"));
+                }
+                patterns::save(&r, &o.title, &dir)?;
+                rewrite::keep(&s, &dir.join("script.txt"))?;
+                let whole = dir.join("with voice.wav");
+                Ok((if whole.is_file() { whole } else { dir.join("without voice.wav") }, did.join(". ")))
+            };
+            let done = work();
+            if !stop.load(Relaxed) {
+                post(Event::Apart(if play { ApartNews::Remix(done) } else { ApartNews::Script(done) }));
+            }
+        });
+    }
+
     pub fn apart(&mut self, a: Apart) {
         let again = |app: &mut App| {
             app.apart.touch();
@@ -681,6 +750,9 @@ impl App {
             Apart::Tab => self.open_as("gp5"),
             Apart::Sheet => self.open_as("musicxml"),
             Apart::Remix => self.remix(),
+            Apart::Script => self.script(false),
+            Apart::Time => self.apart.time = (self.apart.time + 1) % TIMES.len(),
+            Apart::Again => self.script(true),
         }
     }
 
@@ -766,6 +838,9 @@ pub fn about(app: &App, a: Apart) -> String {
         Apart::Tab => "Opens the pattern as guitar tab, in TuxGuitar if you have it. Saves your changes first.",
         Apart::Sheet => "Opens the pattern as sheet music, in MuseScore if you have it. Saves your changes first.",
         Apart::Remix => "Plays the whole song again with every instrument swapped for one from your library. The voice stays. It goes on deck B and in your project's remixes folder.",
+        Apart::Script => "Opens the whole song as text: every note of every player, with its length and loudness. Change it and save it, then press REGENERATE.",
+        Apart::Time => "The beat of the script: 4/4, 6/8 and others. Each has a script of its own. In 6/8 and 12/8 the voice stays. Where bars get longer or shorter it can't.",
+        Apart::Again => "Plays the song as its script has it now. Notes you didn't touch are played as they were. It goes on deck B and in your project's remixes folder.",
     }
     .into()
 }

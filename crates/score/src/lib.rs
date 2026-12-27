@@ -4,6 +4,8 @@
 
 mod gp5;
 mod midi;
+pub mod proof;
+pub mod script;
 mod tab;
 mod xml;
 

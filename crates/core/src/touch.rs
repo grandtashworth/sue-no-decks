@@ -495,11 +495,13 @@ fn glue(chords: &mut [(Vec<Stroke>, f32)], hand: Hand, how: &How) {
             };
             if step != 0 && step.abs() <= hand.reach() && near && soft && n.at - p.at > 0.07 && run < most && luck(i, 0) < wants {
                 let plucked = matches!(hand, Hand::Guitar | Hand::Bass);
-                let slides = luck(i, 1) < s.slide * if how.free { 0.6 } else { 0.25 } && long > 0.16;
+                // In a written part nobody with valves or keys slides over half an octave.
+                let far = !how.free && hand == Hand::Wind && step.abs() > 4;
+                let slides = luck(i, 1) < s.slide * if how.free { 0.6 } else { 0.25 } && long > 0.16 && !far;
                 let mut glide = way * (0.7 + 0.6 * s.slide);
                 if slides {
                     glide = (0.05 + 0.02 * step.abs() as f32 + 0.05 * s.slide).min(long * 0.5);
-                } else if plucked && step.abs() > 2 {
+                } else if plucked && step.abs() > 2 || far {
                     glide = 0.045;
                 }
                 (n.tied, n.from, n.glide) = (true, -step as f32, glide);

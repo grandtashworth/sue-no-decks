@@ -62,6 +62,13 @@ Sue-No-Decks: a one-window audio desk for Suno
                                 --effects is a set (DUB, BIG HALL, DRY..) a list: ECHO 3, HALL 2, or pedals: VERMIN 7 4 > MARTIAL LAW (in quotes)
   sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--turn N]
                                 swap every instrument for one from your sounds
+  sue-no-decks script SONG [NEW.txt] [--time 6/8] [--mend] [--music KIND]
+                                write a song down note by note, as text you can change (docs/song-script.md).
+                                SONG is a song sheet, a split folder, or a script. --mend puts
+                                right what is surely a mistake, --time gives it another time
+  sue-no-decks check SCRIPT.txt   hold the score against the rules of music
+  sue-no-decks regenerate SCRIPT.txt FOLDER
+                                play the song as the script has it now
   sue-no-decks install            put it in your applications menu
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
@@ -1037,6 +1044,9 @@ fn main() {
         Some("replay") => return replay(args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f)),
         Some(c @ ("music" | "patterns" | "pattern" | "remix")) => {
             return patterns::command(c, args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f));
+        }
+        Some(c @ ("script" | "check" | "regenerate")) => {
+            return patterns::script(c, args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f));
         }
         Some("install") => return install::install().unwrap_or_else(|f| fail(f)),
         Some("--version" | "-V") => return println!("sue-no-decks {version}"),

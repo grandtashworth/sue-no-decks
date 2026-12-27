@@ -4,6 +4,28 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
+The whole song as a script you can read, change and have played again.
+
+### Added
+
+- Every song that is taken apart gets a script: each note of each player as text, with note values, dots, triplets, ties, rests, loudness from ppp to fff, accents, short and held notes and slurs. The same notes are beside it as sheet music and MIDI. A person or an AI can change it. `docs/song-script.md` says how to read it.
+- OPEN THE SCRIPT and REGENERATE on TAKE APART: change the text, save it, and hear the song that way. Notes you didn't touch are played as they were.
+- TIME puts the script in 6/8, 12/8, 3/4, 5/4 or 7/8. In 6/8 and 12/8 the song's own voice stays.
+- A test for scores: can it be played, is it in the key, do players clash, does a bar that comes back say the same, and does the recording really have this note. The last one matters most: wrong notes can be tidy music.
+- `sue-no-decks script`, `check` and `regenerate` do the same from the command line. `--mend` reads the bass again from its own track, and puts right what the song itself contradicts.
+
+### Changed
+
+- Whoever plays with breath or a bow swells, brightens and dies down with the notes of the song, instead of holding every note level like a keyboard.
+- A line called trumpet, trombone, horn, sax or flute goes to such an instrument, not to strings.
+- A sheet can ask for marching cymbals: a pair clashed by hand. `with` takes any drum for a drummer.
+
+### Fixed
+
+- Trumpets and horns no longer slide over more than four semitones in a written part.
+
 ## [0.17.0] - 2026-12-27
 
 Instruments that suit each other, not only what was asked for.

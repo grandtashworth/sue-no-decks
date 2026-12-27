@@ -37,7 +37,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
 | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
 | **PEDALS** | stack pedals and amplifiers, match them to the sound of a song, and place each player near or far | free |
-| **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, or swap every instrument | free |
+| **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
 | **MY VOICE** | record, clean it up, make a Suno voice | free to record |
 
 Each page is numbered in the order you work. The **NEXT** line along the top always says what to do now, and the step it means is marked. Before anything is sent, the page lists in plain words what Suno will be told and what it costs.
@@ -129,6 +129,8 @@ It runs on your processor, at low priority, and takes a while: on a busy four-co
 ![Taking a song apart](docs/apart.png)
 
 A recording is a set of patterns, each with its place in time. TAKE APART splits a song, writes down what is played, and looks for what comes back: beats, riffs, tunes, and the fills in between. Each one has its own sound out of the song, its notes, and the places where it is played.
+
+The whole song is there as a script too: every note of every player as text, which you or an AI can change. OPEN THE SCRIPT, save it, press REGENERATE, and it is played that way. TIME puts it in 6/8 or another beat. How to read it: [docs/song-script.md](docs/song-script.md).
 
 Click in the grid to change a pattern. Hear it as in the song, or on instruments from your library. Then put it on a pad and build something new with it. SWAP EVERY INSTRUMENT does that to the whole song and leaves the voice.
 
