@@ -4,6 +4,28 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+An easy way in: one question at a time.
+
+### Added
+
+- STEP BY STEP, a page for making a song by answering one question at a time. Press a word, then the word that goes in front of it ("mournful cello"), and + for one more. Each word says how it sounds. PICK ONE FOR ME leaves it to luck, any word of your own works too, and you can stop after the first question.
+- The layers, and the two boxes Suno gets, stand beside the questions and fill up as you answer. They are the same boxes as on the other pages, so what you do in one place shows in the other.
+- Directions for each part of a song: how it is sung, what the band does, and sounds that happen in it. In the words, parts (`[Verse 1]`) are green and directions (`[Crowd cheering]`, or the `whispered` in `[Intro: whispered]`) are blue.
+- Six ready shapes for a song. Words you wrote already are kept.
+- TRICKY WORDS finds words with two sounds (read, live, lead), numbers and initials, and sends Suno a spelling that sings right. Your own words don't change.
+- Language and accent, and things to leave out.
+- HEAR ONE OF YOURS plays a song from your own library with the picked word in its style. It never uses a download.
+- GET CLAUDE TO HELP copies a request for Claude to write the words.
+- `deck_write` takes words with an adjective, `leave_out` and `sung_as`.
+
+### Changed
+
+- When Suno writes the words, it is now told the shape and directions of the song too.
+- What goes to Suno starts with the kind of music, then feeling, instruments and voice.
+- I WRITE THEM asks for words when there are only section marks.
+
 ## [0.5.0] - 2026-12-26
 
 Somewhere to put a song together, and to play.

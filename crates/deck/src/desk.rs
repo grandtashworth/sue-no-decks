@@ -4,12 +4,13 @@
 use crate::app::{Act, App, Field, KNOBS, Op, PLACES, Wire};
 use crate::editor::{Editor, wrap};
 use crate::explain::{Note, explain, hear};
+use crate::guide::{DIRECTIONS, Guide};
 use crate::pages::{CARDS, CHANGES, Change, PAGES, Page, SING, Sing};
 use crate::paint::{Face, Fonts, Painter, Rect, Rgb, blend, ink};
 use decks_core::audio::RATE;
 use decks_core::files::Kind;
 use decks_core::price::{self, Kind as Cost};
-use decks_core::{Level, Origin, board};
+use decks_core::{Level, Origin, board, words};
 use std::cell::RefCell;
 use tiny_skia::Pixmap;
 
@@ -68,6 +69,8 @@ pub enum Look {
         time: String,
         at: f32,
     },
+    Tile(crate::guide_desk::Tile),
+    Sheet(String),
     Pad(crate::bench_desk::Tile),
     /// The name of a line of the song, and how loud it is now.
     Lane {
@@ -292,6 +295,10 @@ impl Desk {
                 let words = top.left(top.w * 0.56);
                 vec![(style, "1  WHAT SHOULD IT SOUND LIKE?"), (words, "2  WHO WRITES THE WORDS?"), (top, "3  MAKE IT"), (all, "4  LISTEN")]
             }
+            Page::Guide => {
+                all.top(46.0);
+                vec![(all.left(w * 0.62), "1  ANSWER ONE QUESTION AT A TIME"), (all, "2  YOUR SONG SO FAR")]
+            }
             Page::Build => vec![(all.top(h * 0.42), "1  PLAY THE PADS"), (all, "2  DRAG THEM DOWN HERE TO BUILD YOUR SONG")],
             Page::Songs => vec![(all.left(w * 0.68), "1  PICK A SONG"), (all, "2  WHAT DO YOU WANT TO DO?")],
             Page::Change => {
@@ -352,10 +359,12 @@ impl Desk {
             Page::Start => {
                 let mut all = Rect::new(8.0, 168.0, self.w - 16.0, self.h - 168.0 - 116.0);
                 all.top(4.0);
+                let first = all.top(142.0);
                 for (i, (p, text, tag)) in CARDS.into_iter().enumerate() {
                     let title = PAGES.iter().find(|x| x.0 == p).map_or("", |x| x.1);
-                    let look = Look::Card { title: title.into(), text: text.into(), tag: tag.into(), lit: false, dead: false };
-                    out.push(Widget { at: all.cell(i, 4, 2).inset(8.0), act: Act::Page(p), look });
+                    let look = Look::Card { title: title.into(), text: text.into(), tag: tag.into(), lit: i == 0, dead: false };
+                    let at = if i == 0 { first } else { all.cell(i - 1, 4, 2) };
+                    out.push(Widget { at: at.inset(8.0), act: Act::Page(p), look });
                 }
             }
             Page::Make => {
@@ -379,6 +388,11 @@ impl Desk {
                 }
                 Self::make(app, at(2), "MAKE THE SONG", out);
                 self.songs(app, fonts, at(3), 0.0, out);
+            }
+            Page::Guide => {
+                self.guide_steps(app, Rect::new(8.0, 164.0, self.w - 16.0, 42.0), out);
+                self.guide_question(app, fonts, at(0), out);
+                self.guide_song(app, at(1), out);
             }
             Page::Build => {
                 self.pads(app, at(0), out);
@@ -513,7 +527,7 @@ impl Desk {
     }
 
     /// What will be sent, what it costs, and the two keys that do it.
-    fn make(app: &App, mut r: Rect, name: &str, out: &mut Vec<Widget>) {
+    pub fn make(app: &App, mut r: Rect, name: &str, out: &mut Vec<Widget>) {
         let mut words = |at, text: String, face, size, color| {
             out.push(Widget { at, act: Act::Nothing, look: Look::Words { text, face, size, color, middle: false } })
         };
@@ -531,7 +545,9 @@ impl Desk {
             Some(Ok((i, args))) => {
                 let p = price::of(&app.tools[*i], &app.costs, &app.ledger);
                 let why = r.bottom(if wide { 40.0 } else { 62.0 });
-                let told = app.told(args);
+                let mut told = app.told(args);
+                // Its box is right above, there.
+                told.retain(|t| app.page != Page::Guide || t.0 != "TITLE");
                 let high = (r.h / told.len().max(1) as f32).min(44.0);
                 for (k, v) in told {
                     let mut row = r.top(high);
@@ -657,7 +673,7 @@ impl Desk {
         (((at.w - 14.0) / cw).max(4.0) as usize, ((at.h - 8.0) / lh).max(1.0) as usize, cw, lh)
     }
 
-    fn text(&self, at: Rect, field: Field, e: &Editor, focus: bool, hint: &'static str, fonts: &Fonts) -> Widget {
+    pub fn text(&self, at: Rect, field: Field, e: &Editor, focus: bool, hint: &'static str, fonts: &Fonts) -> Widget {
         let size = size_of(field);
         let (cols, lines, ..) = Self::cells(at, size, fonts, self.scale);
         let all = e.rows(cols);
@@ -702,11 +718,16 @@ impl Desk {
         r.top(6.0);
         let marks = r.bottom(84.0);
         r.bottom(6.0);
-        let hint = "Write or paste the words here. The keys below drop in section marks.";
+        let hint = "Write or paste the words here. Green keys below put in the parts of the song, blue ones say how it should sound.";
         out.push(self.text(r, Field::Script, &app.script, is(Field::Script), hint, fonts));
         for (i, s) in board::SECTIONS.iter().enumerate() {
-            out.push(key(marks.cell(i, 4, 3).inset(2.0), Act::Section(i), s, false, Tone::Green, false));
+            out.push(key(marks.cell(i, 5, 3).inset(2.0), Act::Section(i), s, false, Tone::Green, false));
         }
+        let n = board::SECTIONS.len();
+        for (i, c) in board::CUES.iter().enumerate() {
+            out.push(key(marks.cell(n + i, 5, 3).inset(2.0), Act::Cue(i), c, false, Tone::Blue, false));
+        }
+        out.push(key(marks.cell(n + board::CUES.len(), 5, 3).inset(2.0), Act::Guide(Guide::Step(DIRECTIONS)), "MORE..", false, Tone::Blue, false));
     }
 
     fn deck(app: &App, d: usize, mut r: Rect, ops: &[(&'static str, Act)], cols: usize, out: &mut Vec<Widget>) {
@@ -888,7 +909,9 @@ impl Desk {
             let n = bank.words.len().div_ceil(cols);
             let g = r.top(high * n as f32);
             for (i, w) in bank.words.iter().enumerate() {
-                let on = app.tags.iter().any(|t| t == w);
+                // With what stands in front of it, so it reads as it is sent.
+                let layer = app.tags.iter().find(|t| words::split(t).2 == *w);
+                let (on, w) = (layer.is_some(), layer.map_or(*w, |l| l.as_str()));
                 out.push(key(g.cell(i, cols, n).inset(1.5), Act::Tag(b, i), w, on, Tone::Green, false));
             }
         }
@@ -1178,6 +1201,8 @@ impl Desk {
                 p.text(r.x + 54.0, base, Face::Mono, 13.0, 0.0, ink::TEXT, &cut(title, room));
                 p.text(r.x + r.w - 8.0 - facts_w, base, Face::Mono, 13.0, 0.0, if *picked { ink::TEXT } else { ink::DIM }, facts);
             }
+            Look::Tile(t) => self.draw_tile(p, r, t),
+            Look::Sheet(t) => self.draw_sheet(p, r, t),
             Look::Pad(t) => self.draw_pad(p, r, t),
             Look::Lane { name, quiet, level } => self.draw_lane(p, r, name, *quiet, *level),
             Look::Row(w) => self.draw_row(app, p, r, w),
@@ -1214,7 +1239,10 @@ impl Desk {
                     p.text(r.x + pad, y, Face::Mono, body, 0.0, if *dead { ink::FAINT } else { ink::TEXT }, &text[l]);
                 }
                 if !tag.is_empty() {
-                    p.text(r.x + pad, r.y + r.h - 20.0, Face::Bold, 16.0, 0.0, if tag.starts_with("ABOUT") { ink::AMBER } else { ink::BRIGHT }, tag);
+                    // A wide, low card has no room under the text, so it goes at the other end.
+                    let x = if r.h < 160.0 { r.x + r.w - 20.0 - p.fonts.width(Face::Bold, 16.0, 0.0, tag) } else { r.x + pad };
+                    let y = if r.h < 160.0 { r.y + 50.0 } else { r.y + r.h - 20.0 };
+                    p.text(x, y, Face::Bold, 16.0, 0.0, if tag.starts_with("ABOUT") { ink::AMBER } else { ink::BRIGHT }, tag);
                 }
             }
             Look::Note(note) => {
@@ -1261,16 +1289,7 @@ impl Desk {
                     p.fill(m, 0.0, ink::LOW, 0.9);
                 }
                 for (i, t) in rows.iter().enumerate() {
-                    let t = t.as_str();
-                    let mark = t.trim_start().starts_with('[');
-                    let color = if t.starts_with('#') {
-                        ink::FAINT
-                    } else if mark {
-                        ink::BRIGHT
-                    } else {
-                        ink::TEXT
-                    };
-                    p.text(r.x + 7.0, r.y + 4.0 + i as f32 * lh + size, Face::Mono, *size, 0.0, color, t);
+                    crate::guide_desk::script_line(p, r.x + 7.0, r.y + 4.0 + i as f32 * lh + size, *size, t, 0..t.len());
                 }
                 if !hint.is_empty() {
                     let cols = ((r.w - 14.0) / cw) as usize;
@@ -1468,6 +1487,8 @@ fn size_of(f: Field) -> f32 {
         Field::Script => 14.0,
         Field::Style => 14.0,
         Field::Wish => 16.0,
+        Field::Part => 17.0,
+        Field::Own => 14.0,
         Field::Search => 14.0,
         Field::Patch => 13.0,
     }

@@ -29,6 +29,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 
 | Page | What you do there | Cost |
 |---|---|---|
+| **STEP BY STEP** | new here? One easy question at a time, and at the end you have a song | free until you make it |
 | **BUILD A SONG** | play sounds on pads, chop up your own songs, and put the pieces together on the beat | free |
 | **MAKE A SONG** | say what it should sound like, let Suno write the words or write your own, make it, listen | about 10 credits |
 | **MY SONGS** | look through and play your whole Suno library, and take a song to another page | free |
@@ -40,6 +41,21 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 Each page is numbered in the order you work. The **NEXT** line along the top always says what to do now, and the step it means is marked. Before anything is sent, the page lists in plain words what Suno will be told and what it costs.
 
 ![Making a song](docs/make.png)
+
+## One question at a time
+
+![Answering one question at a time](docs/guide.png)
+
+STEP BY STEP asks what kind of music, how it should feel, what plays and who sings. Every answer is a word and, if you like, another in front of it: **mournful** + **cello**. Each becomes a coloured layer. Beside them you see the two boxes Suno really gets, filling up as you go. They are the same boxes the other pages use, so this is also how to learn what those do.
+
+| In the words | What it is | How it looks |
+|---|---|---|
+| `[Verse 1]` | a **part** of the song | green |
+| `[Crowd cheering]`, or the end of `[Intro: whispered]` | a **direction**: how it should sound | blue |
+| `(oh yes)` | sung by the backing voices | plain |
+| `read` sent as `red` | a **tricky word**, spelled for Suno the way it sounds. Your own words stay as they are | under TRICKY WORDS |
+
+Suno has no fixed list of words or directions, and treats them as hints. The tips on the page say where they come from: Suno's [glossary](https://help.suno.com/en/articles/9010177), our own songs, or what other people found out and wrote down, mostly in the [Suno field guide](https://github.com/mttkllr/suno-field-guide), [niller2005's guide](https://niller2005.github.io/suno/guide/meta-tags.html) and [Jack Righteous on pronunciation](https://jackrighteous.com/blogs/guides-using-suno-ai-music-creation/suno-v5-multilingual-english-pronunciation-guide).
 
 ## Building a song
 

@@ -3,6 +3,7 @@
 use crate::bench::{Bench, Make, New, SONG};
 use crate::ear::{self, Said};
 use crate::editor::Editor;
+use crate::guide::{Guide, Walk};
 use crate::pages::{CHANGES, Change, Page, SING, Sing};
 use crate::sound::{self, Mic, Player, Recorder};
 use crate::suno::{self, Job, Money, News, To};
@@ -14,7 +15,7 @@ use decks_core::limits::Limits;
 use decks_core::patch::{self, Material, Tool};
 use decks_core::price;
 use decks_core::project::{Config, Project};
-use decks_core::{Entry, Fault, Level, Origin, board};
+use decks_core::{Entry, Fault, Level, Origin, board, words};
 use serde_json::{Value, json};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -59,6 +60,10 @@ pub enum Field {
     Style,
     /// What should be different about a song.
     Wish,
+    /// The words of one part of the song.
+    Part,
+    /// A word that isn't on any key.
+    Own,
     Search,
     Patch,
 }
@@ -98,6 +103,9 @@ pub enum Act {
     Page(Page),
     /// Take the picked song to another page.
     Take(Page),
+    Guide(Guide),
+    /// A direction for the words, put in at the cursor.
+    Cue(usize),
     Make(Make),
     Pad(usize),
     /// A line of the song: its name, and the line itself.
@@ -261,6 +269,13 @@ pub struct App {
     pub active: usize,
     pub voice: Voice,
     pub tags: Vec<String>,
+    pub avoid: Vec<String>,
+    pub respell: Vec<(String, String)>,
+    pub walk: Walk,
+    pub part: Editor,
+    pub own: Editor,
+    /// Text on its way to the clipboard.
+    pub copying: Option<String>,
     pub player: Option<Player>,
     pub recorder: Option<Recorder>,
     pub mics: Vec<Mic>,
@@ -361,6 +376,12 @@ impl App {
             active: 0,
             voice: Voice::default(),
             tags: Vec::new(),
+            avoid: Vec::new(),
+            respell: Vec::new(),
+            walk: Walk::default(),
+            part: Editor::page(""),
+            own: Editor::line(""),
+            copying: None,
             player: None,
             recorder: None,
             mics: Vec::new(),
@@ -441,6 +462,7 @@ impl App {
         self.style = Editor::line(&p.prefs.style);
         self.wish = Editor::page(&p.prefs.wish);
         self.bench.song = p.prefs.song.clone();
+        (self.avoid, self.respell) = (p.prefs.avoid.clone(), p.prefs.respell.clone());
         self.sing = if p.prefs.script.trim().is_empty() { Sing::Suno } else { Sing::Mine };
         (self.voice, self.tags, self.channel) = (p.prefs.voice, p.prefs.tags.clone(), p.prefs.mic_channel);
         self.mics = sound::mics();
@@ -485,6 +507,7 @@ impl App {
         p.prefs.wish = self.wish.text.clone();
         p.prefs.song = self.bench.song.clone();
         p.prefs.tags = self.tags.clone();
+        (p.prefs.avoid, p.prefs.respell) = (self.avoid.clone(), self.respell.clone());
         p.prefs.voice = self.voice;
         p.prefs.mic = self.mics.get(self.mic).map(|m| m.id.clone()).unwrap_or_default();
         p.prefs.mic_channel = self.channel;
@@ -584,7 +607,12 @@ impl App {
     }
 
     pub fn style_text(&self) -> String {
-        board::style(&self.tags, &self.style.text)
+        words::style(&self.tags, &self.style.text)
+    }
+
+    /// The words with the tricky ones written as they sound. Only Suno gets this.
+    pub fn sung_script(&self) -> String {
+        words::sung(&self.script.text, &self.respell)
     }
 
     pub fn field(&mut self, f: Field) -> &mut Editor {
@@ -593,6 +621,8 @@ impl App {
             Field::Script => &mut self.script,
             Field::Style => &mut self.style,
             Field::Wish => &mut self.wish,
+            Field::Part => &mut self.part,
+            Field::Own => &mut self.own,
             Field::Search => &mut self.search,
             Field::Patch => &mut self.patch,
         }
@@ -614,6 +644,14 @@ impl App {
         match act {
             Act::Page(p) => self.turn(p),
             Act::Take(p) => self.take(p),
+            Act::Guide(g) => self.guide(g),
+            Act::Cue(i) => {
+                let start = self.script.selection().start;
+                let lead = if start == 0 || self.script.text[..start].ends_with('\n') { "" } else { "\n" };
+                self.script.insert(&format!("{lead}[{}]\n", board::CUES[i]));
+                self.focus = Some(Field::Script);
+                self.edited();
+            }
             Act::Make(m) => self.make(m),
             Act::Pad(i) => self.tap(i),
             Act::Lane(i) => self.quiet(i),
@@ -660,8 +698,8 @@ impl App {
             }
             Act::Tag(b, i) => {
                 let word = board::BANKS[b].words[i];
-                if self.tags.iter().any(|t| t == word) {
-                    self.tags.retain(|t| t != word);
+                if self.tags.iter().any(|t| words::split(t).2 == word) {
+                    self.tags.retain(|t| words::split(t).2 != word);
                 } else {
                     self.tags.push(word.into());
                 }
@@ -1042,7 +1080,7 @@ impl App {
     fn material(&self) -> Result<Material, Fault> {
         let mut m = Material {
             title: self.title.text.clone(),
-            script: self.script.text.clone(),
+            script: self.sung_script(),
             style: self.style_text(),
             song: self.song.clone().unwrap_or_default(),
             key: decks_suno::random()?,
@@ -1602,10 +1640,16 @@ impl App {
             "write" => {
                 if let Some(tags) = ask["tags"].as_array() {
                     let tags: Vec<String> = tags.iter().filter_map(Value::as_str).map(String::from).collect();
-                    if let Some(t) = tags.iter().find(|t| !board::BANKS.iter().any(|b| b.words.contains(&t.as_str()))) {
+                    if let Some(t) = tags.iter().find(|t| !words::known(t)) {
                         return Err(Fault::deck(format!("There is no \"{t}\" button on the board. Put it in style")));
                     }
                     self.tags = tags;
+                }
+                if let Some(a) = ask["leave_out"].as_array() {
+                    self.avoid = a.iter().filter_map(Value::as_str).map(String::from).collect();
+                }
+                if let Some(a) = ask["sung_as"].as_object() {
+                    self.respell = a.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
                 }
                 for (k, f) in [("title", Field::Title), ("script", Field::Script), ("style", Field::Style)] {
                     if let Some(t) = text(k) {
@@ -1613,6 +1657,7 @@ impl App {
                     }
                 }
                 self.edited();
+                self.show_part();
                 "Written on the deck.".into()
             }
             "audio" => self.claude_audio(ask)?,
@@ -1763,7 +1808,7 @@ impl App {
             "project": self.project.as_ref().map(|p| &p.root),
             "files": { "folder": self.files.dir, "picked": self.file().map(|f| &f.name) },
             "page": format!("{:?}", self.page).to_lowercase(), "next": self.next().1,
-            "title": self.title.text, "script": self.script.text, "tags": self.tags, "style": self.style.text,
+            "title": self.title.text, "script": self.script.text, "tags": self.tags, "leave_out": self.avoid, "sung_as": self.respell, "style": self.style.text,
             "style_sent": self.style_text(),
             "decks": { "a": self.deck_status(0), "b": self.deck_status(1) },
             "listening": self.ear.as_ref().map(|e| json!({ "step": e.step, "done": e.done })),

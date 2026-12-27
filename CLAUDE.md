@@ -21,12 +21,13 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
+crates/core   words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
 crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML. No audio, no window
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
 crates/link   Claude's way in: a socket per project, and the stdio MCP server
 crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs, and what to do next), desk.rs (layout, drawing),
+              guide.rs (STEP BY STEP), guide_desk.rs (what that looks like),
               bench.rs (building a song from pads), bench_desk.rs (what that looks like),
               paint.rs, editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
 plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
@@ -46,6 +47,8 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Look at the board with all the real tools on it** (`--snapshot --demo` has them), never with a few placeholders.
 - **Never invent Suno's abilities.** Tools and parameters come from `tools/list` at sign-in. Before that the board shows what Suno's help page lists, unlit.
 - **Start from the job, not the tool.** `pages.rs` has a page per job; a page shows only what the job needs, numbered in order, in words someone new to Suno understands. `App::next` must always say what to do now.
+- **One song, many pages.** STEP BY STEP keeps nothing of its own: it reads and writes the same words, layers and script as the rest. Parts are green and directions blue wherever the script shows.
+- **Say whose tip it is**: Suno's, ours, or other people's. Brackets and style words are hints to Suno, never promises.
 - **Nothing lost.** Every page is one key away and every control is on the whole desk, except the pads and blocks of BUILD A SONG. No menus, no folding.
 - A page's call to Suno is built by `App::recipe` and shown by `App::told`. Arming always takes the page's own recipe, and turning the page disarms.
 - **Building a song never waits.** The pads' sounds are made on a thread, and an edit while it plays goes on from the same place. Sounds have their own colours, never red, amber or the desk's green.

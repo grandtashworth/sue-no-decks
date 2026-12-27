@@ -100,6 +100,9 @@ pub const BANKS: &[Bank] = &[
 /// Section marks that go into the script at the cursor.
 pub const SECTIONS: &[&str] = &["Intro", "Verse", "Pre-Chorus", "Chorus", "Hook", "Bridge", "Break", "Build", "Drop", "Solo", "Interlude", "Outro"];
 
+/// Directions that are used often. They go in the script as well, but they aren't parts of the song.
+pub const CUES: &[&str] = &["Spoken", "Whispered"];
+
 /// What Suno says its MCP server can do (help.suno.com, article 14551361, November 2026).
 /// Shown unlit until sign-in, when the server's own tool list takes over.
 pub const DOCUMENTED: &[&str] = &[
@@ -123,16 +126,6 @@ pub const DOCUMENTED: &[&str] = &[
     "Song settings",
     "Plan + credits",
 ];
-
-/// The style prompt: picked words in board order, then whatever was typed.
-pub fn style(tags: &[String], typed: &str) -> String {
-    let mut out: Vec<&str> = BANKS.iter().flat_map(|b| b.words).copied().filter(|w| tags.iter().any(|t| t == w)).collect();
-    let typed = typed.trim();
-    if !typed.is_empty() {
-        out.push(typed);
-    }
-    out.join(", ")
-}
 
 /// Short names for Suno's tools, so every key can be read, in the order they sit on the board.
 /// A tool that isn't here still gets a key, under its own name. As Suno listed them in December 2026.

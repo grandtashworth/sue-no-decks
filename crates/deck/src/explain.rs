@@ -3,9 +3,11 @@
 
 use crate::app::{Act, App, Field, KNOBS, Op, PLACES};
 use crate::bench::Make;
+use crate::guide::Guide;
 use crate::pages::{CARDS, CHANGES, Page};
 use decks_core::files::Kind;
 use decks_core::price::{self, Kind as Cost};
+use decks_core::words::{QUESTIONS, SHAPES};
 use decks_core::{board, library::Song};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +51,43 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         }),
         Act::Take(Page::Change) => here("Takes this song to the page where you say what should be different."),
         Act::Take(Page::Cut) => here("Puts this song on deck A, ready for cutting."),
+        Act::Cue(_) => here("Puts this direction in the words, on a line of its own. It isn't sung: it says how the next lines should sound."),
+        Act::Guide(g) => here(match g {
+            Guide::Step(_) => "Goes straight to this question. You can do them in any order, and leave any of them out.".into(),
+            Guide::Back => "Back one question. Nothing is lost.".into(),
+            Guide::Next => "On to the next question. It's fine to leave this one empty: Suno decides what you don't say.".into(),
+            Guide::What(i) => {
+                let q = &QUESTIONS[app.walk.step.min(5)];
+                let (w, about) = q.what.get(i).copied().unwrap_or(("", ""));
+                if about.is_empty() {
+                    format!("Adds \"{w}\" to the sound box. Press it again to take it out.")
+                } else {
+                    format!("\"{w}\": {about}. Goes in the sound box. Press it again to take it out.")
+                }
+            }
+            Guide::How(_) => "Goes in front of the word you picked. Press it again to take it off.".into(),
+            Guide::More => "Keeps this one. The next word you press is one more layer.".into(),
+            Guide::Any => "Picks a word and an adjective by luck. Press BACK or another word if you don't like it.".into(),
+            Guide::Layer(_) => "Press to change this layer. The words for it come up on the left.".into(),
+            Guide::Off(_) => "Takes this layer away.".into(),
+            Guide::Avoid(_) => "Tells Suno to leave this out. Press again to allow it.".into(),
+            Guide::Hear => {
+                "Plays one of your own songs that has this word in its style, so you hear what it can do. Each press plays another. Uses no download."
+                    .into()
+            }
+            Guide::Shape(i) => format!("Puts these parts in the words box: {}. Words you wrote already are kept.", SHAPES[i].2.replace('|', ", ")),
+            Guide::Part(_) => "Pick this part of the song, to give it directions or write its words.".into(),
+            Guide::Sung(_) | Guide::Band(_) => "Goes behind the name of the part, inside its brackets. Suno follows it often, not always.".into(),
+            Guide::Sound(_) => "Puts this on a line of its own in the part, in brackets. It isn't sung. Suno follows it often, not always.".into(),
+            Guide::Sing(0) => "Suno makes up words that fit. Your shape and directions go with it.".into(),
+            Guide::Sing(1) => "Suno sings what you write.".into(),
+            Guide::Sing(_) => "Only instruments.".into(),
+            Guide::Fix(..) => "Suno gets this spelling, so it sings the right sound. Your own words don't change.".into(),
+            Guide::FixOff(_) => "Suno gets the word as you wrote it.".into(),
+            Guide::Blank if app.can_unblank() => "Brings back everything as it was before START BLANK.".into(),
+            Guide::Blank => "Clears the layers and the words, to begin again. The same key brings them back.".into(),
+            Guide::Claude => "Copies a request to paste to Claude. With the plugin it can write the words straight into this song.".into(),
+        }),
         Act::Take(Page::Build) => here("Finds this song's beat, cuts it into pieces of two bars and puts up to 8 of them on pads."),
         Act::Pad(i) => match app.bench.song.pad(i) {
             Some(_) => here("Press to hear it, press again to stop. Drag it down to put it in the song. The letter on it works too."),
@@ -87,6 +126,8 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Field::Script => "The words. Everything typed here stays here until you SEND.",
             Field::Style => "Describe the song you want Suno to make, in any words you like. They go with the keys you picked.",
             Field::Wish => "What should be different, in your own words. For example: slower, with a cello, and let a woman sing it.",
+            Field::Part => "The words of this one part. They go in the words box with the rest.",
+            Field::Own => "Any word you like. Press ENTER to use it. Suno has no fixed list.",
             Field::Search => "Finds songs in the list by title, style or model as you type.",
             Field::Patch => {
                 "The settings of the picked Suno tool. @script, @style, @title and @song stand for what is on the desk. Lines starting with # are off."

@@ -13,6 +13,7 @@ pub mod patch;
 pub mod price;
 pub mod project;
 pub mod song;
+pub mod words;
 
 pub use console::{Entry, Fault, Level, Origin};
 

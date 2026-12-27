@@ -41,7 +41,12 @@ pub struct Prefs {
     pub style: String,
     /// What should be different about a song.
     pub wish: String,
+    /// The layers of the sound: a word each, with another in front of it or not.
     pub tags: Vec<String>,
+    /// What the song should do without.
+    pub avoid: Vec<String>,
+    /// Words Suno gets in another spelling: the real one, then Suno's.
+    pub respell: Vec<(String, String)>,
     pub mic: String,
     /// 0 is channels 1 and 2 in stereo; anything else is that one channel.
     pub mic_channel: usize,

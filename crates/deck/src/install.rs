@@ -55,12 +55,13 @@ pub fn install() -> Result<(), Fault> {
     Ok(())
 }
 
-pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize) -> Result<(), Fault> {
+pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize) -> Result<(), Fault> {
     let mut app = App::new(std::env::current_dir().map_err(Fault::deck)?, Arc::new(|_| {}));
     app.config = Default::default();
     if demo {
         fill(&mut app);
     }
+    app.guide(crate::guide::Guide::Step(step));
     if let Some(p) = crate::pages::PAGES.get(page) {
         app.turn(p.0);
     }
@@ -95,7 +96,7 @@ fn fill(app: &mut App) {
     app.style.set("tape hiss, distant foghorn");
     app.wish.set("Slower, with a cello, and let a woman sing it.");
     app.sing = crate::pages::Sing::Mine;
-    app.tags = ["industrial", "darkwave", "analog synth", "drum machine", "cello", "deep voice", "dark", "slow"].map(String::from).into();
+    app.tags = ["industrial", "darkwave", "analog synth", "drum machine", "mournful cello", "deep voice", "dark", "slow"].map(String::from).into();
     app.voice.low_cut = 90.0;
     app.voice.warmth = 3.0;
     app.voice.squeeze = 0.4;

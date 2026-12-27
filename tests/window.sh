@@ -51,19 +51,31 @@ until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" |
 until_ok has deck_status '{}' '"page": "start"' || fail "it doesn't begin at the start"
 until_ok has deck_status '{}' 'What do you want to do?' || fail "the first page doesn't ask"
 sleep .3; shot 0-start
-page 602 300; until_ok has deck_status '{}' '"page": "make"' || fail "the MAKE A SONG card did nothing"
+page 206 430; until_ok has deck_status '{}' '"page": "make"' || fail "the MAKE A SONG card did nothing"
 until_ok has deck_status '{}' 'Say what the song should sound like' || fail "it doesn't say what to do first"
 page 300 199; xdotool type --delay 5 'slow blues'; until_ok has deck_status '{}' '"style": "slow blues"' || fail "typing the sound did nothing"
 until_ok has deck_status '{}' 'Sign in to Suno' || fail "it doesn't go on to signing in"
 page 1000 216; until_ok has deck_status '{}' 'Write the words' || fail "I WRITE THEM doesn't ask for words"
-page 976 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
+# One question at a time: a word, what goes in front of it, one of your own, a shape and a direction.
+page 246 95; until_ok has deck_status '{}' '"page": "guide"' || fail "STEP BY STEP did nothing"
+page 116 376; until_ok has deck_status '{}' '"blues"' || fail "the BLUES key did nothing"
+page 100 554; until_ok has deck_status '{}' '"slow blues"' || fail "SLOW didn't go in front of blues"
+sleep .3; shot 7-steps
+xdotool key Return Return; until_ok has deck_status '{}' 'What do you want to hear playing?' || fail "ENTER didn't go on to the next question"
+page 400 666; xdotool type --delay 5 'hurdy-gurdy'; xdotool key Return
+until_ok has deck_status '{}' '"hurdy-gurdy"' || fail "a word of one's own did nothing"
+page 945 185; page 260 370; until_ok has deck_status '{}' '[Verse 1]\n' || fail "SIMPLE SONG put in no parts"
+page 1088 185; page 100 428; until_ok has deck_status '{}' '[Intro: whispered]' || fail "WHISPERED didn't go with the intro"
+sleep .3; shot 8-directions
+page 1147 758; until_ok has deck_status '{}' '"script": ""' || fail "START BLANK cleared nothing"
+page 1038 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
 until_ok has deck_status '{}' 'Double-click a sound' || fail "an empty cutting page doesn't say how to begin"
 # Building a song: a pad dragged onto a line, moved, copied, made longer and taken back.
 drag() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) mousedown 1; sleep .1
   xdotool mousemove $(( 240 + ($1 + $3) * 9 / 20 )) $(( 135 + ($2 + $4) * 9 / 20 )); sleep .1
   xdotool mousemove $(( 240 + $3 * 9 / 10 )) $(( 135 + $4 * 9 / 10 )); sleep .1; xdotool mouseup 1; sleep .15; }
 song() { say deck_build | python3 -c 'import json,sys; s=json.load(sys.stdin); b=[(x["pad"],x["lane"],x["at"],x["beats"]) for x in s["blocks"]]; sys.exit(not eval(sys.argv[1]))' "$1"; }
-page 272 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
+page 879 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
 until_ok song 'not s["getting_ready"] and len(s["pads"]) == 8' || fail "the pads never got their sounds: $(say deck_build)"
 sleep .3; shot 5-pads
 drag 102 232 330 553; until_ok song 'b == [(0, "DRUMS", 8, 16)]' || fail "a pad dragged onto a line: $(say deck_build)"
@@ -77,9 +89,9 @@ sleep .3; shot 6-song
 xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving the song: $(say deck_console | tail -4)"
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/my mix.mp3"); rm "$work/My Song/my mix.mp3"
 python3 -c "import sys; sys.exit(not 60 < $long < 110)" || fail "the saved song is $long s long"
-page 1504 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
+page 1513 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 
-click 207 1045; xdotool type --delay 5 'Hold the line'; click 406 1208 # then the CHORUS key
+click 207 1045; xdotool type --delay 5 'Hold the line'; click 328 1208 # then the CHORUS key
 until_ok has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"
 click 551 931; until_ok has deck_status '{}' '"industrial"' || fail "a style key did nothing"
 ffmpeg -loglevel error -f lavfi -i 'sine=220:duration=3' -af volume=0.5 "$work/My Song/tone.mp3"

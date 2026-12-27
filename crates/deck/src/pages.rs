@@ -2,29 +2,31 @@
 //! to do next. The whole desk is one of them.
 
 use crate::app::{Act, App, Wire};
-use decks_core::patch;
+use decks_core::{patch, words};
 use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Page {
     #[default]
     Start,
-    Build,
+    Guide,
     Make,
     Songs,
     Change,
+    Build,
     Cut,
     Notes,
     Voice,
     Whole,
 }
 
-pub const PAGES: [(Page, &str); 9] = [
+pub const PAGES: [(Page, &str); 10] = [
     (Page::Start, "START"),
-    (Page::Build, "BUILD A SONG"),
+    (Page::Guide, "STEP BY STEP"),
     (Page::Make, "MAKE A SONG"),
     (Page::Songs, "MY SONGS"),
     (Page::Change, "CHANGE A SONG"),
+    (Page::Build, "BUILD A SONG"),
     (Page::Cut, "CUT + REMIX"),
     (Page::Notes, "GET THE NOTES"),
     (Page::Voice, "MY VOICE"),
@@ -32,11 +34,16 @@ pub const PAGES: [(Page, &str); 9] = [
 ];
 
 /// The start page: what each job is, in plain words, and what it costs.
-pub const CARDS: [(Page, &str, &str); 8] = [
-    (Page::Build, "Play sounds on pads, chop up your songs, and put the pieces together. It can start you off with a whole song.", "FREE"),
+pub const CARDS: [(Page, &str, &str); 9] = [
+    (
+        Page::Guide,
+        "New here? Start with this one. One easy question at a time, and at the end you have a song. You can stop after the first.",
+        "FREE UNTIL YOU MAKE IT, THEN ABOUT 10 CREDITS",
+    ),
     (Page::Make, "Say what it should sound like and Suno makes it. You can write the words, or let Suno do it.", "ABOUT 10 CREDITS"),
     (Page::Songs, "Everything in your Suno account, to look through and listen to.", "FREE"),
     (Page::Change, "Pick one of your songs and say what should be different: slower, another singer, longer.", "ABOUT 10 CREDITS"),
+    (Page::Build, "Play sounds on pads, chop up your songs, and put the pieces together on the beat.", "FREE"),
     (Page::Cut, "Open any recording, cut out the bits you like and put them together. Your files stay as they are.", "FREE"),
     (Page::Notes, "Turn a recording into guitar tab, sheet music and MIDI, with every instrument on its own.", "FREE"),
     (Page::Voice, "Record yourself, clean it up, and teach Suno to sing with your voice.", "FREE TO RECORD"),
@@ -79,8 +86,10 @@ impl App {
         self.active = match page {
             Page::Songs | Page::Change => 2,
             Page::Build => 3,
+            Page::Guide => 4,
             _ => 0,
         };
+        self.show_part();
         if page == Page::Build {
             self.tune();
         }
@@ -89,18 +98,30 @@ impl App {
     /// `None` on pages that send nothing to Suno by themselves.
     pub fn recipe(&self) -> Option<Recipe> {
         let (step, tool, args) = match self.page {
-            Page::Make => {
+            Page::Make | Page::Guide => {
                 if self.style_text().is_empty() {
                     return Some(Err((1, "Say what the song should sound like: type it, or press some words.".into())));
                 }
                 let mut a = match self.sing {
-                    Sing::Suno => json!({ "description": "@style" }),
-                    Sing::Mine if self.script.text.trim().is_empty() => {
+                    Sing::Suno => match words::brief(&self.style_text(), &self.script.text, &self.avoid) {
+                        b if b == self.style_text() => json!({ "description": "@style" }),
+                        b => json!({ "description": b }),
+                    },
+                    Sing::Mine if !words::has_words(&self.script.text) => {
                         return Some(Err((2, "Write the words, or press SUNO WRITES THEM or NO SINGING.".into())));
                     }
                     Sing::Mine => json!({ "style": "@style", "lyrics": "@script" }),
                     Sing::Nobody => json!({ "style": "@style", "instrumental": true }),
                 };
+                // Its own box, where Suno has one. When Suno writes the words, the description says it.
+                let not = self
+                    .tools
+                    .iter()
+                    .find(|t| t.name == "audio-create")
+                    .and_then(|t| t.schema["properties"].as_object()?.keys().find(|k| k.contains("negative")).cloned());
+                if let Some(k) = not.filter(|_| self.sing != Sing::Suno && !self.avoid.is_empty()) {
+                    a[k] = self.avoid.join(", ").into();
+                }
                 // When Suno writes the song it gives it a name as well.
                 if self.sing != Sing::Suno && !self.title.text.trim().is_empty() {
                     a["title"] = "@title".into();
@@ -165,7 +186,13 @@ impl App {
             out.push(match k.as_str() {
                 "description" if self.page == Page::Change => ("CHANGE", text.into()),
                 "description" | "style" => ("SOUND", if text == "@style" { self.style_text() } else { text.into() }),
-                "lyrics" => ("WORDS", format!("yours, {} lines", self.script.text.lines().filter(|l| !l.trim().is_empty()).count())),
+                "lyrics" => {
+                    let lines = self.script.text.lines().filter(|l| !l.trim().is_empty() && words::mark(l).is_none()).count();
+                    let odd = self.respell.iter().filter(|r| words::sung(&self.script.text, std::slice::from_ref(r)) != self.script.text).count();
+                    let odd = if odd == 0 { String::new() } else { format!(", {odd} spelled the way they sound") };
+                    ("WORDS", format!("yours, {lines} lines{odd}"))
+                }
+                k if k.contains("negative") => ("WITHOUT", text.into()),
                 "instrumental" => ("WORDS", "none, no singing".into()),
                 "title" => ("TITLE", self.title.text.trim().into()),
                 "id" => ("SONG", name(self.song.as_deref().unwrap_or(""))),
@@ -175,7 +202,7 @@ impl App {
                 _ => continue,
             });
         }
-        if self.page == Page::Make && self.sing == Sing::Suno {
+        if matches!(self.page, Page::Make | Page::Guide) && self.sing == Sing::Suno {
             out.push(("WORDS", "Suno writes them".into()));
         }
         out
@@ -210,6 +237,7 @@ impl App {
                     say(2, "PLAY SONG to hear it. Drag blocks to move them, and drag their right edge to make them longer.")
                 }
             }
+            Page::Guide => self.guide_next(),
             Page::Make | Page::Change | Page::Voice => {
                 if self.page == Page::Voice && empty(0) {
                     return say(1, "Press REC MIC and sing or talk for half a minute.");

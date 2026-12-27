@@ -8,13 +8,13 @@ use decks_core::kit::KIT;
 use decks_core::song::{LANES, SLOTS};
 
 /// Red, amber and plain green mean something on this desk, so sounds have other colours.
-const PINK: Rgb = (238, 92, 168);
-const MINT: Rgb = (70, 222, 160);
-const SKY: Rgb = (92, 158, 255);
-const VIOLET: Rgb = (178, 120, 255);
-const CYAN: Rgb = (56, 208, 226);
+pub const PINK: Rgb = (238, 92, 168);
+pub const MINT: Rgb = (70, 222, 160);
+pub const SKY: Rgb = (92, 158, 255);
+pub const VIOLET: Rgb = (178, 120, 255);
+pub const CYAN: Rgb = (56, 208, 226);
 const LIME: Rgb = (190, 222, 84);
-const PEACH: Rgb = (255, 160, 136);
+pub const PEACH: Rgb = (255, 160, 136);
 const OWN: [Rgb; 8] = [CYAN, LIME, PEACH, VIOLET, MINT, PINK, SKY, (236, 226, 150)];
 
 pub fn colour(slot: usize) -> Rgb {

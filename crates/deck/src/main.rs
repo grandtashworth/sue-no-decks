@@ -7,6 +7,8 @@ mod desk;
 mod ear;
 mod editor;
 mod explain;
+mod guide;
+mod guide_desk;
 mod install;
 mod pages;
 mod paint;
@@ -42,7 +44,7 @@ Sue-No-Decks: a one-window audio desk for Suno
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo] [--page 0-8]
+             [--size WxH] [--demo] [--page 0-9] [--step 0-10]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
@@ -398,6 +400,9 @@ impl Shell {
             }
             act => self.app.act(act),
         }
+        if let Some(t) = self.app.copying.take() {
+            self.copy(t);
+        }
     }
 
     fn turn(&mut self, k: usize, to: Option<f32>) {
@@ -537,6 +542,16 @@ impl Shell {
         };
         let Some(f) = self.app.focus else {
             let d = self.app.active;
+            if d == 4 {
+                let step = self.app.walk.step;
+                match key {
+                    Key::Named(NamedKey::ArrowRight | NamedKey::Enter) if step < guide::LAST => self.app.guide(guide::Guide::Next),
+                    Key::Named(NamedKey::ArrowLeft | NamedKey::Backspace) => self.app.guide(guide::Guide::Back),
+                    Key::Character(c) if c == "+" => self.app.guide(guide::Guide::More),
+                    _ => {}
+                }
+                return;
+            }
             if d == 2 {
                 match key {
                     Key::Named(NamedKey::Space) => self.app.act(Act::SongPlay),
@@ -618,9 +633,10 @@ impl Shell {
                     NamedKey::Escape => self.app.focus = None,
                     NamedKey::Backspace => e.erase(if ctrl { Go::WordLeft } else { Go::Left }),
                     NamedKey::Delete => e.erase(if ctrl { Go::WordRight } else { Go::Right }),
+                    NamedKey::Enter if f == Field::Own => self.app.own_word(),
                     NamedKey::Enter if !e.single => e.insert("\n"),
                     NamedKey::Tab => {
-                        let order = [Field::Title, Field::Script, Field::Style, Field::Wish, Field::Search, Field::Patch]
+                        let order = [Field::Title, Field::Script, Field::Style, Field::Wish, Field::Part, Field::Own, Field::Search, Field::Patch]
                             .map(|f| self.field_at(f).is_some().then_some(f));
                         let order: Vec<Field> = order.into_iter().flatten().collect();
                         let i = order.iter().position(|o| *o == f).unwrap_or(0);
@@ -659,7 +675,9 @@ impl Shell {
         if self.app.field(f).text != before {
             if f == Field::Search {
                 self.app.song_scroll = 0;
-            } else {
+            } else if f == Field::Part {
+                self.app.part_typed();
+            } else if f != Field::Own {
                 self.app.edited();
             }
         }
@@ -837,15 +855,24 @@ fn main() {
         Some("install") => return install::install().unwrap_or_else(|f| fail(f)),
         Some("--version" | "-V") => return println!("sue-no-decks {version}"),
         Some("--help" | "-h") => return print!("{HELP}"),
-        Some(a) if !["--project", "--snapshot", "--size", "--demo", "--page"].contains(&a) => fail(format!("I don't know \"{a}\".\n\n{HELP}")),
+        Some(a) if !["--project", "--snapshot", "--size", "--demo", "--page", "--step"].contains(&a) => {
+            fail(format!("I don't know \"{a}\".\n\n{HELP}"))
+        }
         _ => {}
     }
     if let Some(file) = after("--snapshot") {
         let size = after("--size").unwrap_or_else(|| "1600x900".into());
         let size = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
         let (w, h) = size.unwrap_or_else(|| fail("--size looks like 1600x900"));
-        return install::snapshot(&file, w, h, args.iter().any(|a| a == "--demo"), after("--page").and_then(|p| p.parse().ok()).unwrap_or(0))
-            .unwrap_or_else(|f| fail(f));
+        return install::snapshot(
+            &file,
+            w,
+            h,
+            args.iter().any(|a| a == "--demo"),
+            after("--page").and_then(|p| p.parse().ok()).unwrap_or(0),
+            after("--step").and_then(|p| p.parse().ok()).unwrap_or(0),
+        )
+        .unwrap_or_else(|f| fail(f));
     }
     let folder = after("--project").map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
     let folder: PathBuf = folder.canonicalize().unwrap_or_else(|e| fail(format!("{}: {e}", folder.display())));
