@@ -72,5 +72,6 @@ against its own track in the recording. It only works where a player has a track
 None of it says whether a song is good.
 
 `--mend` reads the bass again from its track. In the same test wrong notes went from 20% to 16% of
-the time, and notes that were right in key, start and place from 32% to 44%. It is for notes a program heard: on a score that was
+the time, and notes that were right in key, start and place from 32% to 44%. On another song it made
+the replayed bass worse: more notes than were played, and more gaps. So listen to both. It is for notes a program heard: on a score that was
 right it does harm, so it never happens by itself. Lines that share a track are only mended where the song contradicts itself.

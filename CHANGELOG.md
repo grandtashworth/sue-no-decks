@@ -4,6 +4,10 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Changed
+
+- The guide to scripts says that `--mend` can also make a bass worse.
+
 ## [0.18.0] - 2026-12-27
 
 The whole song as a script you can read, change and have played again.
