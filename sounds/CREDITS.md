@@ -14,6 +14,7 @@ CC-BY and CC-BY-SA ask for the maker's name wherever the sounds are used, so put
 | [Body Percussion](https://github.com/sfzinstruments/body_percussion) | sfzinstruments | CC0 1.0 |
 | [Calliope](https://github.com/freepats/synth-calliope) | FreePats project | CC0 1.0 |
 | [Caveman Cosmonaut](https://github.com/sfzinstruments/karoryfer.caveman-cosmonaut) | Karoryfer Samples | CC0 1.0 |
+| [Chamber Orchestra](https://github.com/sgossner/VSCO-2-CE) | Versilian Studios and Sam Gossner | CC0 1.0 |
 | [Cithara Barbarica](https://github.com/sfzinstruments/cithara-barbarica) | sfzinstruments | CC0 1.0 |
 | [Cowsynth](https://github.com/sfzinstruments/karoryfer.cowsynth) | Karoryfer Samples | CC0 1.0 |
 | [Crystal](https://github.com/freepats/synth-crystal) | FreePats project | CC0 1.0 |
@@ -83,6 +84,7 @@ CC-BY and CC-BY-SA ask for the maker's name wherever the sounds are used, so put
 | [Ukulele](https://github.com/freepats/ukulele1) | FreePats project | CC0 1.0 |
 | [Unruly Drums](https://github.com/sfzinstruments/karoryfer.unruly-drums) | Karoryfer Samples | CC0 1.0 |
 | [Upright Piano](https://github.com/freepats/upright-piano-KW) | FreePats project | CC0 1.0 |
+| [Versilian Community Library](https://github.com/sgossner/VCSL) | Versilian Studios and Sam Gossner | CC0 1.0 |
 | [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) | Versilian Studios and Karoryfer Samples | CC0 1.0 |
 | [Volca Modular Drums](https://archive.org/details/beckstrom-volca-modular-drum-samples-1) | Chris Beckstrom | CC-BY 4.0 |
 | [Weird TR-808](https://archive.org/details/808_variations) | Chris Beckstrom | CC-BY 4.0 |

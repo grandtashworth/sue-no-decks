@@ -6754,5 +6754,33 @@
     "bytes": 13911831
    }
   ]
+ },
+ {
+  "name": "Chamber Orchestra",
+  "credit": "Versilian Studios and Sam Gossner",
+  "licence": "CC0 1.0",
+  "page": "https://github.com/sgossner/VSCO-2-CE",
+  "files": [
+   {
+    "url": "https://codeload.github.com/sgossner/VSCO-2-CE/tar.gz/52ceb8232052f43e60090dbdccc6eff7d0252ac2",
+    "as": "VSCO-2-CE-52ceb82320.tar.gz",
+    "sha256": "bc5bd28712a8b36ccbeab92df9c1a38bad9e887f52857346d2629b378bc5ffa5",
+    "bytes": 2302104124
+   }
+  ]
+ },
+ {
+  "name": "Versilian Community Library",
+  "credit": "Versilian Studios and Sam Gossner",
+  "licence": "CC0 1.0",
+  "page": "https://github.com/sgossner/VCSL",
+  "files": [
+   {
+    "url": "https://codeload.github.com/sgossner/VCSL/tar.gz/7f9e4b50cf48d03092cbcb8091c77bc67cd81409",
+    "as": "VCSL-7f9e4b50cf.tar.gz",
+    "sha256": "d073b6be464b5f4522eea8bbf88497e7c60d4003a83d779993c78bb969483e2f",
+    "bytes": 4052402549
+   }
+  ]
  }
 ]

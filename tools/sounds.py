@@ -17,7 +17,7 @@ AUDIO = {".wav", ".flac", ".aif", ".aiff", ".ogg", ".mp3"}
 TEXT = re.compile(r"licen[cs]e|copying|copyright|readme|credits", re.I)
 # The folders of a pack, in the order they are listed.
 KINDS = ["kick", "snare", "clap", "hat", "open-hat", "crash", "ride", "tom", "percussion", "hits", "loops",
-         "chords", "guitar", "bass", "keys", "pads", "synth", "strings", "wind", "voices", "effects", "instruments", "midi", "other"]
+         "chords", "guitar", "bass", "keys", "organ", "pads", "synth", "strings", "wind", "voices", "effects", "instruments", "midi", "other"]
 
 
 def listed(src):
@@ -170,7 +170,7 @@ def opened(src, work):
 # kind) to 1 (the most). The rest of what a mood does is in crates/core/src/mood.rs.
 MOODS = {"hopeful": (.65, .6, .2), "melancholic": (.3, .7, .2), "dark": (.12, .65, .4), "aggressive": (.85, .35, .75), "hypnotic": (.5, .12, .35),
          "cinematic": (.45, .95, .4), "lo-fi": (.1, .3, .6), "distorted": (.7, .55, .97)}
-FELT = {"kick", "snare", "clap", "hat", "open-hat", "crash", "ride", "tom", "percussion", "hits", "bass", "guitar", "keys", "pads", "synth", "strings", "wind", "voices", "effects", "chords"}
+FELT = {"kick", "snare", "clap", "hat", "open-hat", "crash", "ride", "tom", "percussion", "hits", "bass", "guitar", "keys", "organ", "pads", "synth", "strings", "wind", "voices", "effects", "chords"}
 
 
 AS_NUMBERS = ["-t", "5", "-ac", "1", "-ar", "32000", "-f", "f32le"]

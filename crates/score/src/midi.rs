@@ -1,7 +1,7 @@
 //! A MIDI file. Notes keep the timing they were played with, and the tempo follows the song
 //! bar by bar, so the parts line up with the separated sound in a mixing program.
 
-use crate::{BAR, Kind, Song};
+use crate::{BAR, Kind, Note, Song};
 
 const TICKS: f32 = 480.0;
 
@@ -91,4 +91,129 @@ fn a_midi_file_with_every_part() {
     assert_eq!(m.windows(4).filter(|w| w == b"MTrk").count(), 5);
     // The song starts a second in: one bar of four beats at a quarter of a second each.
     assert!(m.windows(6).any(|w| w == [0xff, 0x51, 3, 0x03, 0xd0, 0x90]), "250000 microseconds a beat");
+}
+
+/// One line of a MIDI file, with its times in seconds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Track {
+    pub name: String,
+    pub drums: bool,
+    pub notes: Vec<Note>,
+}
+
+/// Read a MIDI file: any number of tracks and any number of speeds. `None` if it isn't one.
+pub fn read(file: &[u8]) -> Option<Vec<Track>> {
+    let word = |at: usize| file.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let half = |at: usize| file.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    if file.get(..4)? != b"MThd" {
+        return None;
+    }
+    let per_beat = half(12)?;
+    if per_beat == 0 || per_beat & 0x8000 != 0 {
+        return None; // counted in film frames, which nobody uses for songs
+    }
+    // Ticks first: a change of speed in one track counts for all of them.
+    let (mut speeds, mut raw) = (vec![(0u32, 500_000u32)], Vec::new());
+    let mut at = 8 + word(4)?;
+    while let (Some(id), Some(long)) = (file.get(at..at + 4), word(at + 4)) {
+        let body = file.get(at + 8..(at + 8).checked_add(long)?)?;
+        if id == b"MTrk" {
+            raw.push(events(body, &mut speeds)?);
+        }
+        at += 8 + long;
+    }
+    speeds.sort_by_key(|s| s.0);
+    let time = |tick: u32| {
+        let (mut t, mut from, mut speed) = (0f64, 0, 500_000);
+        for &(k, s) in speeds.iter().take_while(|s| s.0 <= tick) {
+            t += f64::from(k - from) * f64::from(speed);
+            (from, speed) = (k, s);
+        }
+        ((t + f64::from(tick - from) * f64::from(speed)) / f64::from(per_beat) / 1e6) as f32
+    };
+    let mut out = Vec::new();
+    for (name, notes) in raw {
+        for drums in [false, true] {
+            let mut notes: Vec<Note> = (notes.iter().filter(|n| (n.0 == 9) == drums))
+                .map(|&(_, pitch, loud, a, b)| Note { start: time(a), end: time(b), pitch, loud: f32::from(loud) / 127.0 })
+                .collect();
+            notes.sort_by(|a, b| a.start.total_cmp(&b.start));
+            if !notes.is_empty() {
+                out.push(Track { name: name.clone(), drums, notes });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Channel, pitch, how hard, and the ticks it starts and ends at.
+type Raw = (u8, u8, u8, u32, u32);
+
+fn events(b: &[u8], speeds: &mut Vec<(u32, u32)>) -> Option<(String, Vec<Raw>)> {
+    let (mut i, mut tick, mut status, mut name) = (0, 0u32, 0, String::new());
+    let mut on: Vec<(u8, u8, u8, u32)> = Vec::new();
+    let mut notes: Vec<Raw> = Vec::new();
+    let number = |i: &mut usize| {
+        let mut n = 0u32;
+        for _ in 0..4 {
+            let c = *b.get(*i)?;
+            *i += 1;
+            n = n << 7 | u32::from(c & 127);
+            if c < 128 {
+                break;
+            }
+        }
+        Some(n)
+    };
+    while i < b.len() {
+        tick = tick.checked_add(number(&mut i)?)?;
+        if b.get(i)? & 0x80 != 0 {
+            status = b[i];
+            i += 1;
+        }
+        if matches!(status, 0xF0 | 0xF7 | 0xFF) {
+            let kind = if status == 0xFF { *b.get(i)? } else { 0 };
+            i += usize::from(status == 0xFF);
+            let long = number(&mut i)? as usize;
+            let data = b.get(i..i + long)?;
+            match (status, kind, data) {
+                (0xFF, 3, _) => name = String::from_utf8_lossy(data).into_owned(),
+                (0xFF, 0x51, &[x, y, z]) => speeds.push((tick, u32::from_be_bytes([0, x, y, z]))),
+                _ => {}
+            }
+            i += long;
+            continue;
+        }
+        let (ch, x) = (status & 15, *b.get(i)?);
+        let y = if matches!(status >> 4, 0xC | 0xD) { 0 } else { *b.get(i + 1)? };
+        i += if matches!(status >> 4, 0xC | 0xD) { 1 } else { 2 };
+        if matches!(status >> 4, 8 | 9) {
+            // The same note struck again ends the one before.
+            if let Some(k) = on.iter().position(|n| (n.0, n.1) == (ch, x)) {
+                let n = on.remove(k);
+                notes.push((n.0, n.1, n.2, n.3, tick));
+            }
+            if status >> 4 == 9 && y > 0 {
+                on.push((ch, x, y, tick));
+            }
+        }
+    }
+    notes.extend(on.into_iter().map(|n| (n.0, n.1, n.2, n.3, tick)));
+    Some((name, notes))
+}
+
+#[test]
+fn a_file_read_back_has_the_same_notes() {
+    let song = crate::tests::song();
+    let back = read(&midi(&song)).unwrap();
+    for p in &song.parts {
+        let t = back.iter().find(|t| t.name == p.name && t.drums == (p.kind == crate::Kind::Drums)).unwrap();
+        assert_eq!(t.notes.len(), p.notes.len(), "{}", p.name);
+        let mut was: Vec<_> = p.notes.iter().map(|n| (n.start, n.pitch)).collect();
+        was.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (a, b) in t.notes.iter().zip(&was) {
+            assert!((a.start - b.0).abs() < 0.03, "{} at {} not {}", a.pitch, a.start, b.0);
+        }
+    }
+    assert!(read(b"not a song").is_none() && read(&midi(&song)[..60]).is_none());
 }

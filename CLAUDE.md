@@ -21,7 +21,7 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
+crates/core   recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), replay.rs (plays a whole song again from a song sheet), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
 crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML. No audio, no window
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes

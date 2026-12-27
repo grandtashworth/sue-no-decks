@@ -77,7 +77,7 @@ pub fn sort(path: &str) -> Option<Kind> {
                 "tom" => Some(Kind::Tom),
                 "percussion" | "hits" => Some(Kind::Odd),
                 // tools/mix.py puts the note first: 033_v2_r1.
-                "bass" | "guitar" | "keys" | "pads" | "synth" | "strings" | "wind" => stem.get(..3)?.parse().ok().map(Kind::Note),
+                "bass" | "guitar" | "keys" | "organ" | "pads" | "synth" | "strings" | "wind" => stem.get(..3)?.parse().ok().map(Kind::Note),
                 _ => None,
             };
         }

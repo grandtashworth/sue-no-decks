@@ -141,6 +141,8 @@ def tuned(kind, skip="", style=""):
         if re.search(r"release|/rel/|_rel_|noise|perc_|single_cycle|_soft_|/small/|hammer|" + (skip or "release"), p, re.I):
             return None
         stem = re.sub(r"[ -]+", "_", pathlib.PurePath(p).stem)
+        stem = re.sub(r"_(main|mid|sum|far|close|room|mainspirit|var\d|\d+_100|k\d+)(?=_|$)", "", stem, flags=re.I)
+        stem = re.sub(r"_(fff|ff|mf|mp|pp|f|p)(\d)$", r"_\1_\2", stem)
         if stem.isdigit() and 12 <= int(stem) <= 120:  # named by its number in MIDI
             stem = "c c# d d# e f f# g g# a a# b".split()[int(stem) % 12] + str(int(stem) // 12 - 1)
         if re.search(r"\dR$", stem):  # left and right in files of their own: one is enough
@@ -225,6 +227,38 @@ def other(p):
     return k, re.sub(r"^samples/", "", str(pathlib.PurePath(p).with_suffix("")), flags=re.I), 1, 1, ""
 
 
+# The orchestra: where an instrument is kept, what kind it is, what to call it, and the ways of playing it.
+STAGE = [(r"Pipe Organ/|Keys/Organ/", "organ", "pipe organ", r"loud pedal|quiet pedal|loud|quiet"), (r"Renaissance Organ", "organ", "renaissance organ", r"4'|8'|full"),
+         (r"Harmonica", "organ", "harmonica", r"special20-c|special20-f|super64"), (r"Trumpet/", "wind", "trumpet", r"/stac|susvib|harmonm|straightm|/sus"),
+         (r"F Horn", "wind", "horn", r"/stac|mute|/sus"), (r"OldTrombone", "wind", "old trombone", r"short|sustain|vibrato|buzz"), (r"Tenor Trombone", "wind", "trombone", r"/stac|/sus|/vib"),
+         (r"Tuba/", "wind", "tuba", r"/stac|/sus"), (r"Tenor Saxophone|Saxello", "wind", "", r"tenor saxophone/(non-vibrato|staccato|vibrato)|saxello/(non-vibrato|staccato|vibrato)"),
+         (r"Bassoon|Clarinet|Oboe|Piccolo|Flute", "wind", "", r"(bassoon|clarinet|oboe|piccolo|flute)/\w+"), (r"Recorder", "wind", "", r"(alto|bass|soprano|tenor) recorder/\w+"),
+         (r"Ocarina", "wind", "ocarina", r"small|typical"), (r"Contrabass/", "bass", "contrabass", r"pizz|spic|susnv|susvib"),
+         (r"^Strings/(Cello|Viola|Violin|Solo Violin)", "strings", "", r"(cello section|viola section|violin section|solo violin)/[\w ]+"),
+         (r"Harp/|Folk Harp|KSHarp|^Strings/Harp", "strings", "harp", r"folk|concert"), (r"Dan Tranh|Psaltery|Strumstick", "guitar", "", r"dan tranh|psaltery|strumstick"),
+         (r"Harpsichord", "keys", "", r"harpsichord, \w+"), (r"Kawai/|Steinway", "keys", "", r"kawai|steinway b"), (r"Knight|Yamaha", "keys", "", r"knight|yamaha"), (r"Upright Nr1", "keys", "upright", ""),
+         (r"TX81Z", "synth", "", r"clavisynth|fm piano|piano 1"), (r"Glockenspiel|Percussion/Glock", "keys", "", r"tubular glockenspiel|glock"), (r"Marimba|Xylo|Vibraphone|Balafon|Kalimba|Mbira|Nyunga", "keys", "", r"marimba|xylo|vibraphone|balafon|kalimba|mbira|nyunga"),
+         (r"Tubular Bells|Hand Chimes|Wine Glasses", "keys", "", r"tubular bells \d|hand chimes|wine glasses")]
+
+
+def orchestra(p):
+    if re.search(r"legacy/|- legacy|/rel/|releases|miscellania|/temp/|blower|/trem/|phrase|NoSus/", p, re.I):
+        return None
+    if re.search(r"drums/bass/|/Bass Drum", p):
+        kind = "hits" if re.search(r"roll|cresc|rub|special|scrape|bow", p, re.I) else "kick"
+        return kind, "bass drum/" + pathlib.PurePath(p).stem, 1, 1, ""
+    for where, kind, name, ways in STAGE:
+        if re.search(where, p):
+            # The number in "Tuba3" or "MBira4" is which one it is, not a note.
+            got = tuned(kind)(re.sub(r"(tuba|mbira)\d_", r"\1_", p, flags=re.I))
+            if not got:
+                return None
+            way = re.search(ways, p.lower()) if ways else None
+            style = " ".join(x for x in (name, way and re.sub(r"[/,']+", " ", way[0]).strip()) if x) or kind
+            return (kind, f"{style}/{got[1].rsplit('/', 1)[1]}", *got[2:])
+    return other(p)
+
+
 GUITARS = {"Black And Green Guitars": tuned("guitar", "tremolo", r"(black|green)/\w+"), "Emilyguitar": tuned("guitar"), "Shinyguitar": tuned("guitar", "", r"acoustic|electric"), "Ganjo": tuned("guitar"),
            "Cithara Barbarica": tuned("guitar", "", r"nail|finger"), "Spanish Guitar": tuned("guitar"), "Ukulele": tuned("guitar"),
            **{f"Electric Guitar {n}": tuned("guitar") for n in ("Clean", "Jazz", "Distorted 1", "Distorted 2")}}
@@ -233,12 +267,12 @@ SYNTHS = {"FM Piano 1": tuned("keys"), "FM Piano 2": tuned("keys"), "Old Piano":
           **{n: tuned("strings") for n in ("Synth Strings 1", "Synth Strings 2")}, **{n: tuned("wind") for n in ("Synth Brass 1", "Synth Brass 2")},
           **{n: tuned("pads") for n in ("Pad Choir", "Pad Bowed", "Sweep Pad", "New Age", "Soundtrack", "Fifths")},
           **{n: tuned("synth") for n in ("Square", "Calliope", "Crystal", "Goblins", "Sci-Fi")}}
-RULES = {**GUITARS, **SYNTHS, "Big Rusty Drums": rusty, "Swirly Drums": swirly, "Unruly Drums": unruly, "Frankensnare": franken, "Virtuosity Drums": virtuosity, "DRSKit": drskit, "MuldjordKit": muldjord,
+RULES = {**GUITARS, **SYNTHS, "Chamber Orchestra": orchestra, "Versilian Community Library": orchestra, "Big Rusty Drums": rusty, "Swirly Drums": swirly, "Unruly Drums": unruly, "Frankensnare": franken, "Virtuosity Drums": virtuosity, "DRSKit": drskit, "MuldjordKit": muldjord,
          "The Hat With The Phat": phat, "Gogodze Phu 2": phu, "Caveman Cosmonaut": cosmo, "Electric Bass YR": yr,
          **{n: bass for n in ("Growlybass", "Black And Blue Basses", "Big Little Bass", "Fashionbass", "Pastabass", "Swagbass", "Meatbass", "Ergo", "Sneakybass", "Double Bass", 
                               "Lately Bass", "Synth Bass 1", "Synth Bass 2", "Synth Bass and Lead")}}
 # Kept as they came. Its sounds are numbered by key and by hand, and need a table of their own.
-TUNED = {"bass", "synth", "guitar", "keys", "pads", "strings", "wind"}
+TUNED = {"organ", "bass", "synth", "guitar", "keys", "pads", "strings", "wind"}
 LATER = {"Naked Drums", "SP Sonor Drums"}
 
 

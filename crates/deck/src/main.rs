@@ -40,6 +40,8 @@ Sue-No-Decks: a one-window audio desk for Suno
 
   sue-no-decks                    open the desk for the folder you are in
   sue-no-decks --project FOLDER   open it for another folder
+  sue-no-decks replay SHEET.json [FOLDER]
+                                play a song again on recorded instruments (docs/song-sheet.md)
   sue-no-decks install            put it in your applications menu
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
@@ -835,8 +837,48 @@ impl ApplicationHandler<Event> for Shell {
 }
 
 fn fail(text: impl std::fmt::Display) -> ! {
-    eprintln!("[DECK] {text}");
+    // A fault says whose it is already.
+    let text = text.to_string();
+    eprintln!("{}{text}", if text.starts_with('[') { "" } else { "[DECK] " });
     std::process::exit(1)
+}
+
+/// Play a song again on recorded instruments. Without a folder: only say which.
+fn replay(args: &[String]) -> Result<(), decks_core::Fault> {
+    use decks_core::{Fault, replay, write_file};
+    let (sheet, folder) = match args {
+        [s] => (s, None),
+        [s, f] => (s, Some(PathBuf::from(f))),
+        _ => return Err(Fault::deck("sue-no-decks replay SHEET.json [FOLDER]")),
+    };
+    let sheet = replay::read(sheet.as_ref())?;
+    let r = replay::play(&sheet, &decks_core::shelf::folder(), folder.is_some(), |what| eprintln!("  {what}"))?;
+    let mut text = format!("{}\n\n", sheet.title);
+    for p in &r.players {
+        match &p.with {
+            Ok(w) => {
+                let notes = if sheet.score.is_some() { format!(", {} notes", p.notes) } else { String::new() };
+                text += &format!("{}: {w}{notes}. Or: {}\n", p.name, p.others.join("; "));
+            }
+            Err(why) => text += &format!("{}: not played. {why}\n", p.name),
+        }
+    }
+    if let Some(dir) = folder {
+        std::fs::create_dir_all(dir.join("tracks")).map_err(|e| Fault::deck(format!("{}: {e}", dir.display())))?;
+        for (name, clip) in r.tracks.iter().chain(&r.voices) {
+            clip.save(&dir.join("tracks").join(format!("{}.wav", name.replace(['/', '\\'], "-"))))?;
+        }
+        let new = || r.tracks.iter().map(|t| &t.1);
+        replay::mix(new()).save(&dir.join("without voice.wav"))?;
+        if !r.voices.is_empty() {
+            replay::mix(new().chain(r.voices.iter().map(|t| &t.1))).save(&dir.join("with voice.wav"))?;
+        }
+        text += &format!("\nTHE SOUNDS ARE BY\n{}\n", r.credits.join("\n"));
+        let file = dir.join("who plays what.txt");
+        write_file(&file, text.as_bytes(), false).map_err(|e| Fault::deck(format!("{}: {e}", file.display())))?;
+    }
+    print!("{text}");
+    Ok(())
 }
 
 fn main() {
@@ -852,6 +894,7 @@ fn main() {
             let png = install::icon(256).and_then(|p| p.encode_png().ok()).unwrap_or_else(|| fail("no icon"));
             return decks_core::write_file(file.as_ref(), &png, false).unwrap_or_else(|e| fail(e));
         }
+        Some("replay") => return replay(args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f)),
         Some("install") => return install::install().unwrap_or_else(|f| fail(f)),
         Some("--version" | "-V") => return println!("sue-no-decks {version}"),
         Some("--help" | "-h") => return print!("{HELP}"),

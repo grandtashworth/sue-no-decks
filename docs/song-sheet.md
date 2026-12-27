@@ -54,3 +54,13 @@ One JSON file for each song, so the desk can play it again with its own instrume
 | `sure` | 1 (a guess) to 5 (certain). Honest guesses are useful, false certainty isn't |
 
 Check them: `tools/sheet.py /path/to/sheets/*.json`
+
+## Playing it again
+
+`sue-no-decks replay SHEET.json` says which sounds the desk would use, and `sue-no-decks replay SHEET.json FOLDER` plays the song with them.
+
+- `score` is a MIDI file with a line for each instrument, or the one that `sue-no-decks-ear SONG FOLDER --model FILE` writes. Its lines are given to the instruments by name (Drums, Bass, Guitar, Piano, Synth, Other..) and, where several share one, by the `parts` they play in. A lead takes the high notes.
+- With `stems` the new tracks get the loudness of the old ones, and the voice is laid over them unchanged.
+- A guitar that is rough and was recorded without an amplifier gets one. Guitars that play chords are played twice, left and right.
+- Only sounds whose licence is known are used, and nothing of the song is changed.
+- Playing it again changes the sound, not who wrote it. Keep `origin` true.

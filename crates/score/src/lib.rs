@@ -8,7 +8,7 @@ mod tab;
 mod xml;
 
 pub use gp5::gp5;
-pub use midi::midi;
+pub use midi::{Track, midi, read as read_midi};
 pub use tab::Tuning;
 pub use xml::musicxml;
 
