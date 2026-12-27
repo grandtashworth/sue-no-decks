@@ -34,6 +34,13 @@ def check(s):
         if len(i.get("describe", "")) < 20:
             bad.append(f"{n}: describe it in a sentence or two")
         bad += [f"{n}: there is no part {p}" for p in i.get("parts") or [] if p not in parts]
+        stems = {k.lower() for k in s.get("stems") or {}}
+        bad += [f"{n}: track {t} isn't one of the stems" for t in i.get("tracks") or [] if stems and str(t).lower() not in stems and str(t).lower() != "piano"]
+    for k in s.get("keep") or []:
+        if str(k.get("track", "")).lower() not in {x.lower() for x in s.get("stems") or {}}:
+            bad.append(f"keep: there is no stem {k.get('track')}")
+        if not (isinstance(k.get("from"), (int, float)) and isinstance(k.get("to"), (int, float)) and 0 <= k["from"] < k["to"]):
+            bad.append(f"keep: {k.get('track')} needs from and to in seconds")
     return bad
 
 

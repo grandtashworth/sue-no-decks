@@ -39,6 +39,33 @@ fn peaks(x: &[f32], over: f32) -> Vec<(usize, f32)> {
     out
 }
 
+/// How much louder a band gets at each moment, in dB: the most in the next 30 ms against the least
+/// in the 60 before.
+fn rises(sound: &[f32], bands: &[(f32, f32)]) -> Vec<Vec<f32>> {
+    const SIZE: usize = 1024;
+    let fft = rustfft::FftPlanner::new().plan_fft_forward(SIZE);
+    let mut level = vec![Vec::new(); bands.len()];
+    let mut buf = vec![rustfft::num_complex::Complex::default(); SIZE];
+    for t in 0..sound.len() / HOP + 1 {
+        for (i, b) in buf.iter_mut().enumerate() {
+            let v = (t * HOP + i).checked_sub(SIZE / 2).and_then(|i| sound.get(i)).copied().unwrap_or(0.0);
+            *b = rustfft::num_complex::Complex::new(v * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).cos()), 0.0);
+        }
+        fft.process(&mut buf);
+        for (l, (lo, hi)) in level.iter_mut().zip(bands) {
+            let bin = |hz: f32| (hz * SIZE as f32 / RATE as f32) as usize;
+            l.push(10.0 * (buf[bin(*lo)..=bin(*hi)].iter().map(|c| c.norm_sqr()).sum::<f32>() + 1e-7).log10());
+        }
+    }
+    let rise = |l: &Vec<f32>| {
+        let n = l.len();
+        let most = |t: usize| l[t..(t + 4).min(n)].iter().copied().fold(f32::MIN, f32::max);
+        let least = |t: usize| l[t.saturating_sub(6)..t.max(1)].iter().copied().fold(f32::MAX, f32::min);
+        (0..n).map(|t| most(t) - least(t)).collect()
+    };
+    level.iter().map(rise).collect()
+}
+
 pub fn hits(sound: &[f32]) -> Vec<Note> {
     let b = jumps(sound, RATE, 1024, HOP, &[(30.0, 110.0), (170.0, 500.0), (1500.0, 5000.0), (8000.0, 16_000.0)], 0.5);
     let body: Vec<f32> = b[1].iter().zip(&b[2]).map(|(a, c)| (a * c).sqrt()).collect();
@@ -49,10 +76,14 @@ pub fn hits(sound: &[f32]) -> Vec<Note> {
             Note { start, end: start + 0.1, pitch, loud }
         }));
     };
-    let kicks = peaks(&b[0], 0.5);
+    let up = rises(sound, &[(30.0, 120.0), (1200.0, 7500.0), (7000.0, 16_000.0)]);
+    // A deep drum wobbles as it dies. That is no new hit: a stick or a beater also clicks.
+    let mut kicks = peaks(&b[0], 0.5);
+    kicks.retain(|k| up[0][k.0] > 18.0 || up[0][k.0] > 9.0 && up[1][k.0] > 3.0);
     // A hard kick reaches the middle too. It is only a snare if the noise is there as well.
     let snares: Vec<_> = peaks(&body, 0.45).into_iter().filter(|s| !kicks.iter().any(|k| k.0.abs_diff(s.0) < 3 && s.1 < 0.8 * k.1)).collect();
-    let hats: Vec<_> = peaks(&b[3], 0.25).into_iter().filter(|h| !snares.iter().any(|s| s.0.abs_diff(h.0) < 3 && h.1 < 0.6)).collect();
+    let hats: Vec<_> =
+        peaks(&b[3], 0.25).into_iter().filter(|h| up[2][h.0] > 9.0 && !snares.iter().any(|s| s.0.abs_diff(h.0) < 3 && h.1 < 0.6)).collect();
     add(kicks, KICK);
     add(snares, SNARE);
     add(hats, HAT);

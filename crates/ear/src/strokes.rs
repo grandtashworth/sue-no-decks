@@ -67,6 +67,23 @@ impl Keys {
     }
 }
 
+/// Where a note struck at `t` has faded by 18 dB, or the next one begins. A muted note and one that
+/// rings are the same until then, and it is most of what makes them sound right.
+fn fade(sound: &[f32], rate: u32, t: f32, next: f32) -> f32 {
+    let step = rate as usize * 3 / 100;
+    let from = (t * rate as f32) as usize;
+    let to = ((next * rate as f32) as usize).min(sound.len());
+    let mut top = 0f32;
+    for (i, c) in sound.get(from..to).unwrap_or(&[]).chunks(step).enumerate() {
+        let level = c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32;
+        top = top.max(level);
+        if level < top * 0.0158 {
+            return (t + i as f32 * 0.03).max(t + 0.05).min(next);
+        }
+    }
+    next
+}
+
 /// Put the strokes into what the network heard.
 pub fn strike(notes: Vec<Note>, sound: &[f32], rate: u32, kind: Kind) -> Vec<Note> {
     let bass = kind == Kind::Bass;
@@ -89,7 +106,7 @@ pub fn strike(notes: Vec<Note>, sound: &[f32], rate: u32, kind: Kind) -> Vec<Not
         let when = (t + 0.05).min((t + next) * 0.5);
         let on: Vec<usize> = (0..notes.len()).filter(|i| notes[*i].start <= when && notes[*i].end > when).collect();
         on.iter().for_each(|i| used[*i] = true);
-        let until = on.iter().map(|i| notes[*i].end).fold(t + 0.12, f32::max).min(next);
+        let until = fade(sound, rate, t, next);
         let loud = on.iter().map(|i| notes[*i].loud).fold(0f32, f32::max);
         if !bass && !on.is_empty() {
             out.extend(on.iter().map(|i| Note { start: t, end: notes[*i].end.min(next).max(t + 0.05), ..notes[*i] }));
@@ -100,10 +117,6 @@ pub fn strike(notes: Vec<Note>, sound: &[f32], rate: u32, kind: Kind) -> Vec<Not
         let pitch = keys.low + best as u8;
         let loud = if loud > 0.0 { loud } else { 0.6 };
         out.push(Note { start: t, end: until, pitch, loud });
-        if !bass {
-            // A loud guitar alone in the low is playing fifths.
-            out.push(Note { start: t, end: until, pitch: pitch + 7, loud });
-        }
     }
     // Soft notes without a stroke stay as they were heard.
     out.extend(notes.iter().zip(&used).filter(|(n, u)| !**u && !at.iter().any(|t| (t - n.start).abs() < 0.05)).map(|(n, _)| *n));

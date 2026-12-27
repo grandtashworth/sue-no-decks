@@ -50,8 +50,11 @@ One JSON file for each song, so the desk can play it again with its own instrume
 | `sound` | each from 1 (least) to 5 (most), decimals allowed: how bright, how long it rings, how rough |
 | `describe` | what it is, how it is played, what it does in the song, what comes before it in the chain: amplifier, echo, room |
 | `parts` | where it plays. Leave it out if it plays all the way |
+| `tracks` | the stems it is on, such as `["guitar", "other"]`. It then gets notes only from those lines of the score, and only in its own `parts`. The first one sets its loudness. Where two play at once, the first in the list of instruments gets the note |
 | `loud` | 1 (barely there) to 5 (in front) |
 | `sure` | 1 (a guess) to 5 (certain). Honest guesses are useful, false certainty isn't |
+
+A stretch of a stem that must stay as it is, such as humming that ended up on the guitar track, goes beside `instruments`: `"keep": [{ "track": "guitar", "from": 94, "to": 102 }]`. It is laid over the new tracks unchanged.
 
 Check them: `tools/sheet.py /path/to/sheets/*.json`
 
@@ -62,6 +65,8 @@ Check them: `tools/sheet.py /path/to/sheets/*.json`
 - `score` is a MIDI file with a line for each instrument, or the one that `sue-no-decks-ear SONG FOLDER --model FILE` writes. Its lines are given to the instruments by name (Drums, Bass, Guitar, Piano, Synth, Other..) and, where several share one, by the `parts` they play in. A lead takes the high notes.
 - With `stems` the new tracks get the loudness of the old ones, and the voice is laid over them unchanged.
 - A guitar that is rough and was recorded without an amplifier gets one. Guitars that play chords are played twice, left and right.
+- What an instrument is called counts for more than how it is described. "Trumpet" gets a trumpet, "orchestra bass drum" one from an orchestra.
+- The score tells only a few drums apart. If the one it names isn't playing in that part, the nearest one that is gets the note: a crash for a hat, a clap for a snare.
 - `music` counts for the drums: real kits for METAL, machines for TECHNO.
 - A line written an octave from where it sounds is moved, if there is a stem to compare it with.
 - `sue-no-decks-ear SONG FOLDER --model FILE --again` writes the notes of a song that is already split once more, without the slow half.

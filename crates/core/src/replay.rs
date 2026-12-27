@@ -21,6 +21,16 @@ pub struct Sheet {
     #[serde(default)]
     pub parts: Vec<Section>,
     pub instruments: Vec<Player>,
+    /// Stretches of the song's own tracks that stay as they are.
+    #[serde(default)]
+    pub keep: Vec<Keep>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Keep {
+    pub track: String,
+    pub from: f32,
+    pub to: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -39,6 +49,9 @@ pub struct Player {
     pub describe: String,
     #[serde(default)]
     pub parts: Vec<String>,
+    /// The tracks it is on, by the names they have in `stems` and in the score.
+    #[serde(default)]
+    pub tracks: Vec<String>,
     #[serde(default = "middle")]
     pub loud: f32,
 }
@@ -65,7 +78,7 @@ struct Row {
 const TUNED: [&str; 8] = ["bass", "guitar", "keys", "organ", "pads", "synth", "strings", "wind"];
 
 /// Words in a description, and what the packs call the same thing.
-const SAME: [(&[&str], &[&str]); 21] = [
+const SAME: [(&[&str], &[&str]); 22] = [
     (&["distort", "overdriv", "fuzz", "dirty"], &["distort", "/dist"]),
     (&["clean"], &["clean", "jazz"]),
     (&["muted", "choked", "chug", "staccato"], &["/stac", "mute", " stac", " short"]),
@@ -86,6 +99,7 @@ const SAME: [(&[&str], &[&str]); 21] = [
     (&["music-box", "bells", "glockenspiel"], &["glock", "vibraphone"]),
     (&["violin", "fiddle"], &["violin"]),
     (&["cello"], &["cello"]),
+    (&["orchestra"], &["chamber orchestra", "versilian"]),
     (&["saxophone", "sax", "flute", "clarinet", "oboe"], &["saxophone", "flute", "clarinet", "oboe"]),
 ];
 
@@ -183,9 +197,15 @@ fn nearest<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<
             let mean = |k: usize| at.iter().map(|a| a[k]).sum::<f32>() / at.len() as f32;
             let mut off: f32 = (0..3).map(|k| (mean(k) - want[k]).powi(2)).sum();
             off -= 0.25 * SAME.iter().filter(|(ours, theirs)| heard(ours) && theirs.iter().any(|t| low.contains(t))).count() as f32;
+            // What it is called says more than how it is described.
+            let called = p.name.to_lowercase();
+            off -= 0.5
+                * SAME.iter().filter(|(ours, theirs)| ours.iter().any(|o| called.contains(o)) && theirs.iter().any(|t| low.contains(t))).count()
+                    as f32;
             // The drums that suit the music: real ones for metal, machines for techno.
             let kits = RECIPES.iter().find(|r| r.name == music).map_or("", |r| r.like);
-            off -= if p.role == "drums" && kits.split('|').any(|k| !k.is_empty() && low.contains(k)) { 0.4 } else { 0.0 };
+            let band = !heard(&["orchestra"]);
+            off -= if p.role == "drums" && band && kits.split('|').any(|k| !k.is_empty() && low.contains(k)) { 0.4 } else { 0.0 };
             // A bass guitar isn't a double bass.
             let wood = ["contrabass", "double bass", "meatbass", "/ergo/", "arco"].iter().any(|w| low.contains(w));
             off += if p.kind == "bass" && wood && !heard(&["upright", "contrabass", "double", "bow", "standup"]) { 0.5 } else { 0.0 };
@@ -240,32 +260,49 @@ fn fits(line: &str, kind: &str) -> bool {
     }
 }
 
+/// Whether an instrument is on a line of the score or a track of the song.
+fn on(p: &Player, line: &str) -> bool {
+    if p.tracks.is_empty() { !voice(line) && fits(line, &p.kind) } else { p.tracks.iter().any(|t| t.eq_ignore_ascii_case(line)) }
+}
+
 /// Which player gets each note. A note is played once, by somebody who is playing at that moment.
 fn share(sheet: &Sheet, tracks: &[Track]) -> Vec<Vec<Note>> {
-    let mut out = vec![Vec::new(); sheet.instruments.len()];
-    let plays = |p: &Player, t: f32| p.parts.is_empty() || sheet.parts.iter().any(|s| p.parts.contains(&s.name) && s.from <= t && t < s.to);
-    for t in tracks.iter().filter(|t| t.drums || !voice(&t.name)) {
+    let who = &sheet.instruments;
+    let mut out = vec![Vec::new(); who.len()];
+    let plays = |i: usize, t: f32| {
+        let p = &who[i].parts;
+        p.is_empty() || sheet.parts.iter().any(|s| p.contains(&s.name) && s.from <= t && t < s.to)
+    };
+    for t in tracks {
         for n in &t.notes {
-            let who = |kind: &str, drums: bool| -> Vec<usize> {
-                let ok = |p: &Player| if drums { p.role == "drums" && p.kind == kind } else { p.role != "drums" && fits(&t.name, &p.kind) };
-                (0..out.len()).filter(|i| ok(&sheet.instruments[*i])).collect()
-            };
-            let mut all = if t.drums { who(drum(n.pitch), true) } else { who("", false) };
-            if all.is_empty() && t.drums {
-                // Whoever has something close: an open hat on the hat, a ride on the crash.
-                let near = match drum(n.pitch) {
-                    "open-hat" => "hat",
-                    "hat" => "open-hat",
-                    "ride" => "crash",
-                    "clap" => "snare",
-                    _ => continue,
+            let of = |ok: &dyn Fn(&Player) -> bool| (0..who.len()).filter(|i| ok(&who[*i])).collect::<Vec<_>>();
+            let now = |l: Vec<usize>| l.into_iter().filter(|i| plays(*i, n.start)).collect::<Vec<_>>();
+            let from = if t.drums {
+                let named = drum(n.pitch);
+                let own = of(&|p| p.role == "drums" && p.kind == named);
+                // The score only tells a few drums apart. If that one isn't playing here, what was
+                // heard is whatever does: a ride for a hat, a clap or a tick for a snare.
+                let near: &[&str] = match named {
+                    "hat" | "open-hat" | "ride" | "crash" => &["hat", "open-hat", "ride", "crash", "percussion"],
+                    "snare" | "clap" => &["snare", "clap", "percussion", "tom"],
+                    "tom" => &["tom"],
+                    _ => &[],
                 };
-                all = who(near, true);
-            }
-            let now: Vec<usize> = all.iter().copied().filter(|i| plays(&sheet.instruments[*i], n.start)).collect();
-            let from = if now.is_empty() { &all } else { &now };
+                let mut l = now(own.clone());
+                for k in near {
+                    if l.is_empty() {
+                        l = now(of(&|p| p.role == "drums" && p.kind == *k));
+                    }
+                }
+                if l.is_empty() { own } else { l }
+            } else {
+                let all = of(&|p| p.role != "drums" && p.role != "voice" && on(p, &t.name));
+                let l = now(all.clone());
+                // Where the sheet says who is on a track, a note at another time leaked in.
+                if l.is_empty() { all.into_iter().filter(|i| who[*i].tracks.is_empty()).collect() } else { l }
+            };
             // A lead takes the high notes, and the chords the rest.
-            let lead = |i: &&usize| sheet.instruments[**i].role == "lead";
+            let lead = |i: &&usize| who[**i].role == "lead";
             let one = if n.pitch >= 64 { from.iter().find(lead) } else { from.iter().find(|i| !lead(i)) };
             if let Some(i) = one.or(from.first()) {
                 out[*i].push(*n);
@@ -390,6 +427,9 @@ fn octave(notes: &[Note], was: &Clip) -> i32 {
 
 /// The song's own track that this instrument is in. One called just what it is comes first.
 fn stem<'a>(sheet: &'a Sheet, p: &Player) -> Option<&'a String> {
+    if let Some(t) = p.tracks.iter().find_map(|t| sheet.stems.keys().find(|k| k.eq_ignore_ascii_case(t))) {
+        return Some(t);
+    }
     let fit = |k: &&String| if p.role == "drums" { k.to_lowercase().contains("drum") } else { !voice(k) && fits(k, &p.kind) };
     let other = |k: &String| k.to_lowercase().contains("other");
     sheet.stems.keys().filter(fit).min_by_key(|k| other(k))
@@ -433,8 +473,9 @@ pub fn play(sheet: &Sheet, root: &Path, sound: bool, mut done: impl FnMut(&str))
     let mut tracks = tracks;
     if sound {
         for t in tracks.iter_mut().filter(|t| !t.drums && !voice(&t.name)) {
-            let Some(p) = sheet.instruments.iter().find(|p| p.role != "drums" && fits(&t.name, &p.kind)) else { continue };
-            let Some(s) = stem(sheet, p) else { continue };
+            let same = sheet.stems.keys().find(|k| k.eq_ignore_ascii_case(&t.name));
+            let guess = || sheet.instruments.iter().find(|p| p.role != "drums" && on(p, &t.name)).and_then(|p| stem(sheet, p));
+            let Some(s) = same.or_else(guess) else { continue };
             let by = octave(&t.notes, &Clip::load(&sheet.stems[s])?);
             if by != 0 {
                 done(&format!("{} is written an octave too {}", t.name, if by < 0 { "high" } else { "low" }));
@@ -523,6 +564,19 @@ pub fn play(sheet: &Sheet, root: &Path, sound: bool, mut done: impl FnMut(&str))
         for (name, file) in sheet.stems.iter().filter(|s| voice(s.0)) {
             out.voices.push((name.clone(), Clip::load(file)?));
         }
+        for k in &sheet.keep {
+            let file = (sheet.stems.iter().find(|s| s.0.eq_ignore_ascii_case(&k.track)))
+                .ok_or_else(|| Fault::deck(format!("The sheet keeps a stretch of \"{}\", but there is no such stem", k.track)))?;
+            let mut c = Clip::load(file.1)?;
+            let at = |t: f32| ((t.max(0.0) * RATE as f32) as usize).min(c.frames.len());
+            let (from, to) = (at(k.from), at(k.to).max(at(k.from)));
+            let soft = RATE as usize / 50;
+            for (i, f) in c.frames.iter_mut().enumerate() {
+                let g = if i < from || i >= to { 0.0 } else { ((i - from).min(to - i) as f32 / soft as f32).min(1.0) };
+                *f = [f[0] * g, f[1] * g];
+            }
+            out.voices.push((format!("{} kept from {:.0}", k.track, k.from), c));
+        }
     }
     out.credits = credits.into_iter().collect();
     Ok(out)
@@ -554,6 +608,7 @@ mod tests {
             sound: Feel { bright: 3.0, rings: 3.0, rough: 3.0 },
             describe: describe.into(),
             parts: parts.iter().map(|p| (*p).into()).collect(),
+            tracks: Vec::new(),
             loud: 3.0,
         }
     }
@@ -607,6 +662,7 @@ mod tests {
                 player("bass drum", "kick", "drums", "A plain thump", &[]),
                 player("trumpet", "wind", "lead", "There is none on the shelf", &[]),
             ],
+            keep: Vec::new(),
         };
         let r = play(&sheet, &root, true, |_| ()).unwrap();
         let count: Vec<usize> = r.players.iter().map(|p| p.notes).collect();
@@ -624,5 +680,29 @@ mod tests {
         let ups = some.windows(2).filter(|w| w[0][0] <= 0.0 && w[1][0] > 0.0).count() as f32 / 0.3;
         assert!((ups - 123.5).abs() < 5.0, "{ups} Hz");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_note_goes_to_whoever_is_on_that_track_then() {
+        let section = |name: &str, from, to| Section { name: name.into(), from, to };
+        let mut organ = player("soft organ", "organ", "chords", "", &["QUIET"]);
+        organ.tracks = vec!["guitar".into()];
+        let mut loud = player("guitars", "guitar", "chords", "", &["LOUD"]);
+        loud.tracks = vec!["guitar".into(), "other".into()];
+        let sheet = Sheet {
+            title: String::new(),
+            music: String::new(),
+            stems: BTreeMap::new(),
+            score: None,
+            parts: vec![section("LOUD", 0.0, 10.0), section("QUIET", 10.0, 20.0), section("END", 20.0, 30.0)],
+            instruments: vec![loud, organ, player("clap", "clap", "drums", "", &["QUIET"]), player("snare", "snare", "drums", "", &["LOUD"])],
+            keep: Vec::new(),
+        };
+        let note = |start: f32, pitch: u8| Note { start, end: start + 0.5, pitch, loud: 0.8 };
+        let line = |name: &str, drums, notes| Track { name: name.into(), drums, notes };
+        let tracks =
+            [line("Guitar", false, vec![note(1.0, 50), note(11.0, 50), note(21.0, 50)]), line("Drums", true, vec![note(2.0, 38), note(12.0, 38)])];
+        let got: Vec<usize> = share(&sheet, &tracks).iter().map(Vec::len).collect();
+        assert_eq!(got, [1, 1, 1, 1], "the last guitar note is a leak, and the second snare is the clap");
     }
 }

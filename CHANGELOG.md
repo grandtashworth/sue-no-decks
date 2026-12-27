@@ -4,6 +4,25 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
+The right instrument plays the right notes.
+
+### Added
+
+- Song sheets can say which tracks an instrument is on (`tracks`), and keep a stretch of any track as it was (`keep`).
+
+### Changed
+
+- `sue-no-decks replay` listens to what an instrument is called: a trumpet is played by a trumpet and not by a synth brass, and an orchestra's bass drum isn't swapped for a rock kick.
+- Claps, ticks and cymbals get the notes the score wrote down as a snare or a hi-hat, in the parts where they play.
+- `sue-no-decks-ear` takes the wobble of a deep drum for a new hit less often. On a loud metal song it writes 366 kicks instead of 564, and finds nearly as many of the real ones.
+- Fast guitar and bass notes end where the sound fades, and guitar strokes no longer get a fifth that may not be there.
+
+### Fixed
+
+- `sue-no-decks-ear` could stop with an error when a note fell just before the last bar line.
+
 ## [0.10.0] - 2026-12-27
 
 Play a whole song again, with an orchestra on call.

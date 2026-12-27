@@ -180,7 +180,7 @@ impl Song {
         let (key, minor) = self.key();
         let bar = steps * BAR;
         let last = self.parts.iter().flat_map(|p| &p.notes).map(|n| self.beat(n.start)).fold(0.0, f32::max);
-        let bars = (last * steps as f32) as usize / bar + 1;
+        let bars = (last * steps as f32).round() as usize / bar + 1;
         let staves = self.parts.iter().filter(|p| !p.notes.is_empty()).map(|p| self.staff(p, steps, bars)).collect();
         Score { song: self, tempo: self.tempo(), steps, key, minor, staves }
     }
@@ -195,7 +195,7 @@ impl Song {
             .filter_map(|n| {
                 let at = (self.beat(n.start) * steps as f32).round().max(0.0) as usize;
                 let end = (self.beat(n.end) * steps as f32).round() as usize;
-                (at < all).then_some((at, end.clamp(at + 1, all), n))
+                (at < all).then(|| (at, end.clamp(at + 1, all), n))
             })
             .collect();
         notes.sort_by_key(|n| (n.0, n.2.pitch));
@@ -318,6 +318,15 @@ pub(crate) mod tests {
                 part("Drums", Kind::Drums, (0..8).flat_map(|i| [n(i as f32, 0.1, if i % 2 == 0 { 36 } else { 38 }), n(i as f32, 0.1, 42)]).collect()),
             ],
         }
+    }
+
+    #[test]
+    fn a_note_a_hair_before_the_last_bar_line_is_kept() {
+        let mut song = song();
+        song.parts.truncate(1);
+        song.parts[0].notes.push(Note { start: 1.0 + 7.99 * 0.5, end: 5.2, pitch: 50, loud: 0.8 });
+        let score = song.write();
+        assert_eq!(score.staves[0].bars.len(), 3);
     }
 
     #[test]
