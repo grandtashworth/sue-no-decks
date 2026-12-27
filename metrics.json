@@ -1,0 +1,19 @@
+{
+  "project": "sue-no-decks",
+  "what_it_is_for": "People make songs with Suno, and on their own computer, at one desk",
+  "ask": {"here": ["python3", "tools/metrics.py"], "for_a_person": ["--say"], "takes_seconds": 3, "worth_asking_every_minutes": 360, "from_afar": null},
+  "metrics": {
+    "visits.visits": {"means": "Views of the GitHub page in 14 days", "from": "GitHub", "good": "up", "works": true},
+    "visits.people": {"means": "How many people that was", "from": "GitHub", "good": "up", "works": true},
+    "use.downloads": {"means": "Downloads of every version, our own included. The number to watch", "from": "GitHub", "good": "up", "works": true},
+    "use.newest": {"means": "Downloads of the newest version", "from": "GitHub", "good": "up", "works": true},
+    "use.stars": {"means": "Stars", "from": "GitHub", "good": "up", "works": true},
+    "errors.open": {"means": "Open issues and pull requests", "from": "GitHub", "good": "down", "tell_somebody_at": 1, "works": true},
+    "checks.fine": {"means": "How many of the last builds passed", "from": "GitHub", "good": "up", "works": true},
+    "checks.of": {"means": "Out of how many", "from": "GitHub", "good": null, "works": true},
+    "sounds.all": {"means": "Sounds in the catalogue", "from": "this computer", "good": "up", "works": true},
+    "sounds.free": {"means": "Those with a known licence", "from": "this computer", "good": "up", "works": true},
+    "running.open": {"means": "Copies of the desk open", "from": "this computer", "good": null, "works": true}
+  },
+  "never_counted": "Anything about the people who use the desk: it reports nothing to anybody"
+}

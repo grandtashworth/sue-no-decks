@@ -30,7 +30,7 @@ section = "sound"
 extended-description = "A one-window audio desk for Suno: slice, splice, record and shape sound locally, then send it. Unofficial, and not connected with Suno."
 # The window libraries are opened while running, so no tool can find them in the binary.
 depends = ["$auto", "libx11-6", "libx11-xcb1", "libxcb1", "libxcursor1", "libxi6", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0"]
-recommends = ["pulseaudio-utils", "zenity | kdialog", "xdg-utils"]
+recommends = ["fluid-soundfont-gm", "pulseaudio-utils", "zenity | kdialog", "xdg-utils"]
 assets = [
     ["target/release/sue-no-decks", "usr/bin/", "755"],
     ["target/release/sue-no-decks-ear", "usr/bin/", "755"],

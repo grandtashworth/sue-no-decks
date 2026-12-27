@@ -4,7 +4,7 @@ use crate::audio::{Clip, RATE};
 use crate::band::{Band, Luck};
 use crate::kit::{KIT, frames};
 use crate::shelf::{self, Shelf};
-use crate::{Fault, beat, files, kit, recipe};
+use crate::{Fault, beat, files, kit, real, recipe};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -183,8 +183,9 @@ impl Song {
             .filter(|h| (&h.0.music, h.0.weird, h.0.seed) == (&self.music, self.weird, self.seed) || (h.0.music.is_empty() && self.music.is_empty()));
         let made = |i: usize| same.and_then(|h| h.1.get(&i)).cloned();
         // Looked through again each time, so a pack that was just put there is found.
-        let band =
-            recipe::named(&self.music).filter(|_| same.is_none()).map(|r| Band::new(r, self.weird.min(3), self.seed, &Shelf::read(&shelf::folder())));
+        let band = recipe::named(&self.music)
+            .filter(|_| same.is_none())
+            .map(|r| Band::new(r, self.weird.min(3), self.seed, &Shelf::read(&shelf::folder()), real::font()));
         let play = |i: usize| band.as_ref().map_or_else(|| kit::make(i, self.bpm), |b| b.make(i, self.bpm));
         let mut out: Sounds = (0..KIT.len()).map(|i| (i, made(i).unwrap_or_else(|| Arc::new(play(i))))).collect();
         let mut faults = Vec::new();

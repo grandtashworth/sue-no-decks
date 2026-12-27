@@ -2,6 +2,7 @@
 //! they loop without a seam because every tail runs on into the start.
 
 use crate::audio::{Clip, Frame, RATE};
+use crate::real::Note;
 use std::f32::consts::TAU;
 
 /// Name, lane and length in beats.
@@ -16,12 +17,20 @@ pub(crate) struct Tape {
     pub f: Vec<Frame>,
     /// Frames in a beat.
     pub beat: f32,
+    /// Notes for a recorded instrument, if there is one to play them.
+    pub notes: Option<Vec<Note>>,
     noise: u32,
 }
 
 impl Tape {
     pub(crate) fn new(beats: f32, bpm: f32, noise: u32) -> Tape {
-        Tape { f: vec![[0.0; 2]; frames(beats, bpm)], beat: 60.0 / bpm * RATE as f32, noise }
+        Tape { f: vec![[0.0; 2]; frames(beats, bpm)], beat: 60.0 / bpm * RATE as f32, notes: None, noise }
+    }
+
+    /// Whether a recorded instrument takes this note. If not, it has to be made here.
+    pub(crate) fn real(&mut self, beat: f32, beats: f32, note: f32, loud: f32) -> bool {
+        let (at, long) = ((beat * self.beat) as usize, (beats * self.beat) as usize);
+        self.notes.as_mut().map(|n| n.push(Note { at, long, key: note.round() as i32, loud })).is_some()
     }
 
     /// Put a recording in, at its own pitch or another.

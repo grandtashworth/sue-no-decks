@@ -21,7 +21,7 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   recipe.rs (what each kind of music does, measured), band.rs (plays it), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
+crates/core   recipe.rs (what each kind of music does, measured), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
 crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML. No audio, no window
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
@@ -30,6 +30,8 @@ crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs,
               guide.rs (STEP BY STEP), guide_desk.rs (what that looks like),
               bench.rs (building a song from pads), bench_desk.rs (what that looks like),
               paint.rs, editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
+sounds/       the packs, sorted. Only its README is in git (tools/sounds.py fills it)
+tools/        sounds.py (sort packs, write the catalogue), metrics.py (numbers about the project)
 plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
 ```
 

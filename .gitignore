@@ -4,3 +4,6 @@ CLAUDE.local.md
 .claude/settings.local.json
 .sue-no-decks.toml
 /takes
+# Packs of sounds are big, and not all of them may be shared.
+/sounds/*
+!/sounds/README.md

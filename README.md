@@ -67,6 +67,10 @@ Suno has no fixed list of words or directions, and treats them as hints. The tip
 
 **Kinds of music.** Pick one of 17 above the pads and the eight sounds play it. For twelve of them the speeds, the beats, the bass and the chords were measured: averages over more than 2,000 songs written out as tab, so a snare lands where punk puts it and a hi-hat swings where jazz does. The rest are by the book. HOW WEIRD goes from how people play it to things falling over.
 
+**Recorded instruments.** Bass, chords and lead are played on real recordings from [FluidR3](https://packages.debian.org/stable/fluid-soundfont-gm), a free set under the MIT licence: `sudo apt install fluid-soundfont-gm`. A `.sf2` file of your own in the folder below is used instead. With neither, the desk makes the sounds itself.
+
+**A library of sounds.** [`sounds/`](sounds/README.md) keeps every pack sorted by what it is and whose it is: drop a pack in the inbox and run `tools/sounds.py inbox --execute`.
+
 **Your own drums.** Put packs of drum sounds in `~/.local/share/sue-no-decks/sounds`, or links to them (WAV, FLAC, AIFF). They are sorted by their names, and every kind of music picks a kit that suits it. Check what a pack's licence allows before you publish a song with it.
 
 You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z` takes back, and SAVE SONG AS makes a WAV, MP3 or FLAC. The sounds the desk makes itself are in A minor or A major, so SURPRISE ME puts only its drums under your own pieces.
@@ -137,7 +141,7 @@ flowchart LR
 | Crate | Job | Built on |
 |---|---|---|
 | `deck` | the window, every pixel drawn on the processor | winit, softbuffer, tiny-skia, fontdue, cpal |
-| `core` | audio, projects, prices, ledger. No window, no network | symphonia, hound, serde |
+| `core` | audio, projects, prices, ledger. No window, no network | symphonia, hound, rustysynth, serde |
 | `suno` | Suno's MCP server, OAuth sign-in with PKCE | ureq |
 | `link` | the MCP server Claude Code talks to | serde_json |
 | `ear` | HTDemucs and Basic Pitch, in a process of its own | ONNX Runtime |

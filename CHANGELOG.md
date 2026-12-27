@@ -4,6 +4,18 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
+### Added
+
+- Recorded instruments play the bass, the chords and the lead of every kind of music: guitars, pianos, organs, strings, brass, sax and more, with a cast that suits the music. They come from the free FluidR3 set (`fluid-soundfont-gm`), or from a `.sf2` file of your own in `~/.local/share/sue-no-decks/sounds`. Without either, the desk makes the sounds itself as before.
+- `sounds/`: one sorted folder for every pack, with an inbox, a half for packs whose licence is known and a half for the rest. `tools/sounds.py` copies a folder or an archive in, sorts it by what each sound is, skips what is there already, notes the licence and writes a catalogue. The sounds themselves stay out of git.
+- `tools/metrics.py`: what the project can say about itself, from GitHub's own counts. The desk reports nothing about anybody.
+
+### Changed
+
+- The desk takes the sorted folders' word for what a sound is, keeps the drums of one kit together in them, and reads flat chords (`Bflat major`).
+
 ## [0.7.0] - 2026-12-27
 
 SURPRISE ME knows its music.

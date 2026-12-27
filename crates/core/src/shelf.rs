@@ -42,6 +42,10 @@ fn strum(name: &str) -> Option<Kind> {
     let n = name.to_lowercase();
     let head = n.split('_').next()?.replace(' ', "");
     let (note, minor) = head.strip_suffix("minor").map(|n| (n, true)).or_else(|| head.strip_suffix("major").map(|n| (n, false)))?;
+    let note = [("dflat", "csharp"), ("eflat", "dsharp"), ("gflat", "fsharp"), ("aflat", "gsharp"), ("bflat", "asharp")]
+        .iter()
+        .find_map(|(flat, sharp)| (*flat == note).then_some(*sharp))
+        .unwrap_or(note);
     let i = ["c", "csharp", "d", "dsharp", "e", "f", "fsharp", "g", "gsharp", "a", "asharp", "b"].iter().position(|x| *x == note)?;
     Some(Kind::Strum(i as u8, minor))
 }
@@ -54,6 +58,25 @@ pub fn sort(path: &str) -> Option<Kind> {
     let stem = name.rsplit_once('.').map_or(name, |n| n.0);
     if let Some(k) = strum(stem) {
         return Some(k);
+    }
+    // tools/sounds.py has sorted these already: free/<pack>/<kind>/...
+    let mut down = path.split('/');
+    match down.next() {
+        Some("inbox") => return None,
+        Some("free" | "private") => {
+            return match down.nth(1)? {
+                "kick" => Some(Kind::Kick),
+                "snare" => Some(Kind::Snare),
+                "clap" => Some(Kind::Clap),
+                "hat" => Some(Kind::Hat),
+                "open-hat" => Some(Kind::Open),
+                "crash" => Some(Kind::Crash),
+                "tom" => Some(Kind::Tom),
+                "percussion" | "hits" => Some(Kind::Odd),
+                _ => None,
+            };
+        }
+        _ => {}
     }
     let low = path.to_lowercase();
     if stem.contains('+')
@@ -142,7 +165,6 @@ impl Shelf {
     /// a drum kit is mostly one kit.
     pub fn pick(&self, kind: Kind, like: &str, near: Option<&str>, luck: usize) -> Option<(&Sound, Clip)> {
         let all: Vec<&Sound> = self.0.iter().filter(|s| s.kind == kind).collect();
-        let pack = |t: &str| t.split('/').take(2).collect::<Vec<_>>().join("/");
         let close: Vec<_> = all.iter().copied().filter(|s| near.is_some_and(|n| pack(n) == pack(&s.tags))).collect();
         let suits: Vec<_> = all.iter().copied().filter(|s| like.split('|').any(|w| !w.is_empty() && s.tags.contains(w))).collect();
         let from = [close, suits, all].into_iter().find(|l| !l.is_empty())?;
@@ -151,6 +173,17 @@ impl Shelf {
             let s = from[(luck + i * 7) % from.len()];
             tidy(Clip::load(&s.path).ok()?, matches!(kind, Kind::Strum(..) | Kind::Crash)).map(|c| (s, c))
         })
+    }
+}
+
+/// The kit a sound belongs to. In a sorted pack the folder of its kind comes between the pack and
+/// the kit.
+fn pack(tags: &str) -> String {
+    let p: Vec<&str> = tags.split('/').collect();
+    match p[..] {
+        ["free" | "private", name, _, kit, _, ..] => format!("{name}/{kit}"),
+        ["free" | "private", name, ..] => name.to_string(),
+        _ => p[..p.len().min(2)].join("/"),
     }
 }
 
@@ -193,12 +226,23 @@ mod tests {
             ("H/x/86335__zgump__tom-0105.wav", Kind::Tom),
             ("H/Strums/Aminor_DOWN_00.flac", Kind::Strum(9, true)),
             ("H/Strums/Csharp major_UP_02.flac", Kind::Strum(1, false)),
+            ("free/Guitar Strums/chords/Bflat major_00.flac", Kind::Strum(10, false)),
+            ("free/BJA Pacific/open-hat/HH_09.aiff", Kind::Open),
+            ("private/Kits/kick/Drum Machines/909 Kit/x 01.wav", Kind::Kick),
         ] {
             assert_eq!(sort(p), Some(k), "{p}");
         }
-        for p in ["R/90 BPM/90_HH_TripGroove_04.wav", "R/One Shots/kick+HH_01.wav", "H/Eminor7b5_DOWN_00.flac", "A/Pads/Mod Pad 03.wav", "readme.txt"]
-        {
+        for p in [
+            "R/90 BPM/90_HH_TripGroove_04.wav",
+            "R/One Shots/kick+HH_01.wav",
+            "H/Eminor7b5_DOWN_00.flac",
+            "A/Pads/Mod Pad 03.wav",
+            "inbox/New/kick.wav",
+            "free/Rumpf Kit/loops/kick.flac",
+        ] {
             assert_eq!(sort(p), None, "{p}");
         }
+        assert_eq!(pack("private/kits/kick/drum machines/909 kit/x.wav"), pack("private/kits/hat/drum machines/909 kit/y.wav"));
+        assert_ne!(pack("private/kits/kick/drum machines/909 kit/x.wav"), pack("private/kits/hat/hats/y.wav"));
     }
 }

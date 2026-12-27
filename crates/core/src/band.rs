@@ -3,6 +3,7 @@
 
 use crate::audio::{Clip, RATE};
 use crate::kit::{KIT, Tape};
+use crate::real::{self, Font};
 use crate::recipe::{Comp, Recipe, Voice};
 use crate::shelf::{Kind, Shelf};
 use std::f32::consts::TAU;
@@ -43,6 +44,9 @@ pub struct Band {
     drums: [Drum; 6],
     odd: Vec<Clip>,
     strums: Vec<Drum>,
+    font: Option<Font>,
+    /// Which recorded instruments play the bass, the chords and the lead.
+    who: [i32; 3],
     /// Which sounds of the person's own are in it.
     pub used: Vec<String>,
 }
@@ -66,11 +70,55 @@ fn chord(minor: bool, step: u8, seventh: bool) -> Vec<f32> {
     c
 }
 
+/// Who plays what, by number in General MIDI. The strange voices get strange instruments.
+fn cast(r: &Recipe, chords: Voice, lead: Voice, l: &mut Luck) -> [i32; 3] {
+    let bass: &[i32] = match r.name {
+        "JAZZ" | "BLUES" | "FOLK" | "COUNTRY" => &[32],
+        "ROCK" | "METAL" | "PUNK" | "INDUSTRIAL" => &[34, 33],
+        "FUNK" => &[33, 36],
+        "POP" | "REGGAE" | "DARKWAVE" => &[33],
+        _ => &[38, 39],
+    };
+    let one = |v: Voice| -> &[i32] {
+        match v {
+            Voice::Drive => &[29, 30],
+            Voice::Pluck => match r.name {
+                "FOLK" | "COUNTRY" => &[25, 24, 105],
+                "HOUSE" | "DRUM AND BASS" => &[11, 80],
+                _ => &[27, 28],
+            },
+            Voice::Strum => &[25],
+            Voice::Keys => {
+                if matches!(r.name, "POP" | "HOUSE") {
+                    &[0, 1]
+                } else {
+                    &[4, 5]
+                }
+            }
+            Voice::Organ => &[16, 17, 18],
+            Voice::Pad => &[48, 50, 89],
+            Voice::Buzz => &[81, 87],
+            Voice::Bell => &[14, 9, 108, 12],
+        }
+    };
+    // A tune often goes to somebody who doesn't play the chords.
+    let solo: &[i32] = match r.name {
+        "JAZZ" => &[66, 56, 11, 26],
+        "BLUES" => &[29, 22, 26],
+        "FOLK" => &[73, 40, 25],
+        "REGGAE" | "FUNK" => &[56, 66, 16],
+        "COUNTRY" => &[25, 40, 22],
+        _ => &[],
+    };
+    let mut pick = |from: &[i32]| from[l.next(from.len())];
+    [pick(bass), pick(one(chords)), pick(if solo.is_empty() || lead != r.lead { one(lead) } else { solo })]
+}
+
 /// A at the bottom of a bass.
 const LOW: f32 = 33.0;
 
 impl Band {
-    pub fn new(r: &'static Recipe, weird: usize, seed: u32, shelf: &Shelf) -> Band {
+    pub fn new(r: &'static Recipe, weird: usize, seed: u32, shelf: &Shelf, font: Option<Font>) -> Band {
         let mut l = Luck::new(seed);
         let minor = l.next(100) < r.minor as usize;
         let mut turns: Vec<_> = r.turns.iter().filter(|t| t.0 == minor).collect();
@@ -114,7 +162,8 @@ impl Band {
         } else {
             vec![]
         };
-        Band { r, weird, seed, minor, turn, kick, snare, hat, bass, chords, lead, drums, odd, strums, used }
+        let who = cast(r, chords, lead, &mut l);
+        Band { font, who, r, weird, seed, minor, turn, kick, snare, hat, bass, chords, lead, drums, odd, strums, used }
     }
 
     pub fn key(&self) -> &'static str {
@@ -149,6 +198,9 @@ impl Band {
     }
 
     fn play(t: &mut Tape, v: Voice, beat: f32, beats: f32, note: f32, loud: f32, pan: f32) {
+        if t.real(beat, beats, note, (loud * 2.2).clamp(0.45, 0.95)) {
+            return;
+        }
         let hz = 440.0 * 2f32.powf((note - 69.0) / 12.0);
         let hold = beats * t.beat / RATE as f32;
         let gate = move |t: f32, up: f32, down: f32| (t / up).min(1.0) * ((hold + down - t) / down).clamp(0.0, 1.0);
@@ -188,9 +240,17 @@ impl Band {
         }
     }
 
+    fn low(t: &mut Tape, beat: f32, beats: f32, note: f32, loud: f32, bright: f32) {
+        if !t.real(beat, beats, note, loud * 2.0) {
+            t.string(beat, beats, note, loud, bright, 0.0);
+        }
+    }
+
     pub fn make(&self, i: usize, bpm: f32) -> Clip {
         let beats = KIT[i].2;
         let mut t = Tape::new(beats as f32, bpm, 7 + i as u32);
+        let font = self.font.as_ref().filter(|_| i > 3);
+        t.notes = font.map(|_| Vec::new());
         // Its own luck for each sound, so one doesn't depend on how the others were made.
         let mut l = Luck::new(self.seed ^ (i as u32 + 1).wrapping_mul(0x9E37_79B9));
         for bar in 0..beats / 4 {
@@ -215,18 +275,25 @@ impl Band {
                 4 => self.bass_bar(&mut t, bar, b, &mut l),
                 5 => (0..8).for_each(|k| {
                     let up = if l.next(5) == 0 { 12.0 } else { 0.0 };
-                    t.string(b + k as f32 / 2.0, 0.4, self.root(bar) + up, 0.36, if k % 2 == 0 { 0.9 } else { 0.5 }, 0.0);
+                    Self::low(&mut t, b + k as f32 / 2.0, 0.4, self.root(bar) + up, 0.36, if k % 2 == 0 { 0.9 } else { 0.5 });
                 }),
                 6 => self.chord_bar(&mut t, bar, b, &mut l),
                 _ => {}
             }
         }
+        if i == 7 {
+            self.tune(&mut t, &mut l);
+        }
+        // Real guitars are recorded through a real amplifier.
+        let real = match (font, t.notes.take()) {
+            (Some(f), Some(n)) if !n.is_empty() => real::play(f, self.who[i.saturating_sub(5)], &n, &mut t.f).is_some(),
+            _ => false,
+        };
         match i {
-            6 if self.chords == Voice::Drive => t.drive(5.0),
+            6 if self.chords == Voice::Drive && !real => t.drive(5.0),
             6 if matches!(self.chords, Voice::Organ | Voice::Keys | Voice::Pad) => t.echo(0.5, 0.18),
             7 => {
-                self.tune(&mut t, &mut l);
-                if self.lead == Voice::Drive {
+                if self.lead == Voice::Drive && !real {
                     t.drive(4.0);
                 }
                 t.echo(0.75, 0.3);
@@ -278,7 +345,7 @@ impl Band {
             // Walking: the chord, then a step below or above where it goes.
             let c = chord(self.minor, self.turn[bar % 4], true);
             let walk = [root, root + c[1 + l.next(2)], root + c[2 + l.next(2)], next + if l.next(2) == 0 { 1.0 } else { -1.0 }];
-            return walk.iter().enumerate().for_each(|(k, n)| t.string(b + k as f32, 0.9, *n, 0.42, 0.45, 0.0));
+            return walk.iter().enumerate().for_each(|(k, n)| Self::low(t, b + k as f32, 0.9, *n, 0.42, 0.45));
         }
         for (k, s) in self.bass.iter().enumerate() {
             let to = self.bass.get(k + 1).copied().unwrap_or(16);
@@ -288,14 +355,7 @@ impl Band {
                 1 => 12.0,
                 _ => 0.0,
             };
-            t.string(
-                b + self.step(*s),
-                long,
-                root + if *s == 0 { 0.0 } else { up },
-                0.42,
-                if self.r.chords == Voice::Drive { 0.9 } else { 0.6 },
-                0.0,
-            );
+            Self::low(t, b + self.step(*s), long, root + if *s == 0 { 0.0 } else { up }, 0.42, if self.r.chords == Voice::Drive { 0.9 } else { 0.6 });
         }
     }
 
@@ -371,7 +431,7 @@ mod tests {
         let bpm = 200.0;
         for (k, r) in RECIPES.iter().enumerate() {
             assert!(r.bpm.0 <= r.bpm.1 && r.bpm.1 <= r.bpm.2 && !r.turns.is_empty(), "{}", r.name);
-            let band = Band::new(r, weird, 40 + k as u32, &none);
+            let band = Band::new(r, weird, 40 + k as u32, &none, None);
             assert!(!band.kick.is_empty() && !band.hat.is_empty(), "{} has no beat", r.name);
             for (i, (name, _, beats)) in KIT.iter().enumerate() {
                 let c = band.make(i, bpm);
@@ -392,9 +452,29 @@ mod tests {
         plays(3);
     }
 
+    /// Only where the free instruments are installed. They are too big to keep with the tests.
+    #[test]
+    fn recorded_instruments_play_the_right_note() {
+        let Some(font) = real::font() else { return };
+        let notes = [real::Note { at: 0, long: RATE as usize, key: 69, loud: 0.8 }];
+        let mut out = vec![[0f32; 2]; RATE as usize * 2];
+        real::play(&font, 73, &notes, &mut out).unwrap();
+        // A flute on A: 440 turns a second.
+        let part: Vec<f32> = out[12_000..36_000].iter().map(|f| f[0]).collect();
+        let like = |hz: f32| {
+            let (s, c) = part.iter().enumerate().fold((0f32, 0f32), |(s, c), (i, v)| {
+                let (a, b) = (TAU * hz * i as f32 / RATE as f32).sin_cos();
+                (s + v * a, c + v * b)
+            });
+            s.hypot(c)
+        };
+        assert!(like(440.0) > 5.0 * like(415.3).max(like(466.2)), "{} {} {}", like(415.3), like(440.0), like(466.2));
+        assert!(out[RATE as usize + 40_000..].iter().all(|f| f[0].abs() < 0.05), "the note never ended");
+    }
+
     #[test]
     fn the_same_seed_is_the_same_song() {
-        let two = |seed| Band::new(&RECIPES[0], 1, seed, &Shelf::default()).make(0, 200.0).frames;
+        let two = |seed| Band::new(&RECIPES[0], 1, seed, &Shelf::default(), None).make(0, 200.0).frames;
         assert_eq!(two(9), two(9));
         assert_ne!(two(9), two(10));
     }
@@ -402,7 +482,8 @@ mod tests {
     #[test]
     fn a_groove_keeps_what_the_music_is_known_for() {
         let none = Shelf::default();
-        let share = |name: &str, f: fn(&Band) -> bool| (0..100).filter(|s| f(&Band::new(crate::recipe::named(name).unwrap(), 0, *s, &none))).count();
+        let share =
+            |name: &str, f: fn(&Band) -> bool| (0..100).filter(|s| f(&Band::new(crate::recipe::named(name).unwrap(), 0, *s, &none, None))).count();
         for r in ["ROCK", "POP", "FUNK", "HOUSE", "HIP HOP"] {
             assert!(share(r, |b| b.snare.contains(&4) && b.snare.contains(&12) && b.kick.contains(&0)) == 100, "{r}");
         }
@@ -432,7 +513,7 @@ mod tests {
             let t = std::time::Instant::now();
             let (sounds, _) = s.sounds(std::path::Path::new("/"), None);
             let took = t.elapsed();
-            let b = Band::new(r, weird, s.seed, &shelf);
+            let b = Band::new(r, weird, s.seed, &shelf, None);
             let loud = |c: &Clip| 20.0 * (c.frames.iter().map(|f| f[0] * f[0]).sum::<f32>() / c.frames.len() as f32).sqrt().max(1e-6).log10();
             let all: Vec<_> = (0..KIT.len()).map(|i| format!("{} {:.0}", KIT[i].0, loud(&sounds[&i]))).collect();
             let c = s.render(&sounds);
