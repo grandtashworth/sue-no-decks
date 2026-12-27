@@ -58,6 +58,9 @@ pub struct Sheet {
     /// The notes come from a script, in the octave they should have.
     #[serde(skip)]
     pub written: bool,
+    /// Dirty guitars get no amplifier of the desk's: one comes later.
+    #[serde(skip)]
+    pub bare: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -361,14 +364,19 @@ fn lines(song: &Song) -> Vec<Track> {
     song.parts.iter().map(|p| Track { name: p.name.clone(), drums: p.kind == decks_score::Kind::Drums, notes: p.notes.clone() }).collect()
 }
 
+/// Effects for `phrase`: none, and a guitar without its amplifier, to find pedals for.
+pub const NO_AMP: &str = "NO AMP";
+
 /// A short piece by itself, on what suits `music`, with the names of who made the sounds.
 pub fn phrase(song: &Song, root: &Path, music: &str, how: (&str, &str), turn: usize) -> Result<(Clip, Vec<String>), Fault> {
     // A voice's tune still has to be heard on something.
     let mut song = song.clone();
     song.parts.iter_mut().filter(|p| p.kind == decks_score::Kind::Voice).for_each(|p| p.kind = decks_score::Kind::Keys);
     let board = pedals::read(how.1).transpose()?;
-    let effects = if board.is_some() { "DRY" } else { how.1 };
-    let sheet = Sheet { style: how.0.into(), effects: effects.into(), grid: true, ..sheet(&song, BTreeMap::new(), music, turn) };
+    // A board has its own amplifier.
+    let bare = board.is_some() || how.1 == NO_AMP;
+    let effects = if bare { "DRY" } else { how.1 };
+    let sheet = Sheet { style: how.0.into(), effects: effects.into(), grid: true, bare, ..sheet(&song, BTreeMap::new(), music, turn) };
     let r = perform(&sheet, lines(&song), root, true, |_| {})?;
     if r.tracks.is_empty() {
         return Err(Fault::deck("There is no sound here yet that can play that"));
@@ -400,6 +408,7 @@ pub(crate) fn sheet(song: &Song, stems: BTreeMap<String, PathBuf>, music: &str, 
         argue: false,
         edited: vec![],
         written: false,
+        bare: false,
     }
 }
 
@@ -756,8 +765,9 @@ fn stands(p: &Player) -> f32 {
 }
 
 /// Up to `many` strokes where nobody else on this track of the song plays: loud ones that are held.
-/// Those show best what a player's sound is.
-fn alone(notes: &[Note], struck: &[f32], others: &[&Vec<Note>], song: &[Frame], many: usize) -> Vec<f32> {
+/// Those show best what a player's sound is. Every loud part of the song has its share, so that a few
+/// loud notes somewhere don't speak for all of it.
+fn alone(notes: &[Note], struck: &[f32], others: &[&Vec<Note>], song: &[Frame], parts: &[Section], many: usize) -> Vec<f32> {
     let mut all: Vec<(f32, f32)> = Vec::new();
     let mut last = -9.0;
     for n in notes {
@@ -776,7 +786,16 @@ fn alone(notes: &[Note], struck: &[f32], others: &[&Vec<Note>], song: &[Frame], 
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     // Not the very loudest few: those are often two things at once.
     let skip = all.len() / 20;
-    let mut out: Vec<f32> = all.into_iter().skip(skip).take(many).map(|a| a.1).collect();
+    let all: Vec<(f32, f32)> = all.into_iter().skip(skip).collect();
+    let mut here: Vec<Vec<(f32, f32)>> = parts.iter().map(|p| all.iter().filter(|a| p.from <= a.1 && a.1 < p.to).copied().collect()).collect();
+    here.retain(|h| h.len() >= 3);
+    let middle = |h: &[(f32, f32)]| h[h.len() / 2].0;
+    let top = here.iter().map(|h| middle(h)).fold(0f32, f32::max);
+    here.retain(|h| middle(h) > top * 0.5);
+    let share = many / here.len().max(1);
+    let mut out: Vec<f32> = here.iter().flat_map(|h| h.iter().take(share)).map(|a| a.1).collect();
+    let rest: Vec<f32> = all.iter().map(|a| a.1).filter(|t| !out.contains(t)).take(many - out.len()).collect();
+    out.extend(rest);
     out.sort_by(f32::total_cmp);
     out
 }
@@ -1256,7 +1275,7 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
             // It says "dirty" because of the amplifier, and that is here already.
             own.retain(|r| r.0 != Effect::Dirt);
         }
-        if amplified {
+        if amplified && !sheet.bare {
             own.push((Effect::Amp, (p.sound.rough - 3.0) * 2.5));
         }
         if !fitted {
@@ -1269,6 +1288,12 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
         let electric = matches!(p.kind.as_str(), "guitar" | "bass") || p.role == "lead" && p.sound.rough >= 3.0;
         let mut mine: Option<Board> = p.effects.as_deref().and_then(pedals::read).transpose()?;
         let mut find = fitted && electric && struck[who].is_some();
+        if let Some(b) = &mine {
+            // A board that somebody wrote down has its own amplifier, or none on purpose.
+            own.retain(|r| !matches!(r.0, Effect::Amp | Effect::Dirt));
+            out.effects.retain(|e| !e.starts_with(&format!("{}: ", p.name)));
+            out.effects.push(format!("{}: {}", p.name, pedals::text(b)));
+        }
         let mut mixed = vec![[0f32; 2]; long];
         for (take, pan) in takes.iter().enumerate() {
             let mut t = vec![[0f32; 2]; long];
@@ -1321,13 +1346,13 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
                 let others: Vec<&Vec<Note>> =
                     (0..notes.len()).filter(|i| *i != who && self::stem(sheet, &sheet.instruments[*i]) == Some(stem)).map(|i| &notes[i]).collect();
                 let known = struck[who].as_deref().unwrap_or(&[]);
-                let mut at = alone(n, known, &others, song, 8);
+                let mut at = alone(n, known, &others, song, &sheet.parts, 24);
                 let mut floor = 0.0;
                 if at.len() < 4 && p.role == "lead" {
                     // Above its own lowest note a lead is the loudest there is.
                     // In such a crowd few of its strokes stand out, so any note will do.
                     let any: Vec<f32> = n.iter().map(|n| n.start).collect();
-                    at = alone(n, &any, &[], song, 8);
+                    at = alone(n, &any, &[], song, &sheet.parts, 24);
                     let low = n.iter().filter(|n| at.contains(&n.start)).map(|n| n.pitch).min().unwrap_or(60);
                     floor = 440.0 * 2f32.powf((f32::from(low) - 69.0) / 12.0) * 0.8;
                 }
@@ -1496,6 +1521,18 @@ mod tests {
     }
 
     #[test]
+    fn loud_notes_in_one_part_dont_speak_for_the_song() {
+        let notes: Vec<Note> = (0..60).map(|i| Note { start: i as f32, end: i as f32 + 0.5, pitch: 40, loud: 0.8 }).collect();
+        let at: Vec<f32> = notes.iter().map(|n| n.start).collect();
+        // The first part a bit louder than the second, and a quiet third.
+        let song: Vec<Frame> = (0..RATE as usize * 60).map(|i| [[0.5, 0.4, 0.05][i / (RATE as usize * 20)] * (i as f32 * 0.01).sin(); 2]).collect();
+        let part = |n: &str, from: f32| Section { name: n.into(), from, to: from + 20.0 };
+        let got = alone(&notes, &at, &[], &song, &[part("A", 0.0), part("B", 20.0), part("C", 40.0)], 12);
+        let count = |a: f32| got.iter().filter(|t| (a..a + 20.0).contains(*t)).count();
+        assert_eq!((got.len(), count(0.0), count(20.0), count(40.0)), (12, 6, 6, 0), "{got:?}");
+    }
+
+    #[test]
     fn a_note_breathes_as_it_does_in_the_song() {
         let tone = |g: &dyn Fn(f32) -> f32| -> Vec<Frame> {
             (0..RATE as usize * 2)
@@ -1555,6 +1592,7 @@ mod tests {
             argue: false,
             edited: vec![],
             written: false,
+            bare: false,
             style: "STRAIGHT".into(),
             effects: "DRY".into(),
             time: String::new(),
@@ -1652,6 +1690,7 @@ mod tests {
             argue: false,
             edited: vec![],
             written: false,
+            bare: false,
             style: "STRAIGHT".into(),
             effects: "DRY".into(),
             time: String::new(),

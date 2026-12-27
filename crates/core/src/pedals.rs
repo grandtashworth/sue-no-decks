@@ -702,45 +702,50 @@ pub(crate) fn band(hz: f32) -> usize {
     ((hz / LOW).log2() * 2.0).max(0.0) as usize
 }
 
+/// One note by itself. None where there is no sound any more, and inside that where it is silent.
+fn one(x: &[Frame], fft: &dyn rustfft::Fft<f32>, s: f32) -> Option<Option<Print>> {
+    let mut p = Print { bands: [[0.0; MANY]; WHEN.len()], grit: [0.0; MANY] };
+    let mut whole = 0f32;
+    for (w, when) in WHEN.iter().enumerate() {
+        let from = ((s + when).max(0.0) * RATE as f32) as usize;
+        let part = x.get(from..from + SIZE)?;
+        let mut b: Vec<_> = (part.iter().enumerate())
+            .map(|(i, v)| rustfft::num_complex::Complex::new((v[0] + v[1]) * (0.5 - 0.5 * (TAU * i as f32 / SIZE as f32).cos()), 0.0))
+            .collect();
+        fft.process(&mut b);
+        let (mut sum, mut logs, mut count) = ([1e-12f32; MANY], [0f32; MANY], [0f32; MANY]);
+        for (i, v) in b[1..SIZE / 2].iter().enumerate() {
+            let hz = (i + 1) as f32 * RATE as f32 / SIZE as f32;
+            let k = band(hz);
+            if hz >= LOW && k < MANY {
+                sum[k] += v.norm_sqr();
+                logs[k] += (v.norm_sqr() + 1e-12).ln();
+                count[k] += 1.0;
+            }
+        }
+        for k in 0..MANY {
+            p.bands[w][k] = sum[k];
+            if (2..5).contains(&w) && count[k] > 3.0 {
+                p.grit[k] += (10.0 / 3.0) * (logs[k] / count[k] - (sum[k] / count[k]).ln()) / std::f32::consts::LN_10;
+            }
+        }
+        if (2..5).contains(&w) {
+            whole += sum.iter().sum::<f32>() / 3.0;
+        }
+    }
+    if whole < 1e-7 {
+        return Some(None);
+    }
+    p.bands.iter_mut().flatten().for_each(|v| *v = (10.0 * (*v / whole).log10()).max(-60.0));
+    Some(Some(p))
+}
+
 /// `strokes`: when they begin.
 pub fn print(x: &[Frame], strokes: &[f32]) -> Option<Print> {
     let fft = rustfft::FftPlanner::new().plan_fft_forward(SIZE);
     let mut all: Vec<Print> = Vec::new();
     for s in strokes {
-        let mut p = Print { bands: [[0.0; MANY]; WHEN.len()], grit: [0.0; MANY] };
-        let mut whole = 0f32;
-        for (w, when) in WHEN.iter().enumerate() {
-            let from = ((s + when).max(0.0) * RATE as f32) as usize;
-            let part = x.get(from..from + SIZE)?;
-            let mut b: Vec<_> = (part.iter().enumerate())
-                .map(|(i, v)| rustfft::num_complex::Complex::new((v[0] + v[1]) * (0.5 - 0.5 * (TAU * i as f32 / SIZE as f32).cos()), 0.0))
-                .collect();
-            fft.process(&mut b);
-            let (mut sum, mut logs, mut count) = ([1e-12f32; MANY], [0f32; MANY], [0f32; MANY]);
-            for (i, v) in b[1..SIZE / 2].iter().enumerate() {
-                let hz = (i + 1) as f32 * RATE as f32 / SIZE as f32;
-                let k = band(hz);
-                if hz >= LOW && k < MANY {
-                    sum[k] += v.norm_sqr();
-                    logs[k] += (v.norm_sqr() + 1e-12).ln();
-                    count[k] += 1.0;
-                }
-            }
-            for k in 0..MANY {
-                p.bands[w][k] = sum[k];
-                if (2..5).contains(&w) && count[k] > 3.0 {
-                    p.grit[k] += (10.0 / 3.0) * (logs[k] / count[k] - (sum[k] / count[k]).ln()) / std::f32::consts::LN_10;
-                }
-            }
-            if (2..5).contains(&w) {
-                whole += sum.iter().sum::<f32>() / 3.0;
-            }
-        }
-        if whole < 1e-7 {
-            continue;
-        }
-        p.bands.iter_mut().flatten().for_each(|v| *v = (10.0 * (*v / whole).log10()).max(-60.0));
-        all.push(p);
+        all.extend(one(x, &*fft, *s)?);
     }
     if all.len() < 3 {
         return None;
@@ -814,10 +819,18 @@ fn turns(w: Work, dial: usize) -> f32 {
 
 /// Stack boxes and turn their dials until `dry` unfolds as the song does. `strokes` are the ones
 /// where nobody else on that track plays, or where what they play is below `floor`, in Hz, and so
-/// isn't looked at. None if there are too few to tell.
+/// isn't looked at. None if there are too few to tell. The dials are turned on the eight that are most
+/// like all of them, and what comes out is judged on all, so that a few odd ones can't decide.
 pub fn fit(dry: &[Frame], song: &[Frame], strokes: &[f32], bass: bool, floor: f32) -> Option<Fit> {
     let print = |x: &[Frame], at: &[f32]| print(x, at).map(|p| p.above(floor));
-    let want = print(song, strokes)?;
+    let whole = print(song, strokes)?;
+    let fft = rustfft::FftPlanner::new().plan_fft_forward(SIZE);
+    let mut order: Vec<(f32, f32)> =
+        strokes.iter().map(|s| (one(song, &*fft, *s).flatten().map_or(99.0, |p| p.above(floor).unlike(&whole)), *s)).collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let strokes: &[f32] = &order.into_iter().map(|o| o.1).collect::<Vec<_>>();
+    let most = strokes.len().min(8);
+    let want = print(song, &strokes[..most])?;
     // Only what is needed: each stroke with a run-up, one after the other.
     let (early, long) = (0.2f32, 0.2 + WHEN[WHEN.len() - 1] + 0.08);
     let n = (long * RATE as f32) as usize;
@@ -834,10 +847,24 @@ pub fn fit(dry: &[Frame], song: &[Frame], strokes: &[f32], bass: bool, floor: f3
     let after = |x: &[Frame], b: &Board, i: usize| {
         let mut x = x.to_vec();
         b[i..].iter().for_each(|p| hand_on(p, &mut x, 0.3));
-        print(&x, &at).map_or(99.0, |p| p.unlike(&want)) + 0.03 * b.len() as f32
+        print(&x, &at[..most]).map_or(99.0, |p| p.unlike(&want)) + 0.03 * b.len() as f32
     };
-    let score = |b: &Board| after(&cut, b, 0);
-    let before = print(&cut, &at)?.unlike(&want);
+    let some = &cut[..most * n];
+    let score = |b: &Board| after(some, b, 0);
+    let on_all = |b: &Board| {
+        let mut x = cut.clone();
+        run(&mut x, b, 0.3);
+        print(&x, &at).map_or(99.0, |p| p.unlike(&whole))
+    };
+    // Note by note. The middle of all notes looks alike for boards that treat each note quite differently.
+    let theirs: Vec<Option<Print>> = strokes.iter().map(|s| one(song, &*fft, *s).flatten().map(|p| p.above(floor))).collect();
+    let each = |b: &Board| {
+        let mut x = cut.clone();
+        run(&mut x, b, 0.3);
+        let all: Vec<f32> = (at.iter().zip(&theirs)).filter_map(|(t, o)| Some(one(&x, &*fft, *t)??.above(floor).unlike(o.as_ref()?))).collect();
+        if all.is_empty() { 99.0 } else { all.iter().sum::<f32>() / all.len() as f32 }
+    };
+    let before = print(&cut, &at)?.unlike(&whole);
 
     let drives = [
         None,
@@ -880,7 +907,7 @@ pub fn fit(dry: &[Frame], song: &[Frame], strokes: &[f32], bass: bool, floor: f3
         let mut top = (score(&b), b);
         for round in rounds {
             let was = top.0;
-            let mut before = cut.clone();
+            let mut before = some.to_vec();
             for i in 0..top.1.len() {
                 for k in 0..top.1[i].dials.len() {
                     let by = turns(top.1[i].model.work, k) * [1.0, 0.75, 0.5, 0.25][round.min(3)];
@@ -917,21 +944,37 @@ pub fn fit(dry: &[Frame], song: &[Frame], strokes: &[f32], bass: bool, floor: f3
         top
     };
     // A few strokes are enough to see which boxes are out of the question.
-    let few = at.len().min(4);
+    let few = most.min(4);
     let part = print(song, &strokes[..few])?;
     let glance = |b: &Board| {
         let mut x = cut[..few * n].to_vec();
         run(&mut x, b, 0.3);
         print(&x, &at[..few]).map_or(99.0, |p| p.unlike(&part)) + 0.03 * b.len() as f32
     };
-    let first = best(spread(starts, &|b| (glance(&b), b)), 4);
-    let second = best(spread(first.into_iter().map(|b| b.1).collect(), &|b| turn(b, 0..1)), 2);
+    let mut seen: Vec<Option<Work>> = Vec::new();
+    let mut first = best(spread(starts, &|b| (glance(&b), b)), usize::MAX);
+    first.retain(|b| {
+        let w = b.1.iter().map(|p| p.model.work).find(|w| amps.iter().any(|a| a.0 == *w));
+        seen.push(w);
+        seen.iter().filter(|s| **s == w).count() <= 2
+    });
+    first.truncate(4);
+    // Two different amplifiers are worked out to the end: here they are too close to tell.
+    let amp = |b: &Board| b.iter().map(|p| p.model.work).find(|w| amps.iter().any(|a| a.0 == *w));
+    let mut second = best(spread(first.into_iter().map(|b| b.1).collect(), &|b| turn(b, 0..1)), usize::MAX);
+    let next = 1.min(second.len() - 1);
+    let other = second.iter().position(|b| amp(&b.1) != amp(&second[0].1)).unwrap_or(next);
+    second.swap(next, other);
+    second.truncate(2);
     // The sliders come last, for what no amplifier can do.
+    let plain = second.clone();
     let third = second.into_iter().map(|(_, mut b)| {
         b.push(new(Work::Sliders, &[]));
         b
     });
-    let (mut s, mut b) = best(spread(third.collect(), &|b| turn(b, 1..4)), 1).pop()?;
+    let last = spread(third.collect(), &|b| turn(b, 1..4)).into_iter().chain(plain).map(|b| b.1).collect();
+    let (_, mut b) = best(spread(last, &|b| (each(&b) + 0.03 * b.len() as f32, b)), 1).pop()?;
+    let mut s = score(&b);
     // What makes no difference goes back in the cupboard.
     let mut i = 0;
     while i < b.len() && b.len() > 1 {
@@ -945,7 +988,7 @@ pub fn fit(dry: &[Frame], song: &[Frame], strokes: &[f32], bass: bool, floor: f3
         }
     }
     b.iter_mut().flat_map(|p| &mut p.dials).for_each(|d| *d = (*d * 2.0).round() / 2.0);
-    let after = score(&b) - 0.03 * b.len() as f32;
+    let after = on_all(&b);
     Some(Fit { board: b, before, after })
 }
 

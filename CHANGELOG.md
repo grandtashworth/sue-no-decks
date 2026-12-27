@@ -4,9 +4,17 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-27
+
 ### Changed
 
 - The guide to scripts says that `--mend` can also make a bass worse.
+- The pedals of a guitar are found from up to 24 strokes instead of 8, with a share for every loud part of the song, and two different amplifiers are held against the song note by note at the end. A few notes more or less can still give another board, but no longer one that sounds clearly worse.
+
+### Fixed
+
+- A board of pedals written in a song sheet, or put on a guitar pattern, had the desk's own amplifier running as well. Now it has only its own, and `who plays what.txt` names the board.
+- MATCH THE SONG looked for pedals for a guitar that already had an amplifier.
 
 ## [0.18.0] - 2026-12-27
 
