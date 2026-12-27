@@ -9,6 +9,7 @@ mod beat;
 mod drums;
 mod pitch;
 mod split;
+mod strokes;
 
 use decks_core::audio::{Clip, RATE, resample};
 use decks_score::{Kind, Part, Song};
@@ -136,6 +137,7 @@ fn run() -> Any<()> {
     beat::first_of_bar(&mut beats, &parts);
     let song = Song { title, artist, beats, parts };
     std::fs::write(folder.join("notes.json"), serde_json::to_vec(&song)?)?;
+    std::fs::write(folder.join("song.mid"), decks_score::midi(&song))?;
     say("Done", 1.0);
     Ok(())
 }

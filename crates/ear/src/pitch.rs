@@ -52,6 +52,9 @@ impl Ear {
         let mut notes = decode(&frames, &onsets, low, high);
         notes.retain(|n| n.loud > 0.35);
         on_the_attack(&mut notes, sound);
+        if matches!(kind, Kind::Bass | Kind::Guitar) {
+            notes = crate::strokes::strike(notes, sound, RATE, kind);
+        }
         if kind.single() {
             notes = one_at_a_time(notes);
         } else {

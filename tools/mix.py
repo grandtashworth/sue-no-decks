@@ -160,6 +160,14 @@ def tuned(kind, skip="", style=""):
     return rule
 
 
+def lower(rule):
+    """Named an octave above where they sound, and too rich in overtones for `pitch` to notice."""
+    def new(p):
+        k = rule(p)
+        return k and (k[0], k[1][:-1] + str(int(k[1][-1]) - 1), *k[2:])
+    return new
+
+
 def yr(p):
     """Its notes have no octave: they run up from the low E."""
     m = re.match(r"samples/(finger|pick)/([A-G]#?)(2?)\.", p)
@@ -178,12 +186,12 @@ def key(name):
 def pitch(path):
     """What note a recording really is, or None. By how well the sound fits on itself a moment later."""
     import numpy as np
-    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "0.12", "-i", str(path), "-t", "0.5", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"], capture_output=True)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "0.12", "-i", str(path), "-t", "0.5", "-ac", "1", "-ar", "24000", "-f", "f32le", "-"], capture_output=True)
     x = np.frombuffer(r.stdout, np.float32)
-    if len(x) < 2000 or np.abs(x).max() < 1e-3:
+    if len(x) < 6000 or np.abs(x).max() < 1e-3:
         return None
-    n = 1200
-    lags = np.arange(8000 // 700, 8000 // 24)
+    n = 3600
+    lags = np.arange(24000 // 3000, 24000 // 24)
     d = np.array([np.mean((x[:n] - x[k:k + n]) ** 2) for k in lags])
     d = d * np.arange(1, len(d) + 1) / np.maximum(np.cumsum(d), 1e-12)
     low = np.where(d < max(0.15, d.min() * 1.2))[0]
@@ -192,7 +200,7 @@ def pitch(path):
     i = low[0]
     while i + 1 < len(d) and d[i + 1] < d[i]:
         i += 1
-    return 69 + 12 * np.log2(8000 / lags[i] / 440)
+    return 69 + 12 * np.log2(24000 / lags[i] / 440)
 
 
 def tune(items):
@@ -259,7 +267,7 @@ def orchestra(p):
     return other(p)
 
 
-GUITARS = {"Black And Green Guitars": tuned("guitar", "tremolo", r"(black|green)/\w+"), "Emilyguitar": tuned("guitar"), "Shinyguitar": tuned("guitar", "", r"acoustic|electric"), "Ganjo": tuned("guitar"),
+GUITARS = {"Black And Green Guitars": lower(tuned("guitar", "tremolo", r"(black|green)/\w+")), "Emilyguitar": tuned("guitar"), "Shinyguitar": tuned("guitar", "", r"acoustic|electric"), "Ganjo": tuned("guitar"),
            "Cithara Barbarica": tuned("guitar", "", r"nail|finger"), "Spanish Guitar": tuned("guitar"), "Ukulele": tuned("guitar"),
            **{f"Electric Guitar {n}": tuned("guitar") for n in ("Clean", "Jazz", "Distorted 1", "Distorted 2")}}
 SYNTHS = {"FM Piano 1": tuned("keys"), "FM Piano 2": tuned("keys"), "Old Piano": tuned("keys"), "Upright Piano": tuned("keys"), "Salamander Piano": tuned("keys"), "Rhodes": tuned("keys"),

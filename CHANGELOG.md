@@ -4,10 +4,24 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
+Play a whole song again, with an orchestra on call.
+
 ### Added
 
 - `sue-no-decks replay SHEET.json FOLDER` plays a whole song again on recorded instruments. A song sheet says what plays, a MIDI file which notes, and the song's separate tracks how loud. It writes a track for each instrument, a mix with the voice and one without, and who plays what, with credits. Without a folder it only says which sounds it would use.
 - A recorded orchestra: trumpet, horn, trombone, tuba, violins, cellos, flute, oboe, clarinet, bassoon, saxophone, harp, church organ, harmonica, harpsichord, vibraphone, marimba and orchestra drums, from two CC0 libraries. The desk plays them where a mood or a kind of music asks for one.
+
+### Changed
+
+- `sue-no-decks-ear` finds the fast strokes of picked guitars and basses it used to miss. On a loud metal song with known notes it now finds 82% of the bass strokes instead of 32%, and 58% of the guitar's instead of 21%. Clean instruments are heard as before.
+- `sue-no-decks-ear` also writes `song.mid`, a MIDI file with a line for each instrument.
+- `tools/mix.py` can tell the octave of high instruments too.
+
+### Fixed
+
+- Messages in the terminal said `[DECK]` twice.
 
 ## [0.9.0] - 2026-12-27
 
