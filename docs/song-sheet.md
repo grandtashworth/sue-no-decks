@@ -64,6 +64,7 @@ Check them: `tools/sheet.py /path/to/sheets/*.json`
 
 - `score` is a MIDI file with a line for each instrument, or the one that `sue-no-decks-ear SONG FOLDER --model FILE` writes. Its lines are given to the instruments by name (Drums, Bass, Guitar, Piano, Synth, Other..) and, where several share one, by the `parts` they play in. A lead takes the high notes.
 - With `stems` the new tracks get the loudness of the old ones and come closer to their tone, and the voice is laid over them unchanged. The whole is as loud as `audio`.
+- A note as loud as `v` in the score (0 to 1, so the MIDI number / 127) is played at 0.25 + 0.75 v² of full strength. To get a real loudness out, work backwards from that.
 - A guitar that is rough and was recorded without an amplifier gets one. Guitars that play chords are played twice, left and right.
 - What an instrument is called counts for more than how it is described. "Trumpet" gets a trumpet, "orchestra bass drum" one from an orchestra.
 - The score tells only a few drums apart. If the one it names isn't playing in that part, the nearest one that is gets the note: a crash for a hat, a clap for a snare.

@@ -744,6 +744,7 @@ fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: bool, mut done
                 let late = if take == 0 { 0 } else { (i * 7919 % 13) * RATE as usize / 1000 };
                 let at = (n.start.max(0.0) * RATE as f32) as usize + late;
                 let stop = if tuned { ((n.end - n.start).max(0.05) * RATE as f32) as usize } else { usize::MAX };
+                // Promised in docs/song-sheet.md: scores are written to come out right with this.
                 let g = 0.25 + 0.75 * n.loud * n.loud;
                 let Some(wave) = s.sound(n) else { continue };
                 let fade = RATE as usize / 12;

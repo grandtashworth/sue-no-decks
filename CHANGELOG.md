@@ -4,6 +4,10 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- The song sheet guide says how a note's number becomes its loudness.
+
 ## [0.12.0] - 2026-12-27
 
 A song is a set of patterns. Take them out, change them, use them.
