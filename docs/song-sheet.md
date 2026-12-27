@@ -43,6 +43,7 @@ One JSON file for each song, so the desk can play it again with its own instrume
 | `stems`, `score` | only if there are any. Leave them out otherwise |
 | `origin` | how this recording came about, plainly and truthfully. It stays on this computer |
 | `style` | only to have it played otherwise than its `music` usually is: any of those kinds, or CLASSICAL, ROMANTIC, GOSPEL, BOSSA NOVA, LULLABY, DRUNK or STRAIGHT (every note by itself) |
+| `effects` | only to choose what everybody goes through: DRY, SMALL ROOM, BIG HALL, GARAGE, DUB, DREAM, SPACE, OLD TAPE, RADIO, BROKEN, or a list such as `"ECHO 3, HALL 2"`. Without it, each instrument has what is usual in its kind of music, and with a score the sound is fitted to the song's own tracks. A single instrument can have its own `effects` too |
 | `music` | the nearest of the desk's kinds: ROCK, POP, METAL, PUNK, FUNK, REGGAE, BLUES, COUNTRY, FOLK, JAZZ, DARKWAVE, INDUSTRIAL, HOUSE, TECHNO, HIP HOP, SYNTHWAVE, DRUM AND BASS |
 | `mood` | HOPEFUL, MELANCHOLIC, DARK, AGGRESSIVE, HYPNOTIC, CINEMATIC, LO-FI or DISTORTED |
 | `parts` | in seconds. A part at another speed than the song has a `bpm` of its own |
@@ -75,3 +76,14 @@ Check them: `tools/sheet.py /path/to/sheets/*.json`
 - `sue-no-decks-ear SONG FOLDER --model FILE --again` writes the notes of a song that is already split once more, without the slow half.
 - Only sounds whose licence is known are used, and nothing of the song is changed.
 - Playing it again changes the sound, not who wrote it. Keep `origin` true.
+
+## What the desk hears for itself
+
+With a `score`, the desk listens to the song's own tracks (`stems`) before it plays:
+
+- **Held or struck.** Listening programs often break one long note into many. Where the track shows no new stroke, the pieces are joined and the note is held, and it ends where it ends in the song. You don't have to mend that yourself.
+- **Whole power chords.** If only the lowest note of a distorted guitar is in the score and the fifth sounds on the track, the fifth and the octave are played as well.
+- **Muted strings.** Only an instrument whose name or description says muted, palm, choked or chug is muted. All others ring.
+- **The sound.** How evenly loud, how much room, how bright, how wide and how loud in each part of the song: fitted per track, in small steps. `who plays what.txt` says what was done under WHAT IT GOES THROUGH.
+
+`time` sets the length of the echoes, so give the real one.

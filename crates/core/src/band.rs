@@ -2,6 +2,7 @@
 //! luck and as much oddness as was asked for. The same settings always give the same sounds.
 
 use crate::audio::{Clip, Frame, RATE, resample};
+use crate::fx;
 use crate::kit::{KIT, Tape};
 use crate::mood::Mood;
 use crate::real::{self, Font};
@@ -58,6 +59,8 @@ pub struct Band {
     pub used: Vec<String>,
     /// How they play.
     style: &'static Style,
+    /// What everything goes through. None is as in the kind of music.
+    rack: Option<fx::Rack>,
     /// Who made them.
     pub credits: BTreeSet<String>,
 }
@@ -227,6 +230,12 @@ impl Band {
         self
     }
 
+    /// Sent through other effects than usual.
+    pub fn through(mut self, effects: &str) -> Band {
+        self.rack = fx::known(effects).unwrap_or_default();
+        self
+    }
+
     pub fn new(r: &'static Recipe, weird: usize, mood: Option<&'static Mood>, seed: u32, shelf: &Shelf, font: Option<(Font, PathBuf)>) -> Band {
         let mut l = Luck::new(seed);
         let minor = l.next(100) < mood.map_or(r.minor, |m| m.minor) as usize;
@@ -325,6 +334,7 @@ impl Band {
             strums,
             used,
             style: touch::style_for("", r.name),
+            rack: None,
         }
     }
 
@@ -424,7 +434,16 @@ impl Band {
             .map(|n| decks_score::Note { start: s(n.at), end: s(n.at + n.long), pitch: n.key.clamp(0, 127) as u8, loud: n.loud.min(1.0) })
             .collect();
         let dirty = (29..=30).contains(&self.who[who]);
-        let how = How { style: self.style, bpm: Some(bpm), swung: self.swings(), free: true, dirty, seed: self.seed ^ who as u32 };
+        let how = How {
+            style: self.style,
+            bpm: Some(bpm),
+            swung: self.swings(),
+            free: true,
+            dirty,
+            seed: self.seed ^ who as u32,
+            struck: None,
+            mutes: None,
+        };
         (hand, touch::plan(&notes, hand, &how))
     }
 
@@ -498,18 +517,23 @@ impl Band {
         };
         match i {
             6 if self.chords == Voice::Drive && !real => t.drive(5.0),
-            6 if matches!(self.chords, Voice::Organ | Voice::Keys | Voice::Pad) => t.echo(0.5, 0.18),
             7 => {
                 if self.lead == Voice::Drive && !real {
                     t.drive(4.0);
                 }
-                t.echo(0.75, 0.3);
                 if self.weird > 2 && l.next(2) == 0 {
                     t.f.reverse();
                 }
             }
             _ => {}
         }
+        let who = i.checked_sub(4).map(|k| k.saturating_sub(1));
+        let rack = self.rack.clone().unwrap_or_else(|| {
+            let hand = who.map(|w| if w == 0 { Hand::Bass } else { hand(self.who[w]) });
+            let rough = if who.is_some_and(|w| (29..=30).contains(&self.who[w])) { 4.0 } else { 1.0 };
+            fx::usual(hand, i == 7, rough, self.r.name)
+        });
+        fx::run_loop(&mut t.f, &rack, 0.75 * 60.0 / bpm);
         // By how loud it is over time, not at its peak, or the bass buries the drums.
         let want = [0.19, 0.17, 0.065, 0.2, 0.18, 0.16, 0.11, 0.11][i];
         let mut c = Clip { frames: t.f };

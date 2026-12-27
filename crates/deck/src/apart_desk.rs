@@ -200,9 +200,7 @@ impl Desk {
     fn apart_remix(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
         let a = &app.apart;
         let mut row = r.top(44.0);
-        let go = row.right(row.w * 0.30);
         let dead = a.open.is_none() || a.job.is_some();
-        out.push(key(go.inset(2.0), Act::Apart(Apart::Remix), "SWAP EVERY INSTRUMENT", false, Tone::Green, dead));
         let mut set = |mut row: Rect, down, up, name, value: &str| {
             out.push(key(row.left(38.0).inset(2.0), Act::Apart(down), "<", false, Tone::Green, false));
             out.push(key(row.right(38.0).inset(2.0), Act::Apart(up), ">", false, Tone::Green, false));
@@ -211,6 +209,9 @@ impl Desk {
         let any = |v: &'static str, or| if v.is_empty() { or } else { v };
         set(row.left(row.w * 0.5), Apart::Music(false), Apart::Music(true), "INSTRUMENTS FOR", any(a.music(), "ANY"));
         set(row, Apart::Style(false), Apart::Style(true), "PLAYED LIKE", any(a.style, "AS THE MUSIC"));
+        let mut row = r.top(44.0);
+        set(row.left(row.w * 0.5), Apart::Effects(false), Apart::Effects(true), "EFFECTS", any(a.effects, "AS THE MUSIC"));
+        out.push(key(row.inset(2.0), Act::Apart(Apart::Remix), "SWAP EVERY INSTRUMENT", false, Tone::Green, dead));
         if r.h > 20.0 {
             out.push(words(r, "The same song, played by others. The voice stays. It comes on deck B when it is ready."));
         }

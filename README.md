@@ -133,6 +133,10 @@ Click in the grid to change a pattern. Hear it as in the song, or on instruments
 
 PLAYED LIKE changes how the notes are played and leaves the notes alone: how they flow into each other, swing, slide, shake and ring. A piano that plays FOLK holds its pedal, one that plays FUNK doesn't. There are 24 ways, and STRAIGHT is a machine.
 
+EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS THE MUSIC, every instrument gets what it usually has in that kind of music. DRY is the bare recording, and there are sets such as GARAGE, DUB, BIG HALL and OLD TAPE. In a command or a song sheet you can also write your own, each from 0 to 5: `"WAH 3, AMP 4, ECHO 2"`. There are SQUEEZE, WAH, DIRT, AMP, PHASER, FLANGER, CHORUS, TREMOLO, CRUSH, TAPE, RADIO, WIDE, ECHO, ROOM and HALL.
+
+A song played again from its score is held against the song itself: which notes are struck and which are held, how loud each part is, how wide, how bright and in what sort of room.
+
 A pattern is also a small text file, so you can change it in any editor:
 
 ```
@@ -150,8 +154,8 @@ kick     |X.....X...X.....|
 | On the command line | |
 |---|---|
 | `sue-no-decks patterns SONG [--mine]` | take a song apart. `--mine` says it is your own |
-| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed. `--style ALL` plays it in every style |
-| `sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--turn N]` | swap the instruments |
+| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed. `--style ALL` plays it in every style |
+| `sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--turn N]` | swap the instruments |
 | `sue-no-decks music update`, `sue-no-decks music WORDS` | read the index of your collection, and search it |
 
 **Whose is it?** What comes out of your own songs goes on the shelf MY SAMPLES, and is yours to use. What comes out of anybody else's is marked with their name. Practise with it, but don't publish it or send it to Suno: a riff on other instruments is still their riff. The notes are a draft by ear, as above.

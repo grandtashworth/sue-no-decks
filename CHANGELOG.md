@@ -4,6 +4,27 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-27
+
+The right instruments still sounded like a demo keyboard. Now they go through what instruments go through, and held notes are held.
+
+### Added
+
+- Effects: SQUEEZE, WAH, DIRT, AMP, PHASER, FLANGER, CHORUS, TREMOLO, CRUSH, TAPE, RADIO, WIDE, ECHO, ROOM and HALL. Echo keeps time with the song. All made here, with nothing to install.
+- EFFECTS, on BUILD A SONG and TAKE APART. AS THE MUSIC gives each instrument what it usually has in that kind of music; there are ten sets, from DRY to BROKEN. `--effects` for `pattern` and `remix`, `effects` in a song sheet and for Claude, all of which also take a list such as "ECHO 3, HALL 2".
+- A song played again from its score is held against the song's own tracks: how evenly loud, how much room, how bright, how wide, and how far each player is in front in each part. `who plays what.txt` says what was done.
+
+### Changed
+
+- In such a song, the desk hears for itself which notes are struck and which are held, and where a hand lets go. A chord that was written down as ten short notes is one long chord again.
+- Power chords are played whole when only their lowest note was written down.
+- An amplifier gets the whole chord, played on clean strings, instead of a pile of recordings that were each distorted already.
+
+### Fixed
+
+- In METAL and other muted styles, open chords and the bass of a real performance were muted like the rest. Only the players who are said to mute their strings do so now.
+- A glockenspiel sounded an octave too high, because its recordings are named so. `tools/mix.py` knows now. A music box is played on one.
+
 ## [0.13.0] - 2026-12-27
 
 The notes say what is played. How they are glued together is what makes it music.

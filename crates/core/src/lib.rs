@@ -6,6 +6,8 @@ pub mod beat;
 pub mod board;
 pub mod console;
 pub mod files;
+pub mod fx;
+pub mod hear;
 pub mod kit;
 pub mod ledger;
 pub mod library;

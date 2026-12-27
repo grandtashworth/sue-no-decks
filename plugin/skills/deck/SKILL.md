@@ -33,7 +33,7 @@ STEP BY STEP is the page for someone new. It fills the same boxes `deck_write` d
 
 - `speed` in `deck_audio` makes a deck faster or slower, 100 being as it was. `keep` and `save` then have that speed.
 - To get a beat, fill or riff out of a song, send the person to TAKE APART. Patterns of somebody else's song are for practising: never put them in anything that goes to Suno.
-- When a built song sounds stiff or cut and pasted, change `style` in `deck_build` before the notes: it says how the notes are played and joined.
+- When a built song sounds stiff or cut and pasted, change `style` in `deck_build` before the notes: it says how the notes are played and joined. When it sounds bare or like a demo keyboard, change `effects`: a set such as GARAGE or DUB, or a list such as "ECHO 3, HALL 2".
 - To build a remix, `keep` the good pieces with `deck_audio`, then `splice` or `lay` them onto deck B. Nothing changes the person's own files.
 - For parts, tab, notation or MIDI, use `split_and_score`, or `score` for one instrument. Both are free and local, where Suno charges credits. Splitting can take four times as long as the music lasts: look at `listening` in `deck_status`, and don't poll more than once a minute.
 - Always say the score is a draft by ear, and that a person should check it.

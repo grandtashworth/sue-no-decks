@@ -65,6 +65,8 @@ pub struct Song {
     pub mood: String,
     /// How the notes are played. Empty is as in the kind of music.
     pub style: String,
+    /// What it goes through. Empty is as in the kind of music.
+    pub effects: String,
 }
 
 impl Default for Song {
@@ -82,6 +84,7 @@ impl Default for Song {
             own: false,
             mood: String::new(),
             style: String::new(),
+            effects: String::new(),
         }
     }
 }
@@ -207,15 +210,16 @@ impl Song {
 
     /// Whether the eight sounds of the kit would be the same.
     pub fn sounds_like(&self, o: &Song) -> bool {
-        (&self.music, self.weird, self.seed, self.mine, self.own, &self.mood, &self.style)
-            == (&o.music, o.weird, o.seed, o.mine, o.own, &o.mood, &o.style)
+        (&self.music, self.weird, self.seed, self.mine, self.own, &self.mood, &self.style, &self.effects)
+            == (&o.music, o.weird, o.seed, o.mine, o.own, &o.mood, &o.style, &o.effects)
     }
 
     fn band(&self) -> Option<Band> {
         let r = recipe::named(&self.music)?;
         Some(
             Band::new(r, self.weird.min(3), mood::named(&self.mood), self.seed, &Shelf::read(&shelf::folder(), self.from()), real::font(self.mine))
-                .styled(&self.style),
+                .styled(&self.style)
+                .through(&self.effects),
         )
     }
 

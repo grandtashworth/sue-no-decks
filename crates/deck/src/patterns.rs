@@ -7,7 +7,7 @@ use decks_core::mine::{self, Raw};
 use decks_core::pattern::Pattern;
 use decks_core::project::Config;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, files, music, replay, shelf, touch, write_file};
+use decks_core::{Fault, files, fx, music, replay, shelf, touch, write_file};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc;
@@ -77,6 +77,12 @@ fn style(args: &[String]) -> Result<&'static str, Fault> {
     touch::known(value(args, "--style").unwrap_or_default())
 }
 
+/// What it goes through: a set, or a list such as "ECHO 3, HALL 2".
+fn effects(args: &[String]) -> Result<&str, Fault> {
+    let e = value(args, "--effects").unwrap_or_default();
+    fx::known(e).map(|_| e)
+}
+
 fn number(args: &[String], k: &str) -> Result<i32, Fault> {
     value(args, k).map_or(Ok(0), |v| v.parse().map_err(|_| Fault::deck(format!("{k} needs a number, not {v}"))))
 }
@@ -139,7 +145,9 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
         }
         "pattern" => {
             let file: &Path = first
-                .ok_or_else(|| Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME | --style ALL] [--turn N]"))?
+                .ok_or_else(|| {
+                    Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME | --style ALL] [--effects NAME] [--turn N]")
+                })?
                 .as_ref();
             let text = std::fs::read_to_string(file).map_err(|e| Fault::deck(format!("I can't read {}: {e}", file.display())))?;
             let mut p = Pattern::read(&text)?;
@@ -150,7 +158,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             }
             let (music, turn) = (kind_of_music(args)?, number(args, "--turn")?.max(0) as usize);
             let every = value(args, "--style").is_some_and(|s| s.eq_ignore_ascii_case("all"));
-            let (clip, by) = p.play(&shelf::folder(), &music, if every { "" } else { style(args)? }, turn)?;
+            let (clip, by) = p.play(&shelf::folder(), &music, (if every { "" } else { style(args)? }, effects(args)?), turn)?;
             // Next to the one it was made from, and never over it.
             let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let dir = files::free(file.parent().unwrap_or(Path::new(".")), &format!("{stem} made"), "");
@@ -159,14 +167,18 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             // The same notes on the same instrument, in every way of playing there is.
             for s in touch::STYLES.iter().filter(|_| every) {
                 say(s.name);
-                p.play(&shelf::folder(), &music, s.name, turn)?.0.save(&dir.join(format!("{} - {}.wav", files::safe_name(&p.name), s.name)))?;
+                p.play(&shelf::folder(), &music, (s.name, effects(args)?), turn)?.0.save(&dir.join(format!(
+                    "{} - {}.wav",
+                    files::safe_name(&p.name),
+                    s.name
+                )))?;
             }
             write_file(&dir.join("sounds by.txt"), format!("{}\n", by.join("\n")).as_bytes(), false).map_err(Fault::deck)?;
             println!("{} beats at {} a minute, in {}\n{}", p.beats(), p.bpm, dir.display(), by.join("\n"));
         }
         _ => {
             let (Some(from), Some(to)) = (first, args.get(1).filter(|a| !a.starts_with("--"))) else {
-                return Err(Fault::deck("sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--turn N]"));
+                return Err(Fault::deck("sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--turn N]"));
             };
             let (raw, other) = open(from.as_ref(), args.iter().any(|a| a == "--mine"), &on, step)?;
             let r = replay::remix(
@@ -174,7 +186,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
                 &raw.tracks,
                 &shelf::folder(),
                 &kind_of_music(args)?,
-                style(args)?,
+                (style(args)?, effects(args)?),
                 number(args, "--turn")?.max(0) as usize,
                 say,
             )?;
@@ -205,6 +217,7 @@ pub fn save(r: &replay::Replay, title: &str, dir: &Path) -> Result<String, Fault
     if let Some(c) = full {
         c.save(&dir.join("with voice.wav"))?;
     }
+    text += &format!("\nWHAT IT GOES THROUGH\n{}\n", r.effects.join("\n"));
     text += &format!("\nTHE SOUNDS ARE BY\n{}\n", r.credits.join("\n"));
     let file = dir.join("who plays what.txt");
     write_file(&file, text.as_bytes(), false).map_err(|e| Fault::deck(format!("{}: {e}", file.display())))?;

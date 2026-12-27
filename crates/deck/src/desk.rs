@@ -305,7 +305,7 @@ impl Desk {
                 all.top(46.0);
                 vec![(all.left(w * 0.62), "1  ANSWER ONE QUESTION AT A TIME"), (all, "2  YOUR SONG SO FAR")]
             }
-            Page::Build => vec![(all.top(h * 0.42), "1  PLAY THE PADS"), (all, "2  DRAG THEM DOWN HERE TO BUILD YOUR SONG")],
+            Page::Build => vec![(all.top(h * 0.475), "1  PLAY THE PADS"), (all, "2  DRAG THEM DOWN HERE TO BUILD YOUR SONG")],
             Page::Songs => vec![(all.left(w * 0.68), "1  PICK A SONG"), (all, "2  WHAT DO YOU WANT TO DO?")],
             Page::Change => {
                 let songs = all.left(w * 0.52);
@@ -329,7 +329,7 @@ impl Desk {
             Page::Apart => {
                 let songs = all.left(w * 0.30);
                 let found = all.left(w * 0.24);
-                let remix = all.bottom(h * 0.17);
+                let remix = all.bottom(h * 0.215);
                 vec![
                     (songs, "1  PICK A SONG"),
                     (found, "2  PICK A PATTERN"),

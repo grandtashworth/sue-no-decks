@@ -472,9 +472,9 @@ impl Pattern {
     }
 
     /// The same length again on recorded instruments, looping cleanly. `music` picks which ones, and
-    /// `style` how they play.
-    pub fn play(&self, root: &Path, music: &str, style: &str, turn: usize) -> Result<(Clip, Vec<String>), Fault> {
-        let (mut c, by) = replay::phrase(&self.song(), root, music, style, turn)?;
+    /// `how` in which style they play and what they go through.
+    pub fn play(&self, root: &Path, music: &str, how: (&str, &str), turn: usize) -> Result<(Clip, Vec<String>), Fault> {
+        let (mut c, by) = replay::phrase(&self.song(), root, music, how, turn)?;
         let long = (self.beats() as f32 * 60.0 / self.bpm * RATE as f32).round() as usize;
         // What still rings at the end goes round to the beginning, as it would in a loop.
         let tail = c.frames.split_off(long.min(c.frames.len()));

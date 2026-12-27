@@ -322,6 +322,10 @@ def make(mics, dst):
     return None if r.returncode == 0 else f"{dst.name}: {r.stderr.strip()[-120:]}"
 
 
+# Too high for `tune` to tell. Measured by hand: how many keys the names are too low.
+LOW = {("Versilian Community Library", "glock"): 12, ("Versilian Community Library", "tubular glockenspiel"): 72}
+
+
 def pack(p, go):
     name, raw, to = p["name"], HOME / "raw" / p["name"], HOME / "free" / p["name"]
     if name in LATER:
@@ -358,6 +362,7 @@ def pack(p, go):
             if n * 2 < of:
                 print(f"  {name}, {style}: only {n} of {of} notes could be told. Named as they were")
                 shift[k, style] = (0, n, of)
+        shift.update({(k, style): (LOW[name, style], 1, 1) for k, style in shift if (name, style) in LOW})
         # In a bass or a synth every note starts with its number, 033 for a low A.
         def named(k, nm):
             head, _, last = nm.rpartition("/")

@@ -71,6 +71,8 @@ impl Desk {
         set(side.top(37.0), Make::Mood(false), Make::Mood(true), "MOOD", mood);
         let style = if b.song.style.is_empty() { "AS THE MUSIC".into() } else { b.song.style.clone() };
         set(side.top(37.0), Make::Style(false), Make::Style(true), "PLAYED LIKE", style);
+        let effects = if b.song.effects.is_empty() { "AS THE MUSIC".into() } else { b.song.effects.clone() };
+        set(side.top(37.0), Make::Effects(false), Make::Effects(true), "EFFECTS", effects);
         set(side.top(37.0), Make::Weird(false), Make::Weird(true), "HOW WEIRD", ["NOT", "A BIT", "STRANGE", "VERY"][b.song.weird.min(3)].into());
         side.top(3.0);
         let keys = [

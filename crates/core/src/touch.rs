@@ -214,6 +214,10 @@ pub struct How {
     /// Goes into a distorting amplifier, where everything that rings on turns to mud.
     pub dirty: bool,
     pub seed: u32,
+    /// When a string was really struck, if somebody listened. Any other note grew out of the one before.
+    pub struck: Option<Vec<f32>>,
+    /// Whether this player keeps a hand on the strings, if somebody said so. None: as the style has it.
+    pub mutes: Option<bool>,
 }
 
 /// One note as a hand plays it. Times in seconds, pitch in half notes.
@@ -389,9 +393,10 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
             let long = n.end - n.at;
             // Quick notes are played shorter and harder, which was recorded for many instruments.
             let quick = if matches!(hand, Hand::Bowed | Hand::Wind) { 0.15 } else { 0.13 };
-            let palm = matches!(hand, Hand::Guitar | Hand::Bass) && long < 0.3 && n.key < 57 && luck(i, 5) < s.mute;
-            n.mute = palm && (how.free || s.mute > 0.5);
-            n.short = !n.tied && (n.mute || long < quick);
+            let strings = matches!(hand, Hand::Guitar | Hand::Bass);
+            n.mute = strings && long < 0.3 && n.key < 57 && how.mutes.unwrap_or(luck(i, 5) < s.mute && (how.free || s.mute > 0.5));
+            // The short recordings of strings are muted ones.
+            n.short = !n.tied && (n.mute || long < quick && !(strings && how.mutes == Some(false)));
             let depth = match hand {
                 Hand::Guitar => 0.35,
                 Hand::Bowed => 0.22,
@@ -477,8 +482,17 @@ fn glue(chords: &mut [(Vec<Stroke>, f32)], hand: Hand, how: &How) {
             let gap = n.at - p.end;
             let near = gap < if how.free { 0.07 + 0.12 * s.join } else { 0.07 };
             // A note that is louder than the one before was started anew.
-            let soft = n.loud <= p.loud + if how.free { 0.25 } else { 0.1 };
-            let wants = if how.free || !matches!(hand, Hand::Bowed | Hand::Wind) { s.join } else { s.join.max(0.6) };
+            let soft = match &how.struck {
+                Some(all) => !all.iter().any(|t| (t - n.at).abs() < 0.04),
+                None => n.loud <= p.loud + if how.free { 0.25 } else { 0.1 },
+            };
+            let wants = if how.struck.is_some() {
+                1.0
+            } else if how.free || !matches!(hand, Hand::Bowed | Hand::Wind) {
+                s.join
+            } else {
+                s.join.max(0.6)
+            };
             if step != 0 && step.abs() <= hand.reach() && near && soft && n.at - p.at > 0.07 && run < most && luck(i, 0) < wants {
                 let plucked = matches!(hand, Hand::Guitar | Hand::Bass);
                 let slides = luck(i, 1) < s.slide * if how.free { 0.6 } else { 0.25 } && long > 0.16;
@@ -749,7 +763,7 @@ mod tests {
     }
 
     fn how(style: &str, free: bool) -> How {
-        How { style: named(style).unwrap(), bpm: free.then_some(120.0), swung: false, free, dirty: false, seed: 5 }
+        How { style: named(style).unwrap(), bpm: free.then_some(120.0), swung: false, free, dirty: false, seed: 5, struck: None, mutes: None }
     }
 
     fn line(keys: &[u8], long: f32) -> Vec<Note> {
@@ -774,7 +788,7 @@ mod tests {
     #[test]
     fn a_line_has_no_holes_where_a_machine_leaves_them() {
         let notes = line(&[69, 71, 72, 74, 72, 71], 0.4);
-        let h = How { style: named("ROMANTIC").unwrap(), bpm: None, swung: false, free: false, dirty: false, seed: 5 };
+        let h = How { style: named("ROMANTIC").unwrap(), bpm: None, swung: false, free: false, dirty: false, seed: 5, struck: None, mutes: None };
         assert!(plan(&notes, Hand::Wind, &h).iter().filter(|s| s.tied).count() >= 4);
         let (glued, cut) = (sound(&notes, Hand::Wind, &h, 2.0), sound(&notes, Hand::Wind, &how("STRAIGHT", false), 2.0));
         assert!(dip(&glued, 0.2, 2.2) > 0.6, "{}", dip(&glued, 0.2, 2.2));
@@ -817,6 +831,14 @@ mod tests {
             assert!(p.iter().zip(&notes).all(|(p, n)| p.at == n.start && p.loud == n.loud), "{}", s.name);
             assert_eq!(p.len(), notes.len(), "nothing is added to {}", s.name);
         }
+    }
+
+    #[test]
+    fn only_who_is_said_to_mute_the_strings_does() {
+        let notes = line(&[40, 40, 43, 40, 45, 40], 0.2);
+        let muted = |mutes| plan(&notes, Hand::Guitar, &How { mutes, ..how("METAL", false) }).iter().filter(|s| s.mute || s.short).count();
+        assert_eq!((muted(Some(false)), muted(Some(true))), (0, 6));
+        assert!(muted(None) > 2);
     }
 
     #[test]
