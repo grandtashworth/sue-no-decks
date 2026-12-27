@@ -4,6 +4,32 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-27
+
+Pick a mood, and real instruments play it.
+
+### Added
+
+- Real bass guitars, double basses and synth basses play the bass, each where it suits the music. They come from the packs in `sounds/free`.
+- Recorded guitars, pianos, electric pianos, pads and synths play the chords and the lead where there is a pack for them. FluidR3 plays the rest.
+- `docs/song-sheet.md`: a description of a song and its instruments that the desk can be given, and `tools/sheet.py`, which checks one and finds the nearest free sounds.
+- MOOD on BUILD A SONG: hopeful, melancholic, dark, aggressive, hypnotic, cinematic, lo-fi or distorted. Each has its own drums, bass, instruments, speed and key. A FEELING picked in STEP BY STEP sets it too. With only a mood picked, SURPRISE ME finds a kind of music that has it.
+- `tools/sounds.py` measures how bright and rough every sound is and how long it rings, and lists the ones that suit each mood.
+- FREE SOUNDS on BUILD A SONG. It starts lit, and plays only packs whose licence is known. Press it to add the private ones.
+- SAVE SONG AS.. also writes a small text file with the names of everybody whose sounds are in the song.
+- `tools/fetch.py` downloads free packs from GitHub and archive.org. It asks the site for the licence, refuses those that forbid selling or changing, keeps the original and writes `sounds/CREDITS.md`. `sounds/sources.json` lists the packs.
+- `tools/mix.py` makes sounds the desk can play out of the originals: it puts the microphones of a drum kit together, picks the best of each drum, and measures what note a bass really plays.
+
+### Changed
+
+- Every kind of music asks for drum kits that suit it.
+- Only one song on a computer is split into parts at a time. A second one waits for the first.
+- Splitting a song needs 2 GB of memory instead of 5.5, and sounds the same.
+
+### Fixed
+
+- HOW WEIRD and KIND OF MUSIC didn't make new sounds if the speed stayed the same.
+
 ## [0.8.0] - 2026-12-27
 
 ### Added

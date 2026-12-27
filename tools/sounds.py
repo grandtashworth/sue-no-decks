@@ -9,7 +9,7 @@ It only says what it would do. Add --execute to do it. Originals are copied, nev
 A pack with a licence goes in free/, any other in private/. In a folder in the inbox, a PACK.json
 with "licence", "credit" and "from" says the same as the options.
 """
-import argparse, collections, csv, datetime, hashlib, json, pathlib, re, shutil, subprocess, sys, tempfile
+import argparse, collections, csv, datetime, hashlib, itertools, json, pathlib, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HOME = pathlib.Path(__file__).resolve().parent.parent / "sounds"
@@ -17,7 +17,7 @@ AUDIO = {".wav", ".flac", ".aif", ".aiff", ".ogg", ".mp3"}
 TEXT = re.compile(r"licen[cs]e|copying|copyright|readme|credits", re.I)
 # The folders of a pack, in the order they are listed.
 KINDS = ["kick", "snare", "clap", "hat", "open-hat", "crash", "ride", "tom", "percussion", "hits", "loops",
-         "chords", "bass", "pads", "synth", "strings", "wind", "voices", "effects", "instruments", "midi", "other"]
+         "chords", "guitar", "bass", "keys", "pads", "synth", "strings", "wind", "voices", "effects", "instruments", "midi", "other"]
 
 
 def listed(src):
@@ -166,6 +166,65 @@ def opened(src, work):
     return out
 
 
+# What a mood sounds like: how bright, how long it rings and how rough, each from 0 (the least of its
+# kind) to 1 (the most). The rest of what a mood does is in crates/core/src/mood.rs.
+MOODS = {"hopeful": (.65, .6, .2), "melancholic": (.3, .7, .2), "dark": (.12, .65, .4), "aggressive": (.85, .35, .75), "hypnotic": (.5, .12, .35),
+         "cinematic": (.45, .95, .4), "lo-fi": (.1, .3, .6), "distorted": (.7, .55, .97)}
+FELT = {"kick", "snare", "clap", "hat", "open-hat", "crash", "ride", "tom", "percussion", "hits", "bass", "guitar", "keys", "pads", "synth", "strings", "wind", "voices", "effects", "chords"}
+
+
+AS_NUMBERS = ["-t", "5", "-ac", "1", "-ar", "32000", "-f", "f32le"]
+
+
+def feel_many(files):
+    """The same for a batch, opened by one ffmpeg: starting it again for each is most of the work."""
+    with tempfile.TemporaryDirectory(dir=HOME / "logs") as d:
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "1"]
+        for f in files:
+            cmd += ["-i", str(f)]
+        for i in range(len(files)):
+            cmd += ["-map", f"{i}:a:0", *AS_NUMBERS, f"{d}/{i}"]
+        good = subprocess.run(cmd, capture_output=True).returncode == 0
+        return [feel(f, pathlib.Path(d, str(i)).read_bytes() if good else None) for i, f in enumerate(files)]
+
+
+def feel(f, raw=None):
+    """How bright a sound is (Hz), how long it rings (seconds until it is 30 dB down) and how rough (0 to 1)."""
+    import numpy as np
+    if raw is None:  # one of its batch couldn't be read
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f, *AS_NUMBERS, "-"], capture_output=True).stdout
+    x = np.frombuffer(raw, np.float32)
+    if len(x) < 320 or np.abs(x).max() < 1e-4:
+        return "", "", ""
+    x = x[int(np.argmax(np.abs(x) > np.abs(x).max() * .03)):]
+    env = np.sqrt([np.mean(b ** 2) for b in np.array_split(x, max(1, len(x) // 320))])
+    long = (np.where(env > env.max() * .0316)[0][-1] + 1) * .01
+    y = x[:16000]
+    p = np.abs(np.fft.rfft(y * np.hanning(len(y)))) ** 2 + 1e-12
+    hz = np.fft.rfftfreq(len(y), 1 / 32000)
+    k = (hz > 40) & (hz < 12000)
+    return round(float((hz * p).sum() / p.sum())), round(float(long), 2), round(float(np.exp(np.mean(np.log(p[k]))) / np.mean(p[k])), 8)
+
+
+def moods(rows):
+    """For each mood the quarter of every kind that is nearest to it. Free and private apart, so there
+    is a full set without the private ones."""
+    out = {m: [] for m in MOODS}
+    groups = collections.defaultdict(list)
+    for r in rows:
+        if r.get("bright") not in ("", None):
+            groups[r["half"], r["kind"]].append(r)
+    for g in groups.values():
+        place = {}
+        for i, k in enumerate(("bright", "rings", "rough")):
+            for at, r in enumerate(sorted(g, key=lambda r: float(r[k]))):
+                place.setdefault(r["path"], [0, 0, 0])[i] = at / max(1, len(g) - 1)
+        for m, want in MOODS.items():
+            near = sorted(place, key=lambda p: sum((a - b) ** 2 for a, b in zip(place[p], want)))
+            out[m] += near[:max(3, len(g) // 4)]
+    return out
+
+
 def look(f):
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=sample_rate,channels:format=duration", "-of", "json", f], capture_output=True, text=True)
     try:
@@ -195,16 +254,22 @@ def catalogue():
         sounds = [r for r in new if r["kind"] not in ("instruments", "midi")]
         for r, (s, rate, ch) in zip(sounds, pool.map(lambda r: look(HOME / r["path"]), sounds)):
             r.update(seconds=s, rate=rate, channels=ch)
+        felt = [r for r in rows if r["kind"] in FELT and not old.get((r["path"], r["bytes"]), {}).get("bright")]
+        batches = [[HOME / r["path"] for r in felt[i:i + 40]] for i in range(0, len(felt), 40)]
+        for r, (b, l, n) in zip(felt, itertools.chain.from_iterable(pool.map(feel_many, batches))):
+            r.update(bright=b, rings=l, rough=n)
         for r, h in zip(new, pool.map(lambda r: digest(HOME / r["path"]), new)):
             r["sha256"] = h
     for r in rows:
         was = old.get((r["path"], r["bytes"]))
         if was:
-            r.update({k: was[k] for k in ("seconds", "rate", "channels", "sha256")})
+            r.update({k: was[k] for k in ("seconds", "rate", "channels", "sha256", "bright", "rings", "rough") if was.get(k) not in ("", None)})
     with open(HOME / "CATALOGUE.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, ["path", "half", "pack", "kind", "seconds", "bpm", "rate", "channels", "bytes", "licence", "sha256"])
+        w = csv.DictWriter(f, ["path", "half", "pack", "kind", "seconds", "bpm", "rate", "channels", "bytes", "licence", "bright", "rings", "rough", "sha256"])
         w.writeheader()
         w.writerows(rows)
+    felt = moods(rows)
+    (HOME / "MOODS.json").write_text(json.dumps({m: sorted(l) for m, l in felt.items()}, ensure_ascii=False))
     all_ = sum((n for *_, n in table), collections.Counter())
     text = [f"# What is in here\n\n{len(rows)} sounds, written {datetime.date.today()} by `tools/sounds.py catalogue`. Every file is in `CATALOGUE.csv`.\n"]
     for half, title in (("free", "Free: the licence is known"), ("private", "Private: nobody knows whose these are, so don't publish songs made with them")):
@@ -214,6 +279,9 @@ def catalogue():
                 what = ", ".join(f"{n[k]} {k}" for k in KINDS if n[k])
                 text.append(f"| {name} | {sum(n.values())} | {what} | {info.get('licence', 'unknown')} | {info.get('credit', '')} |\n")
     text.append("\n## By kind\n\n| Kind | Sounds |\n|---|---|\n" + "".join(f"| {k} | {all_[k]} |\n" for k in KINDS if all_[k]))
+    what = {r["path"]: r["kind"] for r in rows}
+    text.append("\n## By mood\n\nMeasured: how bright, how long it rings, how rough. A sound can have several.\n\n| Mood | Sounds | Most of them |\n|---|---|---|\n")
+    text += [f"| {m} | {len(l)} | {', '.join(f'{n} {k}' for k, n in collections.Counter(what[p] for p in l).most_common(5))} |\n" for m, l in felt.items()]
     (HOME / "CATALOGUE.md").write_text("".join(text))
     print(f"{len(rows)} sounds in the catalogue, {len(new)} of them new")
 

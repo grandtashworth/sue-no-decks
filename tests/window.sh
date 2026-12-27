@@ -85,7 +85,11 @@ drag 1029 675 1390 675; until_ok song 'b[1] == (0, "LEAD", 24, 32)' || fail "a b
 xdotool key Delete; until_ok song 'len(b) == 1' || fail "DELETE: $(say deck_build)"
 xdotool key ctrl+z; until_ok song 'len(b) == 2' || fail "CTRL+Z: $(say deck_build)"
 page 1559 219; until_ok song 's["music"] == "ROCK" and s["bpm"] == 120' || fail "KIND OF MUSIC: $(say deck_build)"
-page 1559 263; until_ok song 's["weird"] == 1' || fail "HOW WEIRD: $(say deck_build)"
+page 1559 263; until_ok song 's["mood"] == "HOPEFUL"' || fail "MOOD: $(say deck_build)"
+page 1360 263; until_ok song 's["mood"] == "" and s["bpm"] == 120' || fail "MOOD back: $(say deck_build)"
+page 1559 307; until_ok song 's["weird"] == 1' || fail "HOW WEIRD: $(say deck_build)"
+page 1518 389; until_ok song 's["private_sounds"] is True' || fail "ALL SOUNDS: $(say deck_build)"
+page 1518 389; until_ok song 's["private_sounds"] is False' || fail "FREE SOUNDS: $(say deck_build)"
 page 355 480; until_ok song 's["beats"] >= 112 and len(b) > 8' || fail "SURPRISE ME: $(say deck_build)"
 sleep .3; shot 6-song
 xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving the song: $(say deck_console | tail -4)"

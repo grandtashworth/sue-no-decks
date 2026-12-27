@@ -67,6 +67,10 @@ Suno has no fixed list of words or directions, and treats them as hints. The tip
 
 **Kinds of music.** Pick one of 17 above the pads and the eight sounds play it. For twelve of them the speeds, the beats, the bass and the chords were measured: averages over more than 2,000 songs written out as tab, so a snare lands where punk puts it and a hi-hat swings where jazz does. The rest are by the book. HOW WEIRD goes from how people play it to things falling over.
 
+**Moods.** Pick one and the drums, bass, instruments, speed and key follow. Which sounds are dark or hopeful isn't guesswork: every sound is measured for how bright and rough it is and how long it rings. A FEELING picked in STEP BY STEP is the mood here too.
+
+**Free sounds, with thanks.** The desk starts with packs whose licence is known, and saving a song writes down whose they are. `tools/fetch.py get --execute` downloads [the list](sounds/CREDITS.md) from the people who made them: real drum kits, bass guitars and drum machines.
+
 **Recorded instruments.** Bass, chords and lead are played on real recordings from [FluidR3](https://packages.debian.org/stable/fluid-soundfont-gm), a free set under the MIT licence: `sudo apt install fluid-soundfont-gm`. A `.sf2` file of your own in the folder below is used instead. With neither, the desk makes the sounds itself.
 
 **A library of sounds.** [`sounds/`](sounds/README.md) keeps every pack sorted by what it is and whose it is: drop a pack in the inbox and run `tools/sounds.py inbox --execute`.

@@ -67,15 +67,18 @@ impl Desk {
         };
         let music = if b.song.music.is_empty() { "PLAIN".into() } else { b.song.music.clone() };
         set(side.top(44.0), Make::Music(false), Make::Music(true), "KIND OF MUSIC", music);
+        let mood = if b.song.mood.is_empty() { "ANY".into() } else { b.song.mood.clone() };
+        set(side.top(44.0), Make::Mood(false), Make::Mood(true), "MOOD", mood);
         set(side.top(44.0), Make::Weird(false), Make::Weird(true), "HOW WEIRD", ["NOT", "A BIT", "STRANGE", "VERY"][b.song.weird.min(3)].into());
         side.top(3.0);
         let keys = [
-            (Make::Chop, if b.chopping { "FINDING THE BEAT" } else { "CHOP A SONG.." }, b.chopping, false),
+            (Make::Chop, if b.chopping { "LISTENING.." } else { "CHOP A SONG.." }, b.chopping, false),
             (Make::Sound, "ADD A SOUND..", false, false),
             (Make::Empty, "EMPTY THIS PAD", false, !own),
+            (Make::Mine(!b.song.mine), if b.song.mine { "ALL SOUNDS" } else { "FREE SOUNDS" }, !b.song.mine, false),
         ];
         for (i, (m, name, lit, dead)) in keys.into_iter().enumerate() {
-            out.push(key(side.cell(i, 1, 3).inset(3.0), Act::Make(m), name, lit, Tone::Green, dead));
+            out.push(key(side.cell(i, 2, 2).inset(3.0), Act::Make(m), name, lit, Tone::Green, dead));
         }
         let (_, levels) = app.meters();
         for slot in 0..SLOTS {

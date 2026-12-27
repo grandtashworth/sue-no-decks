@@ -5,9 +5,10 @@ use crate::pages::Page;
 use crate::sound::Player;
 use decks_core::audio::{Clip, RATE};
 use decks_core::kit::{KIT, frames};
+use decks_core::mood::{self, MOODS};
 use decks_core::recipe::{self, RECIPES};
 use decks_core::song::{self, Block, LANES, MOST, Pad, SLOTS, Song, Sounds};
-use decks_core::{Fault, Level, Origin, files};
+use decks_core::{Fault, Level, Origin, files, words};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,8 @@ pub enum Make {
     /// Another kind of music, up or down the list, and how odd.
     Music(bool),
     Weird(bool),
+    Mine(bool),
+    Mood(bool),
     Add,
     Copy,
     Remove,
@@ -46,6 +49,8 @@ pub enum Make {
 #[derive(Default)]
 pub struct Bench {
     pub song: Song,
+    /// The mood the words for Suno had last.
+    pub felt: &'static str,
     pub sounds: Sounds,
     pub shapes: HashMap<usize, Vec<f32>>,
     /// The song the sounds were made for.
@@ -153,7 +158,7 @@ impl App {
     /// Get the sounds ready for the speed and the pads as they are now.
     pub fn tune(&mut self) {
         let b = &mut self.bench;
-        if b.tuning || b.tuned.as_ref().is_some_and(|t| t.bpm == b.song.bpm && t.pads == b.song.pads) {
+        if b.tuning || b.tuned.as_ref().is_some_and(|t| t.bpm == b.song.bpm && t.pads == b.song.pads && t.sounds_like(&b.song)) {
             return;
         }
         b.tuning = true;
@@ -298,8 +303,36 @@ impl App {
         let s = &self.bench.song;
         match recipe::named(&s.music) {
             None => "The desk's own plain sounds".into(),
+            Some(r) if !s.mood.is_empty() => format!("{}, {}, at {:.0} beats a minute", r.name, s.mood, s.bpm),
             Some(r) if r.heard == 0 => format!("{} at {:.0} beats a minute, the way it is usually made", r.name, s.bpm),
             Some(r) => format!("{} at {:.0} beats a minute, from what {} songs of that kind do", r.name, s.bpm, r.heard),
+        }
+    }
+
+    pub fn set_mood(&mut self, name: &str) {
+        let was = self.bench.song.clone();
+        self.retune(|s| {
+            s.mood = name.into();
+            if let Some(m) = mood::named(name).filter(|_| s.music.is_empty()) {
+                s.music = m.kinds[0].into();
+            }
+            // A sad song is slower. Only where nobody's own sounds have set the speed.
+            let by = |n: &str| mood::named(n).map_or(1.0, |m| m.fast);
+            if s.pads.is_empty() {
+                let usual = if was.music == s.music { s.bpm / by(&was.mood) } else { recipe::named(&s.music).map_or(s.bpm, |r| r.bpm.1.into()) };
+                s.bpm = (usual * by(name)).round().clamp(56.0, 200.0);
+            }
+        });
+        self.say(Origin::Deck, Level::Info, self.about_music());
+    }
+
+    /// A feeling picked for Suno is the mood of the song on the pads too. Only when it changes, so
+    /// a mood picked on the pads stays while the words are written.
+    pub fn feel(&mut self) {
+        let now = self.tags.iter().find_map(|t| mood::named(&words::split(t).2)).map_or("", |m| m.name);
+        if now != self.bench.felt {
+            self.bench.felt = now;
+            self.set_mood(now);
         }
     }
 
@@ -320,7 +353,13 @@ impl App {
                 let seed = decks_suno::random().map_or(1, |s| s.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b.into())));
                 self.pause();
                 self.bench.finger = None;
-                self.change_song(|s| s.surprise(seed));
+                self.change_song(|s| {
+                    // Only a mood was picked: any kind of music that has it will do.
+                    if let Some(m) = mood::named(&s.mood).filter(|_| s.music.is_empty()) {
+                        s.music = m.kinds[seed as usize % m.kinds.len()].into();
+                    }
+                    s.surprise(seed);
+                });
                 (self.bench.at, self.bench.picked) = (0.0, None);
                 self.say(Origin::Deck, Level::Good, format!("{}. Drag its blocks about, or press SURPRISE ME for another", self.about_music()));
                 self.run();
@@ -339,6 +378,24 @@ impl App {
             }
             Make::Weird(up) => {
                 self.retune(|s| s.weird = if up { (s.weird + 1).min(3) } else { s.weird.saturating_sub(1) });
+            }
+            Make::Mood(up) => {
+                let n = MOODS.len() + 1;
+                let at = MOODS.iter().position(|m| m.name == self.bench.song.mood).map_or(0, |i| i + 1);
+                let at = (at + if up { 1 } else { n - 1 }) % n;
+                self.set_mood(at.checked_sub(1).map_or("", |i| MOODS[i].name));
+            }
+            Make::Mine(mine) => {
+                self.retune(|s| s.mine = mine);
+                self.say(
+                    Origin::Deck,
+                    Level::Info,
+                    if mine {
+                        "Also plays your private packs. Nobody knows who owns those, so don't publish a song made with them"
+                    } else {
+                        "Plays only packs whose licence is known. Saving a song also writes down whose they are"
+                    },
+                );
             }
             Make::Add => {
                 let at = self.beat().round() as usize;
@@ -504,7 +561,7 @@ impl App {
             .collect();
         let blocks: Vec<_> = s.blocks.iter().map(|b| json!({ "pad": b.pad, "lane": LANES[b.lane], "at": b.at, "beats": b.beats })).collect();
         let kinds: Vec<_> = RECIPES.iter().map(|r| r.name).collect();
-        json!({ "music": s.music, "weird": s.weird, "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
+        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
             "playing": self.running(), "getting_ready": self.bench.tuning || self.bench.chopping })
     }
 
@@ -517,8 +574,15 @@ impl App {
             let name = if m.is_empty() { "" } else { recipe::named(m).ok_or_else(|| Fault::deck(format!("The desk has no recipe for {m}")))?.name };
             self.retune(|s| s.music = name.into());
         }
+        if let Some(m) = ask["mood"].as_str() {
+            let name = if m.is_empty() { "" } else { mood::named(m).ok_or_else(|| Fault::deck(format!("The desk has no mood called {m}")))?.name };
+            self.set_mood(name);
+        }
         if let Some(w) = ask["weird"].as_u64() {
             self.retune(|s| s.weird = w.min(3) as usize);
+        }
+        if let Some(m) = ask["private_sounds"].as_bool() {
+            self.retune(|s| s.mine = m);
         }
         if let Some(list) = ask["blocks"].as_array() {
             let mut all = Vec::new();
@@ -579,6 +643,25 @@ mod tests {
         a.bench.tuning = true;
         a.turn(Page::Build);
         a
+    }
+
+    #[test]
+    fn a_feeling_for_suno_is_the_mood_of_the_pads() {
+        let mut a = app();
+        a.tags.push("very dark".into());
+        a.edited();
+        assert_eq!((a.bench.song.mood.as_str(), a.bench.song.music.as_str()), ("DARK", "DARKWAVE"));
+        a.make(Make::Mood(true));
+        a.tags.push("piano".into());
+        a.edited();
+        assert_eq!(a.bench.song.mood, "AGGRESSIVE", "a mood picked on the pads stays while other words are added");
+        let usual = a.bench.song.bpm;
+        a.make(Make::Mood(false));
+        a.make(Make::Mood(true));
+        assert!((a.bench.song.bpm - usual).abs() <= 1.0, "there and back is the same speed");
+        a.tags.clear();
+        a.edited();
+        assert_eq!(a.bench.song.mood, "");
     }
 
     #[test]

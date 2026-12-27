@@ -75,7 +75,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Drive,
         comp: Comp::Eights,
         lead: Voice::Drive,
-        like: "acoustic|rock|pearl|zkc|zac|gm",
+        like: "big rusty|muldjordkit|drskit|pearl",
     },
     Recipe {
         name: "POP",
@@ -103,7 +103,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Keys,
         comp: Comp::Hold,
         lead: Voice::Keys,
-        like: "pearl|gmrock|acoustic|fpc",
+        like: "virtuosity|drskit|pearl",
     },
     Recipe {
         name: "METAL",
@@ -131,7 +131,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Drive,
         comp: Comp::Eights,
         lead: Voice::Drive,
-        like: "rock and metal|pearl|millo",
+        like: "muldjordkit|big rusty|pearl",
     },
     Recipe {
         name: "PUNK",
@@ -159,7 +159,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Drive,
         comp: Comp::Eights,
         lead: Voice::Drive,
-        like: "rock|pearl|millo|gmrock",
+        like: "big rusty|unruly|muldjordkit|pearl",
     },
     Recipe {
         name: "FUNK",
@@ -187,7 +187,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Pluck,
         comp: Comp::Stabs,
         lead: Voice::Organ,
-        like: "pearl|electric|fpc|acoustic",
+        like: "virtuosity|drskit|pearl",
     },
     Recipe {
         name: "REGGAE",
@@ -202,7 +202,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Organ,
         comp: Comp::Off,
         lead: Voice::Organ,
-        like: "pearl|circafrique|acoustic|gmrock",
+        like: "virtuosity|pearl|circafrique",
     },
     Recipe {
         name: "BLUES",
@@ -230,7 +230,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Organ,
         comp: Comp::Hold,
         lead: Voice::Drive,
-        like: "pearl|acoustic|gmrock",
+        like: "drskit|virtuosity|pearl",
     },
     Recipe {
         name: "COUNTRY",
@@ -255,7 +255,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Strum,
         comp: Comp::Strum,
         lead: Voice::Pluck,
-        like: "pearl|acoustic|gmrock",
+        like: "drskit|virtuosity|pearl",
     },
     Recipe {
         name: "FOLK",
@@ -270,7 +270,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Strum,
         comp: Comp::Strum,
         lead: Voice::Pluck,
-        like: "acoustic|hand|pearl",
+        like: "swirly|gimme a hand|virtuosity",
     },
     Recipe {
         name: "JAZZ",
@@ -292,7 +292,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Keys,
         comp: Comp::Stabs,
         lead: Voice::Keys,
-        like: "pearl|acoustic|soft",
+        like: "virtuosity|gogodze phu 2",
     },
     Recipe {
         name: "DARKWAVE",
@@ -320,7 +320,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Pad,
         comp: Comp::Hold,
         lead: Voice::Pluck,
-        like: "hardelectro|vintage|606|808|909|dance",
+        like: "rd6|tr808|synthesizer percussion|hard electro",
     },
     Recipe {
         name: "INDUSTRIAL",
@@ -344,7 +344,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Drive,
         comp: Comp::Eights,
         lead: Voice::Buzz,
-        like: "metal percs|hardelectro|audiophob|x-kit|909",
+        like: "volca|hard electro|gogodze phu 2|audiophob",
     },
     // By the book: there were no songs of these to measure.
     Recipe {
@@ -360,7 +360,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Keys,
         comp: Comp::Stabs,
         lead: Voice::Pluck,
-        like: "kit house|909|clap house|hihat house|d2",
+        like: "/rd6|/tr8/|hard electro",
     },
     Recipe {
         name: "TECHNO",
@@ -375,7 +375,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Buzz,
         comp: Comp::Stabs,
         lead: Voice::Buzz,
-        like: "909|techno|hardelectro|d2",
+        like: "/rd6|volca|/tr8/|hard electro",
     },
     Recipe {
         name: "HIP HOP",
@@ -390,7 +390,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Keys,
         comp: Comp::Hold,
         lead: Voice::Keys,
-        like: "hip|808|sp1200|mpc",
+        like: "808|mailbox badger|/tr8/",
     },
     Recipe {
         name: "SYNTHWAVE",
@@ -405,7 +405,7 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Pad,
         comp: Comp::Hold,
         lead: Voice::Buzz,
-        like: "linn|vintage|707|808|606|dance",
+        like: "synthesizer percussion|/rd6|/tr8/",
     },
     Recipe {
         name: "DRUM AND BASS",
@@ -420,6 +420,6 @@ pub const RECIPES: [Recipe; 17] = [
         chords: Voice::Pad,
         comp: Comp::Hold,
         lead: Voice::Pluck,
-        like: "break|jungle|d2|dance",
+        like: "varibreaks|mailbox badger|/rd6",
     },
 ];

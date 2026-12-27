@@ -12,6 +12,7 @@ use decks_core::files::{self, Entry as File, Kind};
 use decks_core::ledger::Ledger;
 use decks_core::library::{Library, Song};
 use decks_core::limits::Limits;
+use decks_core::mood;
 use decks_core::patch::{self, Material, Tool};
 use decks_core::price;
 use decks_core::project::{Config, Project};
@@ -465,6 +466,8 @@ impl App {
         (self.avoid, self.respell) = (p.prefs.avoid.clone(), p.prefs.respell.clone());
         self.sing = if p.prefs.script.trim().is_empty() { Sing::Suno } else { Sing::Mine };
         (self.voice, self.tags, self.channel) = (p.prefs.voice, p.prefs.tags.clone(), p.prefs.mic_channel);
+        // The song on the pads was saved with a mood of its own.
+        self.bench.felt = self.tags.iter().find_map(|t| mood::named(&words::split(t).2)).map_or("", |m| m.name);
         self.mics = sound::mics();
         self.mic = self.mics.iter().position(|m| m.id == p.prefs.mic).unwrap_or(0);
         self.deck_says(format!("Project {} is on the desk", p.name()));
@@ -631,6 +634,7 @@ impl App {
     /// Something that would be sent has changed, so the safety goes back on.
     pub fn edited(&mut self) {
         self.armed = false;
+        self.feel();
         // Whoever starts writing means to write the words.
         if self.focus == Some(Field::Script) && !self.script.text.trim().is_empty() {
             self.sing = Sing::Mine;
@@ -1191,10 +1195,24 @@ impl App {
             Some(k) => (k.clip.clone(), k.version),
             None => (self.mix(), 0),
         };
+        // A song the desk played itself, with other people's sounds.
+        let song = (d == SONG).then(|| self.bench.song.clone());
         let post = self.post.clone();
         self.deck_says(format!("Saving {}", path.display()));
         std::thread::spawn(move || {
             let done = if matches!(end.as_str(), "mp3" | "flac") { convert(&clip, &path) } else { clip.save(&path) };
+            let thanks = song.map_or(vec![], |s| s.credits());
+            if done.is_ok() && !thanks.is_empty() {
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                let to = files::free(path.parent().unwrap_or(Path::new("/")), &stem, " credits.txt");
+                let text = format!(
+                    "The sounds in {stem} were recorded by these people. Put their names with it when you publish it.\n\n{}\n",
+                    thanks.join("\n")
+                );
+                if let Err(e) = std::fs::write(&to, text) {
+                    post(Event::Saved(d, version, Err(Fault::deck(format!("The song is saved, but not {}: {e}", to.display())))));
+                }
+            }
             post(Event::Saved(d, version, done.map(|()| path)));
         });
     }

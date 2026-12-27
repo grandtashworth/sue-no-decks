@@ -14,7 +14,9 @@ pub fn split(env: &Environment, model: &Path, clip: &Clip, folder: &Path, mut do
     done(0.0);
     let song = resample(&clip.frames, f64::from(RATE) / f64::from(HZ));
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).max(1));
-    let mut session = Session::builder(env)?.with_intra_threads(threads)?.commit_from_file(model)?;
+    // The runtime likes to work out everything in the model that never changes beforehand. For this
+    // one that fills 5.5 GB instead of 2, and makes it no faster.
+    let mut session = Session::builder(env)?.with_intra_threads(threads)?.with_disabled_optimizers("ConstantFolding")?.commit_from_file(model)?;
     // The model was taught on songs brought to the same level.
     let mid = |f: &[f32; 2]| (f[0] + f[1]) * 0.5;
     let mean = song.iter().map(mid).sum::<f32>() / song.len().max(1) as f32;

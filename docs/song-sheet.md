@@ -1,0 +1,56 @@
+# A song sheet
+
+One JSON file for each song, so the desk can play it again with its own instruments. It says what is heard, not what to buy: the desk looks for the nearest of its own sounds by `kind`, `sound` and `mood`. The desk only reads what is given here. It never changes it.
+
+```json
+{
+  "sheet": 1,
+  "title": "Hold the Line",
+  "artist": "The Example",
+  "audio": "/full/path/hold-the-line.flac",
+  "stems": { "drums": "/full/path/drums.wav" },
+  "score": "/full/path/hold-the-line.mid",
+  "origin": "Words and tune by the artist, first recording made with Suno in 2026",
+  "bpm": 104,
+  "key": "A minor",
+  "time": "4/4",
+  "music": "DARKWAVE",
+  "mood": "DARK",
+  "parts": [
+    { "name": "INTRO", "from": 0.0, "to": 18.4 },
+    { "name": "VERSE 1", "from": 18.4, "to": 46.1 }
+  ],
+  "instruments": [
+    {
+      "name": "bass guitar",
+      "kind": "bass",
+      "role": "bass",
+      "sound": { "bright": 4, "rings": 2, "rough": 3 },
+      "describe": "Picked near the bridge, a little dirt, mutes between the notes. Follows the kick in the verses, runs up to the root in the chorus",
+      "parts": ["VERSE 1"],
+      "loud": 4,
+      "sure": 4
+    }
+  ],
+  "voice": "Low, close to the microphone, half spoken in the verses, doubled in the chorus",
+  "artist_words": "What the artist sounds like, in words a listener would use"
+}
+```
+
+| Field | What |
+|---|---|
+| `audio` | the best copy there is: WAV or FLAC before MP3 |
+| `stems`, `score` | only if there are any. Leave them out otherwise |
+| `origin` | how this recording came about, plainly and truthfully. It stays on this computer |
+| `music` | the nearest of the desk's kinds: ROCK, POP, METAL, PUNK, FUNK, REGGAE, BLUES, COUNTRY, FOLK, JAZZ, DARKWAVE, INDUSTRIAL, HOUSE, TECHNO, HIP HOP, SYNTHWAVE, DRUM AND BASS |
+| `mood` | HOPEFUL, MELANCHOLIC, DARK, AGGRESSIVE, HYPNOTIC, CINEMATIC, LO-FI or DISTORTED |
+| `parts` | in seconds. A part at another speed than the song has a `bpm` of its own |
+| `kind` | kick, snare, clap, hat, open-hat, crash, ride, tom, percussion, hits, loops, guitar, bass, keys, organ, pads, synth, strings, wind, voices, effects. One entry for each drum. An instrument with two clearly different sounds, such as muted chugs in the verse and ringing chords in the chorus, gets two entries, never an average |
+| `role` | drums, bass, chords, lead, texture or voice |
+| `sound` | each from 1 (least) to 5 (most), decimals allowed: how bright, how long it rings, how rough |
+| `describe` | what it is, how it is played, what it does in the song, what comes before it in the chain: amplifier, echo, room |
+| `parts` | where it plays. Leave it out if it plays all the way |
+| `loud` | 1 (barely there) to 5 (in front) |
+| `sure` | 1 (a guess) to 5 (certain). Honest guesses are useful, false certainty isn't |
+
+Check them: `tools/sheet.py /path/to/sheets/*.json`

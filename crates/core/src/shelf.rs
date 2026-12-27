@@ -2,6 +2,7 @@
 //! Nothing in it is ever changed.
 
 use crate::audio::{Clip, RATE};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -14,6 +15,8 @@ pub enum Kind {
     Crash,
     Tom,
     Odd,
+    /// One note of an instrument, counted as MIDI does: 33 is a low A.
+    Note(u8),
     /// A whole chord on a guitar: its root, and whether it is minor.
     Strum(u8, bool),
 }
@@ -27,7 +30,7 @@ pub struct Sound {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Shelf(pub Vec<Sound>);
+pub struct Shelf(pub Vec<Sound>, HashMap<String, HashSet<String>>);
 
 pub fn folder() -> PathBuf {
     crate::data_dir().join("sounds")
@@ -73,6 +76,8 @@ pub fn sort(path: &str) -> Option<Kind> {
                 "crash" => Some(Kind::Crash),
                 "tom" => Some(Kind::Tom),
                 "percussion" | "hits" => Some(Kind::Odd),
+                // tools/mix.py puts the note first: 033_v2_r1.
+                "bass" | "guitar" | "keys" | "pads" | "synth" | "strings" | "wind" => stem.get(..3)?.parse().ok().map(Kind::Note),
                 _ => None,
             };
         }
@@ -130,10 +135,23 @@ pub fn sort(path: &str) -> Option<Kind> {
     of(stem).or_else(|| up.take(2).find_map(of))
 }
 
+/// Who to thank for a sound, from the PACK.json that tools/sounds.py puts with every pack.
+pub fn credit(sound: &Path) -> Option<String> {
+    let pack = sound.ancestors().skip(1).take(8).find_map(|d| std::fs::read(d.join("PACK.json")).ok())?;
+    let pack: serde_json::Value = serde_json::from_slice(&pack).ok()?;
+    let of = |k: &str| pack[k].as_str().filter(|s| !s.is_empty() && *s != "unknown");
+    let name = of("name")?;
+    Some(match (of("licence"), of("credit")) {
+        (Some(l), Some(by)) => format!("{name}, by {by}. {l}. {}", of("from").unwrap_or_default()).trim_end().to_string(),
+        _ => format!("{name}: NOBODY KNOWS WHOSE THIS IS. Don't publish this song"),
+    })
+}
+
 impl Shelf {
-    pub fn read(root: &Path) -> Shelf {
+    /// The packs whose licence is known, or with `mine` everything there is.
+    pub fn read(root: &Path, mine: bool) -> Shelf {
         let mut out = Vec::new();
-        let mut todo = vec![(root.to_path_buf(), 0)];
+        let mut todo = vec![(if mine { root.to_path_buf() } else { root.join("free") }, 0)];
         while let Some((dir, deep)) = todo.pop() {
             let Ok(list) = std::fs::read_dir(&dir) else { continue };
             for e in list.flatten() {
@@ -141,7 +159,8 @@ impl Shelf {
                 // Links to packs elsewhere count, and one that goes in circles ends soon.
                 let Ok(meta) = std::fs::metadata(&path) else { continue };
                 if meta.is_dir() {
-                    if deep < 7 {
+                    // One that starts with a dot is still being made.
+                    if deep < 7 && !e.file_name().to_string_lossy().starts_with('.') {
                         todo.push((path, deep + 1));
                     }
                     continue;
@@ -158,16 +177,53 @@ impl Shelf {
         }
         // A disk lists files in any order, and the same seed has to give the same song.
         out.sort_by(|a, b| a.tags.cmp(&b.tags));
-        Shelf(out)
+        let moods = std::fs::read(root.join("MOODS.json")).ok().and_then(|b| serde_json::from_slice::<HashMap<String, HashSet<String>>>(&b).ok());
+        let small =
+            |m: HashMap<String, HashSet<String>>| m.into_iter().map(|(k, v)| (k, v.into_iter().map(|p| p.to_lowercase()).collect())).collect();
+        Shelf(out, moods.map_or_else(HashMap::new, small))
+    }
+
+    /// An instrument to play on: notes a few steps apart, all from one. `like` says which, by the
+    /// folder it is in, and with `any` another bass will do if there is none of those.
+    pub fn instrument(&self, like: &str, any: bool, reach: std::ops::RangeInclusive<i32>, luck: usize) -> Vec<(i32, &Sound, Clip)> {
+        let mut sets: std::collections::BTreeMap<&str, Vec<(i32, &Sound)>> = Default::default();
+        for s in &self.0 {
+            if let Kind::Note(n) = s.kind {
+                sets.entry(s.tags.rsplit_once('/').map_or("", |t| t.0)).or_default().push((n.into(), s));
+            }
+        }
+        // Stretched too far from where it was recorded, nothing sounds like itself.
+        let (low, high) = (*reach.start(), *reach.end());
+        // Ghost notes only go between others. Nothing can be played on them alone.
+        sets.retain(|k, l| !k.ends_with("ghost") && l.iter().any(|n| n.0 <= low + 8) && l.iter().any(|n| n.0 >= high - 14));
+        let suits: Vec<_> = sets.keys().copied().filter(|k| like.split('|').any(|w| !w.is_empty() && k.contains(w))).collect();
+        let from = if suits.is_empty() && any { sets.keys().copied().filter(|k| k.contains("/bass")).collect() } else { suits };
+        let Some(set) = from.get(luck % from.len().max(1)).and_then(|k| sets.get(k)) else { return vec![] };
+        let mut out: Vec<(i32, &Sound, Clip)> = Vec::new();
+        for want in reach.step_by(3) {
+            let Some(near) = set.iter().map(|n| n.0).min_by_key(|n| (n - want).abs()) else { continue };
+            if out.iter().any(|o| o.0 == near) {
+                continue;
+            }
+            let same: Vec<_> = set.iter().filter(|n| n.0 == near).collect();
+            let s = same[luck / 7 % same.len()].1;
+            if let Some(c) = Clip::load(&s.path).ok().and_then(|c| tidy(c, true)) {
+                out.push((near, s, c));
+            }
+        }
+        out
     }
 
     /// One of a kind, suited to the music if there is one. Beside `near`, if that has one too, so
     /// a drum kit is mostly one kit.
-    pub fn pick(&self, kind: Kind, like: &str, near: Option<&str>, luck: usize) -> Option<(&Sound, Clip)> {
+    pub fn pick<'a>(&'a self, kind: Kind, like: &str, near: Option<&str>, mood: &str, luck: usize) -> Option<(&'a Sound, Clip)> {
         let all: Vec<&Sound> = self.0.iter().filter(|s| s.kind == kind).collect();
         let close: Vec<_> = all.iter().copied().filter(|s| near.is_some_and(|n| pack(n) == pack(&s.tags))).collect();
         let suits: Vec<_> = all.iter().copied().filter(|s| like.split('|').any(|w| !w.is_empty() && s.tags.contains(w))).collect();
-        let from = [close, suits, all].into_iter().find(|l| !l.is_empty())?;
+        // Those that have the mood come first, even from another kit.
+        let has = self.1.get(mood);
+        let felt = |l: &[&'a Sound]| -> Vec<&'a Sound> { l.iter().copied().filter(|s| has.is_some_and(|m| m.contains(&s.tags))).collect() };
+        let from = [felt(&close), felt(&suits), felt(&all), close, suits, all].into_iter().find(|l| !l.is_empty())?;
         // Some files are broken or empty. Try a few before giving up.
         (0..6).find_map(|i| {
             let s = from[(luck + i * 7) % from.len()];
@@ -232,6 +288,8 @@ mod tests {
         ] {
             assert_eq!(sort(p), Some(k), "{p}");
         }
+        assert_eq!(sort("free/Growlybass/bass/notes/033_v5_r1.flac"), Some(Kind::Note(33)));
+        assert_eq!(sort("free/Growlybass/bass/noise.flac"), None);
         for p in [
             "R/90 BPM/90_HH_TripGroove_04.wav",
             "R/One Shots/kick+HH_01.wav",
@@ -244,5 +302,26 @@ mod tests {
         }
         assert_eq!(pack("private/kits/kick/drum machines/909 kit/x.wav"), pack("private/kits/hat/drum machines/909 kit/y.wav"));
         assert_ne!(pack("private/kits/kick/drum machines/909 kit/x.wav"), pack("private/kits/hat/hats/y.wav"));
+    }
+
+    #[test]
+    fn only_free_packs_unless_asked_and_everybody_is_named() {
+        let root = std::env::temp_dir().join(format!("decks-shelf-{}", std::process::id()));
+        for (pack, about) in [
+            ("free/A", r#"{"name":"A","licence":"CC0 1.0","credit":"Ann","from":"x"}"#),
+            ("private/B", r#"{"name":"B","licence":"unknown","credit":""}"#),
+            ("free/.C", "{}"),
+        ] {
+            let kick = root.join(pack).join("kick");
+            std::fs::create_dir_all(&kick).unwrap();
+            std::fs::write(kick.join("1.wav"), b"x").unwrap();
+            std::fs::write(root.join(pack).join("PACK.json"), about).unwrap();
+        }
+        let got = |mine| Shelf::read(&root, mine).0.iter().map(|s| s.tags.clone()).collect::<Vec<_>>();
+        assert_eq!(got(false), ["free/a/kick/1.wav"]);
+        assert_eq!(got(true), ["free/a/kick/1.wav", "private/b/kick/1.wav"]);
+        assert_eq!(credit(&root.join("free/A/kick/1.wav")).unwrap(), "A, by Ann. CC0 1.0. x");
+        assert!(credit(&root.join("private/B/kick/1.wav")).unwrap().contains("Don't publish"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

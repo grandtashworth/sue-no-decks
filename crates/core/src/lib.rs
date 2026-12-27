@@ -10,6 +10,7 @@ pub mod kit;
 pub mod ledger;
 pub mod library;
 pub mod limits;
+pub mod mood;
 pub mod patch;
 pub mod price;
 pub mod project;

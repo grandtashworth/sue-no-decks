@@ -13,7 +13,8 @@ mod split;
 use decks_core::audio::{Clip, RATE, resample};
 use decks_score::{Kind, Part, Song};
 use serde_json::json;
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 pub type Any<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -58,6 +59,18 @@ fn loudness(x: &[f32]) -> f32 {
     (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
 }
 
+/// Splitting takes about 2 GB and every processor, so only one song on this computer is split at a time. The next one
+/// waits until the file is let go, which also happens if the program before it is stopped.
+fn turn(at: &Path) -> Any<File> {
+    std::fs::create_dir_all(at.parent().unwrap_or(Path::new("/")))?;
+    let lock = File::options().create(true).append(true).open(at)?;
+    if lock.try_lock().is_err() {
+        say("Waiting for another song to be split", 0.0);
+        lock.lock()?;
+    }
+    Ok(lock)
+}
+
 fn run() -> Any<()> {
     let mut again = false;
     let (mut free, mut model, mut title, mut artist, mut alone) = (Vec::new(), None, String::new(), String::new(), Kind::Guitar);
@@ -83,6 +96,7 @@ fn run() -> Any<()> {
     // Parts already split can be written down again without the slow half of the work.
     let ready = again && PARTS.iter().all(|p| folder.join(format!("{}.wav", p.0)).is_file());
     if let Some(m) = model.as_ref().filter(|_| !ready) {
+        let _turn = turn(&decks_core::data_dir().join("split.lock"))?;
         split::split(&env, m, &clip, folder, |d| say("Splitting it into parts", d))?;
     }
     let loud = loudness(&whole);
@@ -131,4 +145,18 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(1);
     }
+}
+
+#[test]
+fn a_second_song_waits_for_the_first() {
+    let at = std::env::temp_dir().join(format!("decks-turn-{}.lock", std::process::id()));
+    let first = turn(&at).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let to = at.clone();
+    let second = std::thread::spawn(move || tell.send(turn(&to).is_ok()).unwrap());
+    assert!(told.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "two at once");
+    drop(first);
+    assert!(told.recv_timeout(std::time::Duration::from_secs(5)).unwrap());
+    second.join().unwrap();
+    std::fs::remove_file(at).unwrap();
 }

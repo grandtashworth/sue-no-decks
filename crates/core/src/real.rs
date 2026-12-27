@@ -16,22 +16,27 @@ pub struct Note {
     pub loud: f32,
 }
 
-fn places() -> Vec<PathBuf> {
+fn places(mine: bool) -> Vec<PathBuf> {
     let inside = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path());
     let root = crate::shelf::folder();
     // Loose in the folder, or where tools/sounds.py puts them: free/<pack>/instruments.
-    let sorted = ["free", "private"].into_iter().flat_map(|half| inside(root.join(half))).flat_map(|p| inside(p.join("instruments")));
-    let mut own: Vec<_> = inside(root.clone()).chain(sorted).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sf2"))).collect();
+    let sorted = ["free", "private"]
+        .into_iter()
+        .take(1 + usize::from(mine))
+        .flat_map(|half| inside(root.join(half)))
+        .flat_map(|p| inside(p.join("instruments")));
+    let mut own: Vec<_> =
+        inside(root.clone()).filter(|_| mine).chain(sorted).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sf2"))).collect();
     own.sort();
     own.extend(["FluidR3_GM.sf2", "default-GM.sf2"].map(|n| PathBuf::from("/usr/share/sounds/sf2").join(n)));
     own
 }
 
 /// It is big, so whoever asks for it should let go of it again.
-pub fn font() -> Option<Font> {
-    places().into_iter().find_map(|p| {
-        let mut f = std::io::BufReader::new(std::fs::File::open(p).ok()?);
-        SoundFont::new(&mut f).ok().map(Arc::new)
+pub fn font(mine: bool) -> Option<(Font, PathBuf)> {
+    places(mine).into_iter().find_map(|p| {
+        let mut f = std::io::BufReader::new(std::fs::File::open(&p).ok()?);
+        SoundFont::new(&mut f).ok().map(|f| (Arc::new(f), p))
     })
 }
 

@@ -108,6 +108,12 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Make::Weird(_) => {
                 "From how people really play it, to odd beats, wrong instruments and things that fall over. Your song stays, only its sounds change."
             }
+            Make::Mood(_) => {
+                "How it should feel. The drums, the bass, the tune, the speed and the key are picked to suit it. A FEELING picked in STEP BY STEP sets this too."
+            }
+            Make::Mine(_) => {
+                "Lit: only packs whose licence is known play, so you can publish the song. Press it to add your private packs, for songs you keep to yourself."
+            }
             Make::Add => "Puts the pad you pressed last into the song at the line. ENTER does the same.",
             Make::Copy => "Puts another one of the picked block right after it. CTRL+D does the same.",
             Make::Remove => "Takes the picked block out of the song. DELETE does the same.",

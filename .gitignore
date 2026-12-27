@@ -7,3 +7,6 @@ CLAUDE.local.md
 # Packs of sounds are big, and not all of them may be shared.
 /sounds/*
 !/sounds/README.md
+!/sounds/CREDITS.md
+!/sounds/sources.json
+__pycache__/

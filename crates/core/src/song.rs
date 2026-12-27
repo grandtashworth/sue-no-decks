@@ -4,7 +4,7 @@ use crate::audio::{Clip, RATE};
 use crate::band::{Band, Luck};
 use crate::kit::{KIT, frames};
 use crate::shelf::{self, Shelf};
-use crate::{Fault, beat, files, kit, real, recipe};
+use crate::{Fault, beat, files, kit, mood, real, recipe};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -57,11 +57,26 @@ pub struct Song {
     pub weird: usize,
     /// Which of the many ways to play it.
     pub seed: u32,
+    /// Also the packs that nobody knows the owner of. Not for a song to publish.
+    pub mine: bool,
+    /// How it should feel. Empty is however the kind of music usually does.
+    pub mood: String,
 }
 
 impl Default for Song {
     fn default() -> Self {
-        Song { bpm: 100.0, quiet: vec![], pads: vec![], blocks: vec![], parts: vec![], music: String::new(), weird: 0, seed: 1 }
+        Song {
+            bpm: 100.0,
+            quiet: vec![],
+            pads: vec![],
+            blocks: vec![],
+            parts: vec![],
+            music: String::new(),
+            weird: 0,
+            seed: 1,
+            mine: false,
+            mood: String::new(),
+        }
     }
 }
 
@@ -120,6 +135,7 @@ impl Song {
         // Their own songs on the pads have set the speed already.
         if let Some(r) = recipe::named(&self.music).filter(|_| self.pads.is_empty()) {
             self.bpm = f32::from(r.bpm.0) + pick(usize::from(r.bpm.2 - r.bpm.0) + 1) as f32;
+            self.bpm = (self.bpm * mood::named(&self.mood).map_or(1.0, |m| m.fast)).round().clamp(56.0, 200.0);
         }
         self.blocks.clear();
         self.parts.clear();
@@ -175,17 +191,32 @@ impl Song {
         self.blocks.sort_by_key(|b| (b.lane, b.at));
     }
 
+    /// Whether the eight sounds of the kit would be the same.
+    pub fn sounds_like(&self, o: &Song) -> bool {
+        (&self.music, self.weird, self.seed, self.mine, &self.mood) == (&o.music, o.weird, o.seed, o.mine, &o.mood)
+    }
+
+    fn band(&self) -> Option<Band> {
+        let r = recipe::named(&self.music)?;
+        Some(Band::new(r, self.weird.min(3), mood::named(&self.mood), self.seed, &Shelf::read(&shelf::folder(), self.mine), real::font(self.mine)))
+    }
+
+    /// Who recorded the sounds the desk plays in it.
+    pub fn credits(&self) -> Vec<String> {
+        if self.blocks.iter().all(|b| b.pad >= KIT.len()) {
+            return vec![];
+        }
+        self.band().map_or(vec![], |b| b.credits.into_iter().collect())
+    }
+
     /// Every pad's sound, at the speed of the song.
     /// `have` are sounds made before, and the song they were for.
     pub fn sounds(&self, root: &Path, have: Option<(&Song, &Sounds)>) -> (Sounds, Vec<Fault>) {
         let have = have.filter(|h| h.0.bpm == self.bpm);
-        let same = have
-            .filter(|h| (&h.0.music, h.0.weird, h.0.seed) == (&self.music, self.weird, self.seed) || (h.0.music.is_empty() && self.music.is_empty()));
+        let same = have.filter(|h| h.0.sounds_like(self) || (h.0.music.is_empty() && self.music.is_empty()));
         let made = |i: usize| same.and_then(|h| h.1.get(&i)).cloned();
         // Looked through again each time, so a pack that was just put there is found.
-        let band = recipe::named(&self.music)
-            .filter(|_| same.is_none())
-            .map(|r| Band::new(r, self.weird.min(3), self.seed, &Shelf::read(&shelf::folder()), real::font()));
+        let band = if same.is_none() { self.band() } else { None };
         let play = |i: usize| band.as_ref().map_or_else(|| kit::make(i, self.bpm), |b| b.make(i, self.bpm));
         let mut out: Sounds = (0..KIT.len()).map(|i| (i, made(i).unwrap_or_else(|| Arc::new(play(i))))).collect();
         let mut faults = Vec::new();
