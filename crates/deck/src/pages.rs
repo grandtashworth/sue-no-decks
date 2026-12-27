@@ -17,11 +17,12 @@ pub enum Page {
     Cut,
     Notes,
     Apart,
+    Pedals,
     Voice,
     Whole,
 }
 
-pub const PAGES: [(Page, &str); 11] = [
+pub const PAGES: [(Page, &str); 12] = [
     (Page::Start, "START"),
     (Page::Guide, "STEP BY STEP"),
     (Page::Make, "MAKE A SONG"),
@@ -31,12 +32,13 @@ pub const PAGES: [(Page, &str); 11] = [
     (Page::Cut, "CUT + REMIX"),
     (Page::Notes, "GET THE NOTES"),
     (Page::Apart, "TAKE APART"),
+    (Page::Pedals, "PEDALS"),
     (Page::Voice, "MY VOICE"),
     (Page::Whole, "WHOLE DESK"),
 ];
 
 /// The start page: what each job is, in plain words, and what it costs.
-pub const CARDS: [(Page, &str, &str); 10] = [
+pub const CARDS: [(Page, &str, &str); 11] = [
     (
         Page::Guide,
         "New here? Start with this one. One easy question at a time, and at the end you have a song. You can stop after the first.",
@@ -49,6 +51,7 @@ pub const CARDS: [(Page, &str, &str); 10] = [
     (Page::Cut, "Open any recording, cut out the bits you like and put them together. Your files stay as they are.", "FREE"),
     (Page::Notes, "Turn a recording into guitar tab, sheet music and MIDI, with every instrument on its own.", "FREE"),
     (Page::Apart, "Take beats, fills and riffs out of a song, change them, and use them in a new one. Or swap every instrument.", "FREE"),
+    (Page::Pedals, "Stack pedals and amplifiers, turn their dials, match them to a song, and place each player near or far.", "FREE"),
     (Page::Voice, "Record yourself, clean it up, and teach Suno to sing with your voice.", "FREE TO RECORD"),
     (Page::Whole, "Everything at once, with all of Suno's own tools. For when you know your way around.", "SEE EACH KEY"),
 ];
@@ -98,6 +101,13 @@ impl App {
         }
         if page == Page::Apart {
             self.open_shelves();
+        }
+        if page == Page::Pedals {
+            self.open_boards();
+            self.tune();
+        }
+        if page != Page::Pedals {
+            crate::stomp::silence(self);
         }
     }
 
@@ -245,6 +255,7 @@ impl App {
             }
             Page::Guide => self.guide_next(),
             Page::Apart => self.apart_next(),
+            Page::Pedals => self.stomp_next(),
             Page::Make | Page::Change | Page::Voice => {
                 if self.page == Page::Voice && empty(0) {
                     return say(1, "Press REC MIC and sing or talk for half a minute.");

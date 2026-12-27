@@ -4,6 +4,30 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-27
+
+Pedals to stack, a stage to stand on, and a desk that looks like a machine.
+
+### Added
+
+- PEDALS, a page of its own: 30 pedals, amplifiers, loudspeakers, echoes and rooms, each doing one thing, to stack in any order, as often as you like. Real dials, a switch on each, and you hear every turn while it plays. Their names are jokes about gear that everybody knows.
+- MATCH THE SONG: measures how a note unfolds in the song a pattern came from, then stacks pedals and turns their dials until a note of yours does nearly the same. A song played again from its score does this for each guitar and bass.
+- NEAR OR FAR: a stage on which you drag each player forward, back and to the side. Whoever is far away has less treble, the walls close behind them, and more of the room than of themselves. DRUMS, BASS, CHORDS, LEAD and your own pads each keep their pedals and their place in the song.
+- Ten boards to start from, and SAVE THIS BOARD for your own.
+- A whole board can be given to `--effects` for `pattern`, and to an instrument in a song sheet, which also takes `depth` and `side`. Claude sets `players` when it builds a song.
+
+### Changed
+
+- The whole desk looks different: painted metal that has been knocked about, bakelite keys that light up, engraved names, rust.
+- The amplifier in EFFECTS is made of the new pedals.
+- In a song played again, whoever plays softer in a part also stands a little further back there.
+
+### Fixed
+
+- In a song played again, long chords and bass notes went silent too early: one dip in the track ended them. Now they ring for as long as they do in the song, and muted strings are struck each time.
+- The first page: long titles were cut off, and text ran into the prices.
+
+
 ## [0.15.0] - 2026-12-27
 
 PLAY on TAKE APART took up to 20 seconds, played two bars and stopped. Now it starts at once and you can see where you are.

@@ -60,24 +60,30 @@ impl Rect {
 
 pub type Rgb = (u8, u8, u8);
 
-/// The materials: steel, glass, phosphor, tape and lamps. Red is only ever a stop or a fault.
+/// The materials: enamel, bakelite, brass, rust, glass and lamps. Red is only ever a stop or a fault.
 pub mod ink {
     use super::Rgb;
-    pub const VOID: Rgb = (4, 5, 5);
-    pub const GLASS: Rgb = (7, 9, 10);
-    pub const STEEL: Rgb = (33, 37, 40);
-    pub const STEEL_DARK: Rgb = (19, 22, 24);
-    pub const EDGE: Rgb = (74, 81, 86);
-    pub const PHOSPHOR: Rgb = (0, 196, 55);
-    pub const BRIGHT: Rgb = (88, 255, 128);
-    pub const LOW: Rgb = (20, 92, 42);
-    pub const TEXT: Rgb = (227, 231, 223);
-    pub const DIM: Rgb = (169, 179, 166);
-    pub const FAINT: Rgb = (138, 148, 131);
-    pub const TAPE: Rgb = (200, 160, 0);
-    pub const AMBER: Rgb = (240, 166, 64);
-    pub const RED: Rgb = (224, 38, 27);
-    pub const BLUE: Rgb = (120, 170, 190);
+    pub const VOID: Rgb = (13, 12, 11);
+    pub const GLASS: Rgb = (22, 21, 18);
+    /// Field grey enamel, as it was put on machines that were meant to outlast everybody.
+    pub const STEEL: Rgb = (78, 82, 72);
+    pub const STEEL_DARK: Rgb = (52, 55, 48);
+    pub const EDGE: Rgb = (112, 107, 93);
+    pub const PHOSPHOR: Rgb = (132, 182, 92);
+    pub const BRIGHT: Rgb = (190, 226, 142);
+    pub const LOW: Rgb = (58, 78, 42);
+    pub const TEXT: Rgb = (236, 229, 210);
+    pub const DIM: Rgb = (194, 186, 165);
+    pub const FAINT: Rgb = (158, 151, 133);
+    pub const BRASS: Rgb = (168, 138, 82);
+    pub const RUST: Rgb = (122, 64, 34);
+    pub const AMBER: Rgb = (240, 172, 82);
+    pub const RED: Rgb = (212, 54, 34);
+    pub const BLUE: Rgb = (134, 172, 190);
+}
+
+fn p_fill(p: &mut Painter, r: Rect, c: Rgb, a: f32) {
+    p.fill(r, 0.6, c, a);
 }
 
 pub fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -94,7 +100,15 @@ fn color(c: Rgb, a: f32) -> Color {
 pub enum Face {
     Mono,
     Bold,
+    /// The letters of a cockpit, for names on the panels and for what the instruments show.
     Tube,
+}
+
+impl Face {
+    /// These are wide letters, drawn smaller so that a name takes no more room than it is given.
+    fn fit(self) -> f32 {
+        if self == Face::Tube { 0.72 } else { 1.0 }
+    }
 }
 
 struct Glyph {
@@ -118,7 +132,7 @@ impl Fonts {
             faces: [
                 load(include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf")),
                 load(include_bytes!("../../../assets/fonts/IBMPlexMono-Bold.ttf")),
-                load(include_bytes!("../../../assets/fonts/VT323-Regular.ttf")),
+                load(include_bytes!("../../../assets/fonts/B612Mono-Bold.otf")),
             ],
             cache: RefCell::default(),
         }
@@ -134,7 +148,7 @@ impl Fonts {
     }
 
     pub fn advance(&self, face: Face, size: f32) -> f32 {
-        self.faces[face as usize].metrics('0', size).advance_width
+        self.faces[face as usize].metrics('0', size * face.fit()).advance_width
     }
 }
 
@@ -240,6 +254,106 @@ impl<'a> Painter<'a> {
         self.put(PathBuilder::from_circle(cx, cy, r), &paint);
     }
 
+    /// Dirt and rubbed patches on a painted face. The same on every drawing of the same place.
+    pub fn wear(&mut self, r: Rect, seed: u32, strength: i32) {
+        let (a, b) = (self.at(r.x, r.y), self.at(r.x + r.w, r.y + r.h));
+        let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
+        let hash = |x: i32, y: i32| {
+            let n = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263) ^ seed.wrapping_mul(2_246_822_519);
+            let n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
+            ((n >> 15) & 255) as f32 / 255.0
+        };
+        let step = 26.0 * self.scale;
+        let (x0, y0) = (self.origin.0 as i32, self.origin.1 as i32);
+        let cloud = |x: f32, y: f32| {
+            let (i, j) = (x.floor(), y.floor());
+            let (u, v) = (x - i, y - j);
+            let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
+            let (i, j) = (i as i32, j as i32);
+            (hash(i, j) * (1.0 - u) + hash(i + 1, j) * u) * (1.0 - v) + (hash(i, j + 1) * (1.0 - u) + hash(i + 1, j + 1) * u) * v
+        };
+        let data = self.pix.data_mut();
+        for y in (a.1.round() as i32).max(0)..(b.1.round() as i32).min(h) {
+            for x in (a.0.round() as i32).max(0)..(b.0.round() as i32).min(w) {
+                let (gx, gy) = ((x + x0) as f32 / step, (y + y0) as f32 / step);
+                let n = cloud(gx, gy) * 0.55 + cloud(gx * 3.1, gy * 2.3) * 0.25 + hash(x + x0, y + y0) * 0.20 - 0.56;
+                let d = (n * strength as f32) as i32;
+                let i = ((y * w + x) * 4) as usize;
+                data[i..i + 3].iter_mut().for_each(|v| *v = (i32::from(*v) + d).clamp(0, 255) as u8);
+            }
+        }
+    }
+
+    /// Where the paint has come off, mostly at the edges, down to the metal and what grows on it.
+    pub fn chips(&mut self, r: Rect, seed: u32, count: usize) {
+        let mut n = seed.wrapping_mul(2_654_435_761) ^ 0x5bd1_e995;
+        let mut next = || {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32
+        };
+        for _ in 0..count {
+            let (along, side, size, kind) = (next(), next(), 0.7 + next().powi(3) * 2.6, next());
+            let d = 1.0 + next().powi(3) * 7.0;
+            let (x, y) = match (side * 4.0) as u32 {
+                0 => (r.x + along * r.w, r.y + d),
+                1 => (r.x + along * r.w, r.y + r.h - d),
+                2 => (r.x + d, r.y + along * r.h),
+                _ => (r.x + r.w - d, r.y + along * r.h),
+            };
+            let (x, y) = (x.clamp(r.x + 2.0, r.x + r.w - 3.0), y.clamp(r.y + 2.0, r.y + r.h - 3.0));
+            let long = size * (1.0 + kind * 1.8);
+            let at = Rect::new(x, y, long, size).within(r);
+            p_fill(self, at, (38, 25, 17), 0.75);
+            p_fill(
+                self,
+                Rect::new(at.x + 0.4, at.y + 0.5, (at.w - 0.6).max(0.4), (at.h - 0.6).max(0.4)),
+                if kind > 0.45 { (150, 143, 128) } else { (116, 66, 36) },
+                0.8,
+            );
+        }
+    }
+
+    /// A slotted screw, and the rust that has run down from it.
+    pub fn screw(&mut self, (x, y): (f32, f32), seed: u32) {
+        for i in 0..5 {
+            let k = i as f32;
+            let long = 3.0 + ((seed * 7 + i * 13) % 11) as f32;
+            self.fill(Rect::new(x - 2.4 + k * 1.1, y + 1.0, 1.2, long), 0.6, ink::RUST, 0.20);
+        }
+        self.disc((x, y + 0.8), 4.4, (20, 18, 15), (20, 18, 15), 1.0);
+        self.disc((x, y), 3.7, (164, 155, 134), (66, 58, 47), 1.0);
+        let a = seed as f32 * 1.7;
+        self.line((x - a.cos() * 2.5, y - a.sin() * 2.5), (x + a.cos() * 2.5, y + a.sin() * 2.5), 1.0, (22, 19, 15), 1.0);
+    }
+
+    /// A small lamp behind coloured glass.
+    pub fn jewel(&mut self, c: (f32, f32), radius: f32, light: Rgb, lit: bool) {
+        self.disc((c.0, c.1 + 0.8), radius + 2.4, (12, 11, 10), (12, 11, 10), 1.0);
+        self.disc(c, radius + 1.8, (170, 163, 146), (60, 56, 48), 1.0);
+        if lit {
+            self.disc(c, radius * 3.0, light, light, 0.0);
+            self.disc(c, radius, blend(light, (255, 250, 230), 0.72), light, 1.0);
+        } else {
+            self.disc(c, radius, blend(light, (12, 10, 8), 0.55), blend(light, (12, 10, 8), 0.86), 1.0);
+        }
+    }
+
+    /// A bakelite knob with a ribbed skirt, and a white line that says where it stands.
+    pub fn knob(&mut self, c: (f32, f32), radius: f32, from: (f32, f32), to: (f32, f32)) {
+        self.disc((c.0 + 1.0, c.1 + 3.0), radius + 1.0, (6, 5, 5), (6, 5, 5), 1.0);
+        self.disc(c, radius, (72, 67, 60), (17, 15, 14), 1.0);
+        for i in 0..24 {
+            let a = i as f32 * std::f32::consts::TAU / 24.0;
+            let (x, y) = (a.cos(), a.sin());
+            self.line((c.0 + x * radius * 0.84, c.1 + y * radius * 0.84), (c.0 + x * radius * 0.97, c.1 + y * radius * 0.97), 1.1, (8, 7, 6), 0.75);
+        }
+        self.disc((c.0, c.1 + 0.8), radius * 0.77, (10, 9, 8), (10, 9, 8), 1.0);
+        self.disc(c, radius * 0.75, (92, 86, 77), (28, 25, 23), 1.0);
+        self.line(from, to, 2.4, (240, 233, 212), 1.0);
+    }
+
     /// Light spilling round a lit thing.
     pub fn glow(&mut self, r: Rect, radius: f32, c: Rgb) {
         for i in 1..=4 {
@@ -250,7 +364,7 @@ impl<'a> Painter<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub fn text(&mut self, x: f32, base: f32, face: Face, size: f32, spacing: f32, c: Rgb, text: &str) {
-        let px = (size * self.scale).max(1.0);
+        let px = (size * face.fit() * self.scale).max(1.0);
         let (mut pen, y) = self.at(x, base);
         let mut cache = self.fonts.cache.borrow_mut();
         let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
@@ -287,20 +401,7 @@ impl<'a> Painter<'a> {
         let wide = self.fonts.width(face, size, spacing, text) - spacing;
         let fit = (r.w / wide).min(1.0);
         let (size, spacing) = (size * fit, spacing * fit);
-        self.text(r.x + (r.w - wide * fit) / 2.0, r.y + r.h / 2.0 + size * 0.34, face, size, spacing, c, text);
-    }
-
-    /// Fine grain, so big steel faces don't look like plastic.
-    pub fn grain(&mut self, strength: i32) {
-        let w = self.pix.width();
-        for (i, p) in self.pix.data_mut().chunks_exact_mut(4).enumerate() {
-            let (x, y) = (i as u32 % w, i as u32 / w);
-            // Stretched sideways: brushed metal.
-            let mut n = (x / 7).wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263);
-            n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
-            let d = ((n >> 16) & 15) as i32 * strength / 15 - strength / 2;
-            p[..3].iter_mut().for_each(|v| *v = (i32::from(*v) + d).clamp(0, 255) as u8);
-        }
+        self.text(r.x + (r.w - wide * fit) / 2.0, r.y + r.h / 2.0 + size * face.fit() * 0.35, face, size, spacing, c, text);
     }
 
     pub fn onto(self, frame: &mut Pixmap) {

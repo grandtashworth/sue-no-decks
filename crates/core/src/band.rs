@@ -460,6 +460,11 @@ impl Band {
     }
 
     pub fn make(&self, i: usize, bpm: f32) -> Clip {
+        self.make_without(i, bpm, &[])
+    }
+
+    /// Leaving out some of what it usually goes through, because the person has their own for that.
+    pub fn make_without(&self, i: usize, bpm: f32, without: &[fx::Effect]) -> Clip {
         let beats = KIT[i].2;
         let mut t = Tape::new(beats as f32, bpm, 7 + i as u32);
         let font = self.font.as_ref().filter(|_| i > 3);
@@ -533,6 +538,7 @@ impl Band {
             let rough = if who.is_some_and(|w| (29..=30).contains(&self.who[w])) { 4.0 } else { 1.0 };
             fx::usual(hand, i == 7, rough, self.r.name)
         });
+        let rack: fx::Rack = rack.into_iter().filter(|r| !without.contains(&r.0)).collect();
         fx::run_loop(&mut t.f, &rack, 0.75 * 60.0 / bpm);
         // By how loud it is over time, not at its peak, or the bass buries the drums.
         let want = [0.19, 0.17, 0.065, 0.2, 0.18, 0.16, 0.11, 0.11][i];

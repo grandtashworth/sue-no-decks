@@ -17,6 +17,8 @@ mod pages;
 mod paint;
 mod patterns;
 mod sound;
+mod stomp;
+mod stomp_desk;
 mod suno;
 
 use apart::Apart;
@@ -32,6 +34,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use stomp::Stomp;
 use tiny_skia::Pixmap;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -56,14 +59,14 @@ Sue-No-Decks: a one-window audio desk for Suno
   sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--turn N]
                                 make sound, tab, sheet music and MIDI of a pattern you changed.
                                 --style says how it is played: JAZZ, ROMANTIC, STRAIGHT.. or ALL.
-                                --effects is a set (DUB, BIG HALL, DRY..) or a list: ECHO 3, HALL 2 (in quotes)
+                                --effects is a set (DUB, BIG HALL, DRY..) a list: ECHO 3, HALL 2, or pedals: VERMIN 7 4 > MARTIAL LAW (in quotes)
   sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--turn N]
                                 swap every instrument for one from your sounds
   sue-no-decks install            put it in your applications menu
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo] [--page 0-10] [--step 0-10]
+             [--size WxH] [--demo] [--page 0-11] [--step 0-10]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
@@ -132,6 +135,10 @@ enum Drag {
     Pad(usize, (f32, f32)),
     /// Which block, how far into it the hand is, and whether it holds the edge.
     Block(usize, f32, bool),
+    /// Which box and dial, where the mouse went down, and where the dial was.
+    Dial(usize, usize, f32, f32),
+    /// The stage, where the mouse went down, and whether it is still there.
+    Stage(Rect, (f32, f32), bool),
 }
 
 struct Shell {
@@ -261,7 +268,14 @@ impl Shell {
     }
 
     fn under(&self) -> Option<Widget> {
-        self.view.as_ref()?.shown.iter().find(|w| w.act != Act::Nothing && w.at.has(self.mouse)).cloned()
+        self.view.as_ref()?.shown.iter().find(|w| w.act != Act::Nothing && w.at.has(self.mouse)).cloned().map(|mut w| {
+            // A box is one picture with several things to press in it.
+            if let Act::Stomp(Stomp::Box(i)) = w.act {
+                let dials = self.app.board().get(i).map_or(0, |p| p.dials.len());
+                w.act = Act::Stomp(stomp_desk::part(w.at, i, dials, self.mouse));
+            }
+            w
+        })
     }
 
     fn field_at(&self, f: Field) -> Option<Rect> {
@@ -402,6 +416,25 @@ impl Shell {
                     self.app.press_step(step, pitch);
                 }
             }
+            Act::Stomp(Stomp::Dial(i, k)) => {
+                let Some((now, new)) = self.app.board().get(i).and_then(|p| Some((*p.dials.get(k)?, p.model.dials.get(k)?.1))) else { return };
+                if twice {
+                    self.app.turn_dial(i, k, new, true);
+                } else {
+                    self.drag = Drag::Dial(i, k, self.mouse.1, now);
+                }
+            }
+            Act::Stage => {
+                if twice {
+                    let r = decks_core::pedals::Rig { back: None, side: 0.0, ..self.app.rig() };
+                    self.app.set_rig(r, true);
+                } else if let Some(who) = stomp_desk::who_at(&self.app, w.at, self.mouse).filter(|n| *n != self.app.stomps.from) {
+                    self.app.act(Act::Stomp(Stomp::From(who)));
+                    self.drag = Drag::Stage(w.at, self.mouse, true);
+                } else {
+                    self.drag = Drag::Stage(w.at, self.mouse, true);
+                }
+            }
             Act::Apart(Apart::Row(_)) if twice => self.app.act(Act::Apart(Apart::Take)),
             Act::Apart(Apart::Pick(_)) if twice => self.app.act(Act::Apart(Apart::Play)),
             Act::Pad(i) => {
@@ -482,7 +515,9 @@ impl Shell {
                         Some(_) => CursorIcon::Grab,
                         None => CursorIcon::Crosshair,
                     },
-                    Some(Act::Console) | None => CursorIcon::Default,
+                    Some(Act::Stomp(Stomp::Dial(..))) => CursorIcon::NsResize,
+                    Some(Act::Stage) => CursorIcon::Grab,
+                    Some(Act::Stomp(Stomp::Box(_)) | Act::Console) | None => CursorIcon::Default,
                     Some(_) => CursorIcon::Pointer,
                 };
                 if let Some(w) = &self.window {
@@ -527,6 +562,21 @@ impl Shell {
                     return;
                 }
                 self.app.bench.ghost = new;
+            }
+            Drag::Dial(i, k, y, start) => {
+                let fine = if self.keys.shift_key() { 80.0 } else { 16.0 };
+                let to = start + (y - self.mouse.1) / fine;
+                // The first bit of a turn is what UNDO goes back to.
+                let first = self.app.board().get(i).and_then(|p| p.dials.get(k)).is_some_and(|d| *d == start);
+                self.app.turn_dial(i, k, to, first);
+            }
+            Drag::Stage(at, from, first) => {
+                if first && (self.mouse.0 - from.0).abs() + (self.mouse.1 - from.1).abs() < 4.0 {
+                    return;
+                }
+                let (back, side) = stomp_desk::stand_at(at, self.mouse);
+                self.app.stand(back, side, first);
+                self.drag = Drag::Stage(at, from, false);
             }
             Drag::Slide(d, at) => self.slide(d, at),
             Drag::Speed(d, y, start) => {
@@ -574,6 +624,11 @@ impl Shell {
                 let most = self.app.songs().len().saturating_sub(1);
                 self.app.song_scroll = step(self.app.song_scroll, lines * 3.0).min(most);
             }
+            Act::Stomp(Stomp::Dial(i, k)) => {
+                if let Some(v) = self.app.board().get(i).and_then(|p| p.dials.get(k)).copied() {
+                    self.app.turn_dial(i, k, v + lines.signum() * 0.5, true);
+                }
+            }
             Act::Speed(d) => self.app.set_speed(d, self.app.speed(d) + lines.signum() / 100.0),
             Act::Knob(k) => {
                 let now = *(KNOBS[k].get)(&mut self.app.voice);
@@ -610,6 +665,14 @@ impl Shell {
         };
         let Some(f) = self.app.focus else {
             let d = self.app.active;
+            if self.app.page == pages::Page::Pedals {
+                match key {
+                    Key::Named(NamedKey::Space) => self.app.act(Act::Stomp(Stomp::Play)),
+                    _ if letter == "z" => self.app.act(Act::Stomp(Stomp::Undo)),
+                    _ => {}
+                }
+                return;
+            }
             if self.app.page == pages::Page::Apart {
                 match key {
                     Key::Named(NamedKey::Space) => self.app.act(Act::Apart(self.app.apart_space())),

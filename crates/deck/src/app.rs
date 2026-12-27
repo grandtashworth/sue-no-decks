@@ -8,6 +8,7 @@ use crate::guide::{Guide, Walk};
 use crate::pace::Pace;
 use crate::pages::{CHANGES, Change, Page, SING, Sing};
 use crate::sound::{self, Mic, Player, Recorder};
+use crate::stomp::{Stomp, StompNews, Stomps};
 use crate::suno::{self, Job, Money, News, To};
 use decks_core::audio::{Clip, Voice};
 use decks_core::files::{self, Entry as File, Kind};
@@ -45,6 +46,7 @@ pub enum Event {
     /// New sounds for pads, and the speed of the song they came from.
     Pads(Result<(Option<f32>, Vec<New>), Fault>),
     Apart(ApartNews),
+    Stomp(StompNews),
     Fault(Fault),
 }
 
@@ -119,6 +121,9 @@ pub enum Act {
     Make(Make),
     /// Taking a song apart, and the grid of a pattern.
     Apart(Apart),
+    /// Pedals, and the stage.
+    Stomp(Stomp),
+    Stage,
     Grid,
     /// The picture of the whole song.
     Strip,
@@ -317,6 +322,7 @@ pub struct App {
     pub focus: Option<Field>,
     pub bench: Bench,
     pub apart: Taken,
+    pub stomps: Stomps,
     pub decks: [Deck; 2],
     pub active: usize,
     pub voice: Voice,
@@ -424,6 +430,7 @@ impl App {
             patch: Editor::page(""),
             focus: None,
             bench: Bench::default(),
+            stomps: Stomps::default(),
             apart: Taken::default(),
             decks: Default::default(),
             active: 0,
@@ -714,6 +721,7 @@ impl App {
             }
             Act::Make(m) => self.make(m),
             Act::Apart(a) => self.apart(a),
+            Act::Stomp(a) => self.stomp(a),
             Act::SpeedStep(d, up) => {
                 let now = (self.speed(d) * 100.0).round();
                 self.set_speed(d, (now + if up { 1.0 } else { -1.0 }) / 100.0);
@@ -929,6 +937,7 @@ impl App {
             Act::Speed(_)
             | Act::Nothing
             | Act::Grid
+            | Act::Stage
             | Act::Strip
             | Act::Row(_)
             | Act::Ruler
@@ -1491,6 +1500,7 @@ impl App {
         match e {
             Event::Fault(f) => self.fault(f),
             Event::Apart(n) => self.apart_news(n),
+            Event::Stomp(n) => self.stomp_news(n),
             Event::Picked(_, None) => {}
             Event::Picked(Pick::Apart, Some(p)) => self.take_apart(p, true),
             Event::Picked(Pick::Audio(d), Some(p)) => self.load(d, p),
@@ -1921,7 +1931,7 @@ impl App {
         json!({
             "project": self.project.as_ref().map(|p| &p.root),
             "files": { "folder": self.files.dir, "picked": self.file().map(|f| &f.name) },
-            "page": format!("{:?}", self.page).to_lowercase(), "next": self.next().1,
+            "page": format!("{:?}", self.page).to_lowercase(), "next": self.next().1, "players": self.stomp_status(),
             "title": self.title.text, "script": self.script.text, "tags": self.tags, "leave_out": self.avoid, "sung_as": self.respell, "style": self.style.text,
             "style_sent": self.style_text(),
             "decks": { "a": self.deck_status(0), "b": self.deck_status(1) },

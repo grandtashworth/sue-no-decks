@@ -490,17 +490,13 @@ impl App {
         let a = &self.apart;
         let (v, other, music, style, effects, turn, speed) = (a.version, a.other, a.music(), a.style, a.effects, a.turn, a.speed());
         let dir = a.open.as_ref().map(|o| o.dir.clone()).unwrap_or_default();
-        let part = p.name.rsplitn(3, ' ').nth(2).unwrap_or("").to_string();
         let post = self.post.clone();
         std::thread::spawn(move || {
             let make = || {
                 if other {
                     return p.play(&shelf::folder(), music, (style, effects), turn).map(|c| c.0);
                 }
-                let raw = mine::source(&dir)?;
-                let track = raw.tracks.iter().find(|t| t.0.to_uppercase() == part).map(|t| t.1);
-                let track = track.ok_or_else(|| Fault::deck("This has no track of its own in the song. Press OTHER INSTRUMENTS"))?;
-                let own = p.sound_in(track)?;
+                let own = own_sound(&p, &dir)?;
                 Ok(if speed == 1.0 { own } else { own.at_speed(speed, false) })
             };
             post(Event::Apart(ApartNews::Sound(v, to, make())));
@@ -714,6 +710,14 @@ impl App {
         let at = self.player.as_ref().filter(|p| p.deck == TAPE)?.at() as f32 / RATE as f32;
         Some((at * p.bpm / 60.0 * p.steps as f32) as usize)
     }
+}
+
+/// A pattern the way it sounds in its song.
+pub fn own_sound(p: &Pattern, dir: &std::path::Path) -> Result<Clip, Fault> {
+    let part = p.name.rsplitn(3, ' ').nth(2).unwrap_or("").to_string();
+    let raw = mine::source(dir)?;
+    let track = raw.tracks.iter().find(|t| t.0.to_uppercase() == part).map(|t| t.1);
+    p.sound_in(track.ok_or_else(|| Fault::deck("This has no track of its own in the song. Press OTHER INSTRUMENTS"))?)
 }
 
 /// The song a folder was taken from.

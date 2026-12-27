@@ -59,7 +59,7 @@ page 300 199; xdotool type --delay 5 'slow blues'; until_ok has deck_status '{}'
 until_ok has deck_status '{}' 'Sign in to Suno' || fail "it doesn't go on to signing in"
 page 1000 216; until_ok has deck_status '{}' 'Write the words' || fail "I WRITE THEM doesn't ask for words"
 # One question at a time: a word, what goes in front of it, one of your own, a shape and a direction.
-page 246 95; until_ok has deck_status '{}' '"page": "guide"' || fail "STEP BY STEP did nothing"
+page 206 95; until_ok has deck_status '{}' '"page": "guide"' || fail "STEP BY STEP did nothing"
 page 116 376; until_ok has deck_status '{}' '"blues"' || fail "the BLUES key did nothing"
 page 100 554; until_ok has deck_status '{}' '"slow blues"' || fail "SLOW didn't go in front of blues"
 sleep .3; shot 7-steps
@@ -70,14 +70,14 @@ page 945 185; page 260 370; until_ok has deck_status '{}' '[Verse 1]\n' || fail 
 page 1088 185; page 100 428; until_ok has deck_status '{}' '[Intro: whispered]' || fail "WHISPERED didn't go with the intro"
 sleep .3; shot 8-directions
 page 1147 758; until_ok has deck_status '{}' '"script": ""' || fail "START BLANK cleared nothing"
-page 944 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
+page 866 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
 until_ok has deck_status '{}' 'Double-click a sound' || fail "an empty cutting page doesn't say how to begin"
 # Building a song: a pad dragged onto a line, moved, copied, made longer and taken back.
 drag() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) mousedown 1; sleep .1
   xdotool mousemove $(( 240 + ($1 + $3) * 9 / 20 )) $(( 135 + ($2 + $4) * 9 / 20 )); sleep .1
   xdotool mousemove $(( 240 + $3 * 9 / 10 )) $(( 135 + $4 * 9 / 10 )); sleep .1; xdotool mouseup 1; sleep .15; }
 song() { say deck_build | python3 -c 'import json,sys; s=json.load(sys.stdin); b=[(x["pad"],x["lane"],x["at"],x["beats"]) for x in s["blocks"]]; sys.exit(not eval(sys.argv[1]))' "$1"; }
-page 800 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
+page 734 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
 until_ok song 'not s["getting_ready"] and len(s["pads"]) == 8' || fail "the pads never got their sounds: $(say deck_build)"
 sleep .3; shot 5-pads
 drag 102 232 330 585; until_ok song 'b == [(0, "DRUMS", 8, 16)]' || fail "a pad dragged onto a line: $(say deck_build)"
@@ -103,14 +103,23 @@ xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/my mix.mp3"); rm "$work/My Song/my mix.mp3"
 python3 -c "import sys; sys.exit(not 45 < $long < 130)" || fail "the saved song is $long s long"
 # Taking apart: a pattern of a song from before, one square pressed, saved beside the first one.
-page 1232 95; until_ok has deck_status '{}' '"page": "apart"' || fail "TAKE APART did nothing"
+page 1130 95; until_ok has deck_status '{}' '"page": "apart"' || fail "TAKE APART did nothing"
 page 200 243; until_ok has deck_status '{}' 'PLAY it' || fail "a song on the shelf didn't open: $(say deck_status | grep next)"
 page 1052 494; page 1139 623
 until_ok grep -q 'kick .*|X\.x\.X' "$apart/BEAT 1 MINE 1.txt" || fail "the changed pattern: $(cat "$apart"/*.txt; say deck_console | tail -4)"
 [ -s "$apart/BEAT 1 MINE 1.gp5" ] && [ -s "$apart/BEAT 1 MINE 1.mid" ] || fail "no tab or MIDI of the pattern"
 ! grep -q 'x' "$apart/BEAT 1.txt" || fail "the first pattern was changed"
 sleep .3; shot 9-apart
-page 1513 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
+rigs() { say deck_status | python3 -c 'import json,sys; s=json.load(sys.stdin)["players"]; sys.exit(not eval(sys.argv[1]))' "$1"; }
+# Pedals: one for the bass from the shelf, its first dial turned up, off and on, and the player sent back.
+page 1262 95; until_ok has deck_status '{}' '"page": "pedals"' || fail "PEDALS did nothing"
+page 801 216; page 743 659; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 6 4"' || fail "a pedal from the shelf: $(say deck_status)"
+drag 763 440 763 408; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4"' || fail "a dial: $(say deck_status)"
+page 812 568; until_ok rigs 's["BASS"]["pedals"] == "(VERMIN 8 4)"' || fail "its switch: $(say deck_status)"
+xdotool key ctrl+z; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4"' || fail "CTRL+Z on PEDALS: $(say deck_status)"
+drag 1338 734 1230 698; until_ok rigs 's["BASS"]["back"] > 6 and s["BASS"]["side"] < -1' || fail "the stage: $(say deck_status)"
+sleep .3; shot 10-pedals
+page 1526 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 
 click 207 1045; xdotool type --delay 5 'Hold the line'; click 328 1208 # then the CHORUS key
 until_ok has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"

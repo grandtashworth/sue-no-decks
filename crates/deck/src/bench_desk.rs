@@ -8,10 +8,10 @@ use decks_core::kit::KIT;
 use decks_core::song::{LANES, SLOTS};
 
 /// Red, amber and plain green mean something on this desk, so sounds have other colours.
-pub const PINK: Rgb = (238, 92, 168);
-pub const MINT: Rgb = (70, 222, 160);
-pub const SKY: Rgb = (92, 158, 255);
-pub const VIOLET: Rgb = (178, 120, 255);
+pub const PINK: Rgb = (204, 118, 146);
+pub const MINT: Rgb = (102, 172, 140);
+pub const SKY: Rgb = (108, 150, 190);
+pub const VIOLET: Rgb = (162, 124, 176);
 pub const CYAN: Rgb = (56, 208, 226);
 const LIME: Rgb = (190, 222, 84);
 pub const PEACH: Rgb = (255, 160, 136);
@@ -196,7 +196,7 @@ impl Desk {
         p.fill(r, 6.0, ink::VOID, 1.0);
         let cap = r.inset(1.5);
         if t.name.is_empty() {
-            p.shade(cap, 5.0, (24, 28, 30), (18, 21, 23));
+            p.shade(cap, 5.0, (40, 38, 33), (28, 26, 23));
             p.text(r.x + 10.0, r.y + 20.0, Face::Bold, 14.0, 0.0, ink::FAINT, &letter);
             return p.label(r, Face::Mono, 13.0, 0.0, ink::FAINT, "EMPTY");
         }
@@ -237,7 +237,7 @@ impl Desk {
 
     pub fn draw_lane(&self, p: &mut Painter, r: Rect, name: &str, quiet: bool, level: u8) {
         p.fill(r, 4.0, ink::VOID, 1.0);
-        p.shade(r.inset(1.0), 3.0, (50, 55, 59), (32, 36, 39));
+        p.shade(r.inset(1.0), 3.0, (80, 75, 65), (46, 42, 37));
         let lit = !quiet && level > 0;
         p.text(r.x + 10.0, r.y + r.h / 2.0 + 1.0, Face::Bold, 14.0, 0.0, if quiet { ink::FAINT } else { ink::TEXT }, name);
         if quiet {

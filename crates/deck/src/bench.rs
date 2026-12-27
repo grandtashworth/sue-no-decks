@@ -163,7 +163,9 @@ impl App {
     /// Get the sounds ready for the speed and the pads as they are now.
     pub fn tune(&mut self) {
         let b = &mut self.bench;
-        if b.tuning || b.tuned.as_ref().is_some_and(|t| t.bpm == b.song.bpm && t.pads == b.song.pads && t.sounds_like(&b.song)) {
+        if b.tuning
+            || b.tuned.as_ref().is_some_and(|t| t.bpm == b.song.bpm && t.pads == b.song.pads && t.rigs == b.song.rigs && t.sounds_like(&b.song))
+        {
             return;
         }
         b.tuning = true;
@@ -178,8 +180,9 @@ impl App {
     pub fn tuned(&mut self, song: Song, sounds: Sounds, faults: Vec<Fault>) {
         let beat = self.beat();
         let running = self.running();
+        let steady = self.bench.tuned.as_ref().is_some_and(|t| t.bpm == song.bpm);
         let b = &mut self.bench;
-        b.shapes = sounds.iter().map(|(k, c)| (*k, c.peaks(SHAPE))).collect();
+        b.shapes = sounds.iter().filter(|s| *s.0 < SLOTS).map(|(k, c)| (*k, c.peaks(SHAPE))).collect();
         (b.sounds, b.tuning, b.mix) = (sounds, false, None);
         b.tuned = Some(song);
         faults.into_iter().for_each(|f| self.fault(f));
@@ -190,6 +193,17 @@ impl App {
         }
         if running {
             self.bench.at = beat;
+            // At the same speed it goes on without a gap.
+            if steady && !self.bench.song.blocks.is_empty() {
+                let mix = self.mix();
+                if self.player.as_mut().is_some_and(|p| p.swap(&mix)) {
+                    self.bench.wanted = false;
+                    if let Some(m) = self.bench.later.take() {
+                        self.make(m);
+                    }
+                    return;
+                }
+            }
         }
         if running || std::mem::take(&mut self.bench.wanted) {
             self.run();
@@ -255,7 +269,7 @@ impl App {
         }
     }
 
-    fn after_change(&mut self) {
+    pub fn after_change(&mut self) {
         self.bench.mix = None;
         self.changed.get_or_insert_with(std::time::Instant::now);
         self.tune();
@@ -438,7 +452,9 @@ impl App {
             },
             Make::Undo => match self.bench.undo.pop() {
                 Some(s) => {
-                    (self.bench.song, self.bench.picked) = (s, None);
+                    // The pedals have an UNDO of their own.
+                    let rigs = std::mem::take(&mut self.bench.song.rigs);
+                    (self.bench.song, self.bench.picked) = (Song { rigs, ..s }, None);
                     self.after_change();
                 }
                 None => self.fault(Fault::deck("Nothing to undo")),
@@ -572,7 +588,7 @@ impl App {
             .collect();
         let blocks: Vec<_> = s.blocks.iter().map(|b| json!({ "pad": b.pad, "lane": LANES[b.lane], "at": b.at, "beats": b.beats })).collect();
         let kinds: Vec<_> = RECIPES.iter().map(|r| r.name).collect();
-        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "own_samples": s.own, "effects": s.effects, "effect_sets": fx::SETS.iter().map(|s| s.0).collect::<Vec<_>>(), "style": s.style, "styles": touch::STYLES.iter().map(|s| s.name).collect::<Vec<_>>(), "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
+        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "own_samples": s.own, "effects": s.effects, "players": self.stomp_status(), "pedals": decks_core::pedals::MODELS.iter().map(|m| format!("{}: {}", m.name, m.dials.iter().map(|d| d.0).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>(), "effect_sets": fx::SETS.iter().map(|s| s.0).collect::<Vec<_>>(), "style": s.style, "styles": touch::STYLES.iter().map(|s| s.name).collect::<Vec<_>>(), "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
             "playing": self.running(), "getting_ready": self.bench.tuning || self.bench.chopping })
     }
 
@@ -597,6 +613,7 @@ impl App {
             fx::known(e)?;
             self.retune(|s| s.effects = e.trim().into());
         }
+        self.claude_rigs(&ask["players"])?;
         if let Some(w) = ask["weird"].as_u64() {
             self.retune(|s| s.weird = w.min(3) as usize);
         }

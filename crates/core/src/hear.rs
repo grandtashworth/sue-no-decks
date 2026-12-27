@@ -170,8 +170,9 @@ fn hz(pitch: u8) -> f32 {
     440.0 * 2f32.powf((f32::from(pitch) - 69.0) / 12.0)
 }
 
-/// What is played, put right by what is heard. `line` is one note at a time, as on a bass.
-pub fn mend(notes: &[Note], heard: &Heard, line: bool) -> Vec<Note> {
+/// What is played, put right by what is heard. `line` is one note at a time, as on a bass. `rings` is
+/// how many seconds a single stroke can fill: none for a muted string, any number for a bow or an organ.
+pub fn mend(notes: &[Note], heard: &Heard, line: bool, rings: f32) -> Vec<Note> {
     let mut notes = notes.to_vec();
     // Only for a stroke that comes after a real silence.
     let breath = |n: &Note, next: f32, end: f32| {
@@ -179,11 +180,20 @@ pub fn mend(notes: &[Note], heard: &Heard, line: bool) -> Vec<Note> {
     };
     notes.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mut out: Vec<Note> = Vec::with_capacity(notes.len());
+    // Where the last piece of each note begins. It sounded until then at least, whatever its tones did on the way.
+    let mut last: Vec<f32> = Vec::with_capacity(notes.len());
     for n in notes {
-        if !heard.struck(n.start) {
+        if rings > 0.0 && !heard.struck(n.start) {
             // The same note again without a stroke: it was never let go.
-            if let Some(p) = out.iter_mut().rev().take(8).find(|p| p.pitch == n.pitch && n.start - p.end < 0.12) {
-                (p.end, p.loud) = (n.end.max(p.end), p.loud.max(n.loud));
+            // Unless it is fading by now: then half a stroke is enough, and in the end any piece of it.
+            let again = |p: &Note| {
+                let old = n.start - p.start;
+                old > rings && heard.jump(n.start) > STRUCK - 3.0 || old > rings * 3.0
+            };
+            let same = |i: &usize| out[*i].pitch == n.pitch && n.start - out[*i].end < 0.12;
+            if let Some(i) = (0..out.len()).rev().take(8).find(same).filter(|i| !again(&out[*i])) {
+                (out[i].end, out[i].loud) = (n.end.max(out[i].end), out[i].loud.max(n.loud));
+                last[i] = n.start;
                 continue;
             }
             // Too short to be a note, and next to the one that sounds.
@@ -193,11 +203,12 @@ pub fn mend(notes: &[Note], heard: &Heard, line: bool) -> Vec<Note> {
             }
         }
         out.push(n);
+        last.push(n.start);
     }
     for i in 0..out.len() {
         let n = out[i];
         let next = out[i + 1..].iter().find(|o| o.start > n.start + 0.03 && (line || o.pitch == n.pitch)).map_or(f32::MAX, |o| o.start);
-        let end = heard.until(n.pitch, n.start, next.min(n.start + 12.0));
+        let end = heard.until(n.pitch, last[i], next.min(n.start + 12.0));
         let end = breath(&n, next, end);
         // In a full track another tone can hide this one, so a chord's note doesn't get much shorter.
         out[i].end = if line { end } else { end.max(n.start + (n.end - n.start) * 0.6) }.max(n.start + 0.06);
@@ -246,7 +257,7 @@ mod tests {
         let h = Heard::new(&track(&[(0.5, 2.5, &[40]), (3.0, 3.4, &[40]), (3.5, 4.0, &[40])]));
         let cut: Vec<Note> =
             (0..12).map(|i| note(0.5 + i as f32 * 0.15, 0.62 + i as f32 * 0.15, 40)).chain([note(3.0, 3.1, 40), note(3.5, 3.6, 40)]).collect();
-        let m = mend(&cut, &h, true);
+        let m = mend(&cut, &h, true, 1.2);
         assert_eq!(m.len(), 3, "{m:?}");
         for (n, end) in m.iter().zip([2.5, 3.4, 4.0]) {
             assert!((n.end - end).abs() < 0.12, "{n:?} should end at {end}");
@@ -256,8 +267,49 @@ mod tests {
     #[test]
     fn a_note_that_was_written_too_long_ends_where_it_ends() {
         let h = Heard::new(&track(&[(1.0, 1.2, &[45])]));
-        let m = mend(&[note(1.0, 2.0, 45)], &h, true);
+        let m = mend(&[note(1.0, 2.0, 45)], &h, true, 1.2);
         assert!(m[0].end < 1.35, "{m:?}");
+    }
+
+    /// The same track with a dip in it, without a click.
+    fn dip(mut track: Vec<Frame>, from: f32, to: f32, by: f32) -> Vec<Frame> {
+        let at = |t: f32| (t * RATE as f32) as usize;
+        let (first, long) = (at(from), at(to) - at(from));
+        for (i, f) in track[first..first + long].iter_mut().enumerate() {
+            let way = (i as f32 / long as f32 * TAU * 0.5).sin().powi(2);
+            *f = f.map(|x| x * (1.0 - (1.0 - by) * way));
+        }
+        track
+    }
+
+    #[test]
+    fn a_held_chord_that_dips_on_the_way_goes_on_to_its_end() {
+        let h = Heard::new(&dip(track(&[(0.5, 3.0, &[40])]), 1.15, 1.55, 0.02));
+        let cut: Vec<Note> = [(0.5, 0.7), (0.7, 0.9), (0.9, 1.1), (1.1, 1.7), (1.7, 2.0), (2.0, 2.4)].map(|(a, z)| note(a, z, 40)).into();
+        let m = mend(&cut, &h, true, f32::MAX);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!((m[0].end - 3.0).abs() < 0.12, "{m:?}");
+    }
+
+    #[test]
+    fn a_muted_string_is_struck_each_time_it_was_written() {
+        let h = Heard::new(&track(&[(0.5, 2.5, &[40])]));
+        let cut: Vec<Note> = (0..12).map(|i| note(0.5 + i as f32 * 0.15, 0.62 + i as f32 * 0.15, 40)).collect();
+        assert_eq!(mend(&cut, &h, true, 0.0).len(), 12);
+    }
+
+    #[test]
+    fn a_string_that_has_rung_long_enough_needs_only_half_a_stroke() {
+        let h = Heard::new(&dip(track(&[(0.5, 4.0, &[40])]), 1.9, 2.05, 0.3));
+        // Not enough for a stroke, and more than an amplifier wobbles.
+        assert!((STRUCK - 3.0..STRUCK).contains(&h.jump(2.0)), "{}", h.jump(2.0));
+        let cut = [note(0.5, 2.0, 40), note(2.0, 4.0, 40)];
+        assert_eq!(mend(&cut, &h, true, f32::MAX).len(), 1);
+        assert_eq!(mend(&cut, &h, true, 1.2).len(), 2);
+        // Not even that much is heard at 3.4, but a string that only lasts so long would be silent by then.
+        let cut = [note(0.5, 3.0, 40), note(3.0, 3.4, 40), note(3.4, 3.8, 40)];
+        assert_eq!(mend(&cut, &h, true, 0.9).len(), 2);
+        assert_eq!(mend(&cut, &h, true, 1.2).len(), 1);
     }
 
     #[test]

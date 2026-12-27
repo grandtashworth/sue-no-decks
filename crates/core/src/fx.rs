@@ -4,7 +4,7 @@
 //! Which ones an instrument gets comes from the words on its sheet, or from the kind of music. With
 //! the song's own track beside it, how much of each is measured there.
 
-use crate::audio::{Biquad, Frame, RATE};
+use crate::audio::{Frame, RATE};
 use crate::touch::Hand;
 use std::f32::consts::TAU;
 
@@ -260,7 +260,7 @@ impl Line {
 }
 
 /// Two copies that drift: a chorus when they are far behind, a flanger when they are close and fed back.
-fn drift(frames: &mut [Frame], behind: f32, deep: f32, rate: f32, back: f32, wet: f32) {
+pub(crate) fn drift(frames: &mut [Frame], behind: f32, deep: f32, rate: f32, back: f32, wet: f32) {
     let r = RATE as f32;
     let mut l = Line::new((behind + deep) * 1.1 + 0.002);
     let mut last = [0f32; 2];
@@ -275,11 +275,11 @@ fn drift(frames: &mut [Frame], behind: f32, deep: f32, rate: f32, back: f32, wet
     }
 }
 
-fn phaser(frames: &mut [Frame], k: f32) {
+pub(crate) fn phaser(frames: &mut [Frame], k: f32, hz: f32) {
     let mut z = [[0f32; 2]; 6];
     let mut back = [0f32; 2];
     for (i, f) in frames.iter_mut().enumerate() {
-        let turn = (TAU * (0.35 * i as f32 / RATE as f32).fract()).sin();
+        let turn = (TAU * (hz * i as f32 / RATE as f32).fract()).sin();
         for s in 0..2 {
             let hz = 700.0 * 2f32.powf(turn * if s == 0 { 1.4 } else { 1.1 });
             let a = (1.0 - TAU * hz * 0.5 / RATE as f32) / (1.0 + TAU * hz * 0.5 / RATE as f32);
@@ -309,38 +309,6 @@ fn wah(frames: &mut [Frame], k: f32) {
             band[s] = still(band[s] + g * high);
             f[s] = f[s] * (1.0 - k * 0.8) + band[s] * k;
         }
-    }
-}
-
-/// A valve amplifier turned up, and its loudspeaker, for a guitar that was recorded without one.
-/// A guitar's loudspeaker is loudest around 3 kHz and gives next to nothing above 6. Measured
-/// against the guitars of real metal and rock mixes.
-pub fn amplifier(track: &mut [Frame], rough: f32) {
-    let loud = track.iter().map(|f| f[0].abs()).fold(0f32, f32::max).max(1e-4);
-    let gain = 6f32 * 2f32.powf(rough) / loud;
-    let (thin, deep, dark, bright) = (pole(70.0), pole(60.0), pole(6000.0), pole(700.0));
-    let mut speaker = Biquad::bell(3000.0, 11.0, 0.7);
-    let (mut low, mut mid, mut d, mut s) = (0f32, 0f32, 0f32, [0f32; 3]);
-    let mut noise = 1u32;
-    for f in track.iter_mut() {
-        low += (f[0] - low) * thin;
-        // Never quite nothing: a processor is slow with numbers that are almost none.
-        let x = f[0] - low + 1e-12;
-        // The treble goes in louder, so the lows don't turn to mud.
-        mid += (x - mid) * bright;
-        let x = x + 0.8 * (x - mid);
-        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        // More one way than the other: that is what makes it warm.
-        let x = (x * gain + 0.2 + ((noise >> 16) as f32 / 32768.0 - 1.0) * 1e-5).tanh() - 0.197;
-        d += (x - d) * deep;
-        let mut y = [x - d; 2];
-        speaker.run(&mut y);
-        let mut y = y[0];
-        for p in &mut s {
-            *p += (y - *p) * dark;
-            y = *p;
-        }
-        *f = [y, y];
     }
 }
 
@@ -378,11 +346,15 @@ fn tape(frames: &mut [Frame], k: f32) {
 }
 
 fn echo(frames: &mut [Frame], k: f32, gap: f32) {
+    repeats(frames, gap, 0.2 + 0.35 * k, 0.12 + 0.38 * k, 3200.0, true);
+}
+
+/// `back`: how much of each repeat comes again. `cross`: from one side to the other.
+pub(crate) fn repeats(frames: &mut [Frame], gap: f32, back: f32, wet: f32, dull: f32, cross: bool) {
     let gap = gap.clamp(0.05, 1.2) * RATE as f32;
     let mut l = Line::new(1.25);
-    let (dark, thin) = (pole(3200.0), pole(180.0));
+    let (dark, thin) = (pole(dull), pole(180.0));
     let (mut z, mut low) = ([0f32; 2], [0f32; 2]);
-    let (wet, back) = (0.12 + 0.38 * k, 0.2 + 0.35 * k);
     for f in frames.iter_mut() {
         let b = [l.back(gap, 0), l.back(gap, 1)];
         for s in 0..2 {
@@ -391,7 +363,7 @@ fn echo(frames: &mut [Frame], k: f32, gap: f32) {
         }
         let b = [z[0] - low[0], z[1] - low[1]];
         // From one side to the other, and duller each time.
-        l.push([f[0] * 0.9 + b[1] * back + f[1] * 0.1, f[1] * 0.4 + b[0] * back]);
+        l.push(if cross { [f[0] * 0.9 + b[1] * back + f[1] * 0.1, f[1] * 0.4 + b[0] * back] } else { [f[0] + b[0] * back, f[1] + b[1] * back] });
         *f = [f[0] + b[0] * wet, f[1] + b[1] * wet];
     }
 }
@@ -449,7 +421,7 @@ pub fn space(dry: &[Frame], seconds: f32, size: f32, dark: f32) -> Vec<Frame> {
     out
 }
 
-fn add(frames: &mut [Frame], wet: &[Frame], g: f32) {
+pub(crate) fn add(frames: &mut [Frame], wet: &[Frame], g: f32) {
     frames.iter_mut().zip(wet).for_each(|(f, w)| *f = [f[0] + w[0] * g, f[1] + w[1] * g]);
 }
 
@@ -460,6 +432,49 @@ pub fn small(dry: &[Frame]) -> Vec<Frame> {
 
 pub fn big(dry: &[Frame]) -> Vec<Frame> {
     space(dry, 2.1, 1.25, 4200.0)
+}
+
+/// How much of the room is heard of somebody who stands this far back, beside themselves.
+pub fn wet_at(z: f32) -> f32 {
+    0.03 * 2f32.powf(z.clamp(0.0, 10.0) * 0.5)
+}
+
+/// Put a player on the stage: 0 has their mouth at the microphone, 10 stands against the back wall.
+/// `z` is where they are, for every `every` frames. All stand in the same room, which is what makes
+/// it a place: whoever is far away has less treble, softer edges, the walls close behind them and more
+/// of the room than of themselves. `wet` says how much of it, by how far back they are.
+pub fn stage(frames: &mut [Frame], z: &[f32], every: usize, hall: bool, wet: impl Fn(f32) -> f32) {
+    let far = |i: usize| {
+        let (k, part) = (i / every, (i % every) as f32 / every as f32);
+        let a = z.get(k).or(z.last()).copied().unwrap_or(0.0);
+        a + (z.get(k + 1).copied().unwrap_or(a) - a) * part
+    };
+    let mut send: Vec<Frame> = frames.iter().enumerate().map(|(i, f)| f.map(|v| v * wet(far(i)))).collect();
+    // Near the microphone there is a moment before the room answers.
+    let wait = ((26.0 - 2.4 * z.iter().sum::<f32>() / z.len().max(1) as f32).max(2.0) * 0.001 * RATE as f32) as usize;
+    send.splice(0..0, vec![[0.0; 2]; wait]);
+    send.truncate(frames.len());
+    let room = if hall { big(&send) } else { small(&send) };
+    let mut l = Line::new(0.04);
+    let (dark, mut dull) = (pole(3000.0), [0f32; 2]);
+    // The floor, the ceiling and two walls.
+    const WALLS: [(f32, usize, f32); 4] = [(0.0061, 0, 0.5), (0.0093, 1, 0.45), (0.0148, 1, -0.35), (0.0197, 0, -0.3)];
+    for (i, f) in frames.iter_mut().enumerate() {
+        l.push(*f);
+        let k = far(i) / 10.0;
+        let mut y = [0f32; 2];
+        for s in 0..2 {
+            dull[s] = still(dull[s] + (f[s] - dull[s]) * dark);
+            // Two sides that stand far away look like one.
+            y[s] = f[s] + (dull[s] - f[s]) * k * 0.55;
+        }
+        let (m, d) = ((y[0] + y[1]) * 0.5, (y[0] - y[1]) * 0.5 * (1.0 - 0.6 * k));
+        y = [m + d, m - d];
+        for (late, s, g) in WALLS {
+            y[s] += l.back(late * RATE as f32, 1 - s) * g * k * 0.7;
+        }
+        *f = [y[0] + room[i][0], y[1] + room[i][1]];
+    }
 }
 
 /// Make the sides more, or less, different. From one that has no sides, a second take is made.
@@ -482,12 +497,12 @@ pub fn run(frames: &mut [Frame], rack: &Rack, gap: f32) {
             Effect::Dirt => dirt(frames, k),
             Effect::Amp => {
                 frames.iter_mut().for_each(|f| *f = [(f[0] + f[1]) * 0.5; 2]);
-                amplifier(frames, k * 2.0);
+                crate::pedals::run(frames, &crate::pedals::usual(k * 5.0, false, false), gap);
             }
             Effect::Wah => wah(frames, k),
             Effect::Chorus => drift(frames, 0.012, 0.0045, 0.55, 0.0, 0.25 + 0.5 * k),
             Effect::Flanger => drift(frames, 0.0008, 0.0045, 0.22, 0.3 + 0.4 * k, 0.4 + 0.5 * k),
-            Effect::Phaser => phaser(frames, 0.4 + 0.6 * k),
+            Effect::Phaser => phaser(frames, 0.4 + 0.6 * k, 0.35),
             Effect::Tremolo => {
                 for (i, f) in frames.iter_mut().enumerate() {
                     let g = 1.0 - k * 0.45 * (1.0 + (TAU * (5.2 * i as f32 / RATE as f32).fract()).sin());
@@ -619,6 +634,20 @@ mod tests {
     fn part(f: &[Frame], a: f32, b: f32) -> f32 {
         let x = &f[(a * RATE as f32) as usize..(b * RATE as f32) as usize];
         (x.iter().map(|f| f[0] * f[0] + f[1] * f[1]).sum::<f32>() / x.len() as f32 / 2.0).sqrt()
+    }
+
+    #[test]
+    fn whoever_stands_further_back_sounds_further_back() {
+        let mut near = tone(1.5, 0.5);
+        let mut back = near.clone();
+        stage(&mut near, &[1.0], 4800, true, wet_at);
+        stage(&mut back, &[9.0], 4800, true, wet_at);
+        let tail = |f: &[Frame]| part(f, 0.7, 1.2) / part(f, 0.1, 0.4);
+        assert!(tail(&back) > tail(&near) * 3.0, "{} {}", tail(&near), tail(&back));
+        // Walking away while playing.
+        let mut walks = tone(3.0, 2.9);
+        stage(&mut walks, &[0.0, 10.0], RATE as usize * 3, false, wet_at);
+        assert!(walks.iter().flatten().all(|v| v.is_finite()));
     }
 
     #[test]

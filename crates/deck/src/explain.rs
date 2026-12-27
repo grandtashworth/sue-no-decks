@@ -94,6 +94,10 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             None => here("An empty pad. Press it to pick a song, which is cut on the beat and put on your pads."),
         },
         Act::Apart(a) => here(crate::apart::about(app, a)),
+        Act::Stomp(a) => here(crate::stomp::about(app, a)),
+        Act::Stage => here(
+            "Where the player stands. Drag down to bring them to the front, up to send them to the back of the room, sideways for left and right. Click another to pick them. Double-click puts one back.",
+        ),
         Act::Speed(d) => here(format!(
             "How fast {} plays. Drag, or use the mouse wheel for single steps. Double-click for its own speed. What you cut, keep or save is at this speed.",
             if d == crate::pace::PATTERN { "this pattern" } else { ["deck A", "deck B"][d] }

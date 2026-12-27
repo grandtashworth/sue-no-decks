@@ -36,6 +36,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
 | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
 | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
+| **PEDALS** | stack pedals and amplifiers, match them to the sound of a song, and place each player near or far | free |
 | **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, or swap every instrument | free |
 | **MY VOICE** | record, clean it up, make a Suno voice | free to record |
 
@@ -134,6 +135,16 @@ Click in the grid to change a pattern. Hear it as in the song, or on instruments
 PLAYED LIKE changes how the notes are played and leaves the notes alone: how they flow into each other, swing, slide, shake and ring. A piano that plays FOLK holds its pedal, one that plays FUNK doesn't. There are 24 ways, and STRAIGHT is a machine.
 
 EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS THE MUSIC, every instrument gets what it usually has in that kind of music. DRY is the bare recording, and there are sets such as GARAGE, DUB, BIG HALL and OLD TAPE. In a command or a song sheet you can also write your own, each from 0 to 5: `"WAH 3, AMP 4, ECHO 2"`. There are SQUEEZE, WAH, DIRT, AMP, PHASER, FLANGER, CHORUS, TREMOLO, CRUSH, TAPE, RADIO, WIDE, ECHO, ROOM and HALL.
+
+### Pedals, and where everybody stands
+
+![Pedals on a board](docs/pedals.png)
+
+On PEDALS each box does one thing and the sound goes through them from left to right. Choose what goes through (deck A, a pattern from TAKE APART, or one of the players of BUILD A SONG), press PLAY, and turn the dials while it goes round. WITHOUT and THE SONG are for comparing.
+
+MATCH THE SONG finds pedals for a pattern by itself. It measures how a note unfolds in the song, from the bite of the pick to the tone that stays, and looks for boxes and dials that do the same. It says how far off it still is, in dB. That is a start, not a copy: the rest is for your ears.
+
+On the stage you drag a player nearer or further away. Your own boards are kept in `~/.config/sue-no-decks/boards.txt`, one on a line, and can be written by hand: `VERMIN 7 4 > MARTIAL LAW 8 5 6 6 > FOUR TWELVES AND A FUNERAL 6 5`.
 
 A song played again from its score is held against the song itself: which notes are struck and which are held, how loud each part is, how wide, how bright and in what sort of room.
 
@@ -235,4 +246,4 @@ Rust, no browser inside, and no graphics card: every pixel is made on the proces
 
 ## Licence
 
-GPL-3.0-only. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and VT323 are under the SIL Open Font License, in `assets/fonts`.
+GPL-3.0-only. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and B612 Mono are under the SIL Open Font License, in `assets/fonts`.

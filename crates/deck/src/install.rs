@@ -15,13 +15,13 @@ pub fn icon(size: u32) -> Option<Pixmap> {
     let fonts = Fonts::new();
     let mut p = Painter::new(Pixmap::new(size, size)?, &fonts, size as f32 / 64.0, (0.0, 0.0));
     p.fill(Rect::new(1.0, 1.0, 62.0, 62.0), 11.0, ink::VOID, 1.0);
-    p.shade(Rect::new(2.0, 2.0, 60.0, 60.0), 10.0, (62, 68, 72), ink::STEEL_DARK);
+    p.shade(Rect::new(2.0, 2.0, 60.0, 60.0), 10.0, (96, 100, 88), ink::STEEL_DARK);
     p.fill(Rect::new(8.0, 9.0, 48.0, 33.0), 4.0, ink::VOID, 1.0);
     for (i, h) in [6.0, 14.0, 22.0, 12.0, 27.0, 18.0, 8.0, 15.0, 5.0].into_iter().enumerate() {
         p.fill(Rect::new(11.5 + i as f32 * 4.7, 25.5 - h / 2.0, 3.0, h), 1.0, if i == 4 { ink::AMBER } else { ink::PHOSPHOR }, 1.0);
     }
     for i in 0..5 {
-        p.fill(Rect::new(9.0 + i as f32 * 9.6, 48.0, 7.4, 7.0), 1.5, if i == 0 { ink::BRIGHT } else { ink::TAPE }, 1.0);
+        p.fill(Rect::new(9.0 + i as f32 * 9.6, 48.0, 7.4, 7.0), 1.5, if i == 0 { ink::BRIGHT } else { ink::BRASS }, 1.0);
     }
     Some(p.pix)
 }
@@ -118,6 +118,7 @@ fn fill(app: &mut App) {
     app.decks[0].mark = (6 * RATE as usize, 11 * RATE as usize);
     app.decks[0].at = 9 * RATE as usize;
     app.apart.demo();
+    app.stomps.demo();
     let own = [("0:16 Cold Harbour", 8), ("0:48 Cold Harbour", 8), ("1:20 Cold Harbour", 8), ("foghorn", 4)];
     for (i, (name, beats)) in own.into_iter().enumerate() {
         app.bench.song.pads.push(decks_core::song::Pad { slot: 8 + i, name: name.into(), file: "none.wav".into(), beats, fits: true });

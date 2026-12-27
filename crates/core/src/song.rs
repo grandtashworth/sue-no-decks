@@ -2,7 +2,9 @@
 
 use crate::audio::{Clip, RATE};
 use crate::band::{Band, Luck};
+use crate::fx::Effect;
 use crate::kit::{KIT, frames};
+use crate::pedals::Rig;
 use crate::shelf::{self, Shelf};
 use crate::{Fault, beat, files, kit, mood, real, recipe};
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const LANES: [&str; 6] = ["DRUMS", "BASS", "CHORDS", "LEAD", "SONG", "EXTRA"];
+/// Who plays in it: what the kit has on the first four lines, and the person's own pads.
+pub const PLAYERS: [&str; 5] = ["DRUMS", "BASS", "CHORDS", "LEAD", "MY PADS"];
+/// Where the sound of a pad is kept as it is before the pedals and the stage.
+pub const DRY: usize = 1000;
 /// The kit takes the first row.
 pub const SLOTS: usize = 24;
 /// Eight minutes at 128. Enough for a song, and it keeps a slip of the mouse from filling the memory.
@@ -67,6 +73,8 @@ pub struct Song {
     pub style: String,
     /// What it goes through. Empty is as in the kind of music.
     pub effects: String,
+    /// The pedals and the place of each of the `PLAYERS`, as far as somebody chose them.
+    pub rigs: Vec<Rig>,
 }
 
 impl Default for Song {
@@ -85,6 +93,7 @@ impl Default for Song {
             mood: String::new(),
             style: String::new(),
             effects: String::new(),
+            rigs: vec![],
         }
     }
 }
@@ -98,6 +107,23 @@ impl Song {
             Some(k) => Some(*k),
             None => self.pads.iter().find(|p| p.slot == slot).map(|p| (p.name.as_str(), 4, p.beats)),
         }
+    }
+
+    pub fn rig(&self, player: usize) -> Rig {
+        self.rigs.get(player).cloned().unwrap_or_default()
+    }
+
+    pub fn set_rig(&mut self, player: usize, r: Rig) {
+        self.rigs.resize(self.rigs.len().max(PLAYERS.len()), Rig::default());
+        self.rigs[player.min(PLAYERS.len() - 1)] = r;
+        if self.rigs.iter().all(Rig::is_idle) {
+            self.rigs.clear();
+        }
+    }
+
+    /// Who plays what is on a pad.
+    pub fn player(slot: usize) -> usize {
+        KIT.get(slot).map_or(4, |k| k.1.min(3))
     }
 
     pub fn from(&self) -> shelf::From {
@@ -236,14 +262,26 @@ impl Song {
     pub fn sounds(&self, root: &Path, have: Option<(&Song, &Sounds)>) -> (Sounds, Vec<Fault>) {
         let have = have.filter(|h| h.0.bpm == self.bpm);
         let same = have.filter(|h| h.0.sounds_like(self) || (h.0.music.is_empty() && self.music.is_empty()));
-        let made = |i: usize| same.and_then(|h| h.1.get(&i)).cloned();
+        // What a player's own pedals and place replace of what the music usually has.
+        let without = |s: &Song, i: usize| {
+            let r = s.rig(Song::player(i));
+            [(!r.board.is_empty()).then_some([Effect::Amp, Effect::Dirt]), r.back.is_some().then_some([Effect::Room, Effect::Hall])]
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        let made = |i: usize| {
+            let h = same.filter(|h| without(h.0, i) == without(self, i))?;
+            h.1.get(&(DRY + i)).or(h.1.get(&i)).cloned()
+        };
         // Looked through again each time, so a pack that was just put there is found.
-        let band = if same.is_none() { self.band() } else { None };
-        let play = |i: usize| band.as_ref().map_or_else(|| kit::make(i, self.bpm), |b| b.make(i, self.bpm));
+        let band = if (0..KIT.len()).any(|i| made(i).is_none()) { self.band() } else { None };
+        let play = |i: usize| band.as_ref().map_or_else(|| kit::make(i, self.bpm), |b| b.make_without(i, self.bpm, &without(self, i)));
         let mut out: Sounds = (0..KIT.len()).map(|i| (i, made(i).unwrap_or_else(|| Arc::new(play(i))))).collect();
         let mut faults = Vec::new();
         for p in &self.pads {
-            if let Some(s) = have.filter(|h| h.0.pads.contains(p)).and_then(|h| h.1.get(&p.slot)) {
+            if let Some(s) = have.filter(|h| h.0.pads.contains(p)).and_then(|h| h.1.get(&(DRY + p.slot)).or(h.1.get(&p.slot))) {
                 out.insert(p.slot, s.clone());
                 continue;
             }
@@ -254,6 +292,21 @@ impl Song {
                 }
                 Err(f) => faults.push(f),
             }
+        }
+        for i in 0..SLOTS {
+            let r = self.rig(Song::player(i));
+            let Some(dry) = out.get(&i).filter(|_| !r.is_idle()).cloned() else { continue };
+            // Only what changed goes through its pedals again.
+            let done = have.filter(|h| h.0.rig(Song::player(i)) == r).and_then(|h| Some((h.1.get(&(DRY + i))?, h.1.get(&i)?)));
+            let wet = match done.filter(|d| Arc::ptr_eq(d.0, &dry)) {
+                Some(d) => d.1.clone(),
+                None => {
+                    let fits = i < KIT.len() || self.pads.iter().any(|p| p.slot == i && p.fits);
+                    Arc::new(r.run(&dry, 0.75 * 60.0 / self.bpm, fits))
+                }
+            };
+            out.insert(DRY + i, dry);
+            out.insert(i, wet);
         }
         (out, faults)
     }
@@ -390,6 +443,26 @@ mod tests {
         // Every lane off is silence.
         s.quiet = (0..LANES.len()).collect();
         assert_eq!(s.render(&sounds).peaks(1)[0], 0.0);
+    }
+
+    #[test]
+    fn a_player_has_pedals_and_a_place_of_their_own() {
+        let mut s = Song::default();
+        let (first, _) = s.sounds(Path::new("/"), None);
+        let was = s.clone();
+        s.set_rig(1, Rig { board: "VERMIN 7 4".into(), back: Some(8.0), side: -5.0 });
+        let (now, _) = s.sounds(Path::new("/"), Some((&was, &first)));
+        assert!(Arc::ptr_eq(&now[&0], &first[&0]), "the drums are as they were");
+        assert_eq!(now[&4].frames.len(), first[&4].frames.len());
+        let side = |c: &Clip, s: usize| c.frames.iter().map(|f| f[s] * f[s]).sum::<f32>();
+        assert!(side(&now[&4], 0) > side(&now[&4], 1) * 20.0, "the bass stands on the left");
+        let (again, _) = s.sounds(Path::new("/"), Some((&s, &now)));
+        assert!(Arc::ptr_eq(&again[&4], &now[&4]), "what is there isn't made again");
+        let old = s.clone();
+        s.set_rig(1, Rig::default());
+        assert!(s.rigs.is_empty());
+        let (back, _) = s.sounds(Path::new("/"), Some((&old, &again)));
+        assert_eq!(back[&4].frames, first[&4].frames, "and off again");
     }
 
     #[test]

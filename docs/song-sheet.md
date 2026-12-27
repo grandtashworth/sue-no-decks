@@ -54,6 +54,9 @@ One JSON file for each song, so the desk can play it again with its own instrume
 | `parts` | where it plays. Leave it out if it plays all the way |
 | `tracks` | the stems it is on, such as `["guitar", "other"]`, or a line of its own in the score and then the stems: `["organ", "other"]`. It then gets notes only from those lines of the score, and only in its own `parts`. The first stem among them sets its loudness. Where two play at once, the first in the list of instruments gets the note |
 | `loud` | 1 (barely there) to 5 (in front) |
+| `depth` | only to choose how far back it stands: 0 right in front, 10 against the back wall. Without it, by what it does: a lead in front, pads far back |
+| `side` | from -5, all the way to the left, to 5. Leave it out for the middle |
+| `effects` | only to choose what this one goes through: a list as above, or a board of pedals in order, `"GREEN WITH ENVY 3 6 > WRECK-TIFIER 8 7 4 6 > FOUR TWELVES AND A FUNERAL 7 5"`. Without it, and with a score, the desk looks for the pedals that make its notes unfold as in the song. `sue-no-decks replay` says which it found |
 | `sure` | 1 (a guess) to 5 (certain). Honest guesses are useful, false certainty isn't |
 
 A stretch of a stem that must stay as it is, such as humming that ended up on the guitar track, goes beside `instruments`: `"keep": [{ "track": "guitar", "from": 94, "to": 102 }]`. It is laid over the new tracks unchanged.

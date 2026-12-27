@@ -82,7 +82,11 @@ fn style(args: &[String]) -> Result<&'static str, Fault> {
 /// What it goes through: a set, or a list such as "ECHO 3, HALL 2".
 fn effects(args: &[String]) -> Result<&str, Fault> {
     let e = value(args, "--effects").unwrap_or_default();
-    fx::known(e).map(|_| e)
+    // A set, a list, or a whole board of pedals.
+    match decks_core::pedals::read(e) {
+        Some(b) => b.map(|_| e),
+        None => fx::known(e).map(|_| e),
+    }
 }
 
 fn number(args: &[String], k: &str) -> Result<i32, Fault> {
