@@ -27,7 +27,7 @@ STEP BY STEP is the page for someone new. It fills the same boxes `deck_write` d
 
 ## Building a song
 
-`deck_build` works the BUILD A SONG page: pads on top, blocks on lines below, all of it free and local. Call it with nothing to read the pads first. When someone doesn't know where to start, use `surprise` and then change one thing at a time. `chop` turns one of their own songs into pads. The desk's own bass, chords and lead are in A minor; beside someone's own music use only its drums unless you know the key. Positions are in beats, 4 to a bar, and parts are usually 4 or 8 bars long.
+`deck_build` works the BUILD A SONG page: pads on top, blocks on lines below, all of it free and local. Call it with nothing to read the pads first. When someone doesn't know where to start, use `surprise` and then change one thing at a time. `chop` turns one of their own songs into pads. Set `music` to a kind of music first, then `surprise`; `weird` (0-3) makes it odder. The desk's own bass, chords and lead are in A minor or A major; beside someone's own music use only its drums unless you know the key. Positions are in beats, 4 to a bar, and parts are usually 4 or 8 bars long.
 
 ## Samples, parts and scores
 

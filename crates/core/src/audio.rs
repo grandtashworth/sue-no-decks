@@ -37,6 +37,29 @@ fn join(mut a: Vec<Frame>, b: &[Frame]) -> Vec<Frame> {
     a
 }
 
+/// Old samplers wrote WAV files whose first part is four bytes longer than it should be, and the
+/// reader refuses them. Those are read with the extra bytes left out; any other file is left alone.
+fn plain_wav(file: &mut std::fs::File) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek};
+    let mut head = [0u8; 22];
+    let ok = file.read_exact(&mut head).is_ok();
+    file.rewind().ok()?;
+    if !ok || &head[..4] != b"RIFF" || head[8..] != *b"WAVEfmt \x14\0\0\0\x01\0" {
+        return None;
+    }
+    let mut all = Vec::new();
+    file.read_to_end(&mut all).ok()?;
+    if all.len() < 48 {
+        file.rewind().ok()?;
+        return None;
+    }
+    all.drain(36..40);
+    all[16] = 16;
+    let size = (all.len() as u32 - 8).to_le_bytes();
+    all[4..8].copy_from_slice(&size);
+    Some(all)
+}
+
 impl Clip {
     pub fn seconds(&self) -> f32 {
         self.frames.len() as f32 / RATE as f32
@@ -49,13 +72,16 @@ impl Clip {
     pub fn load(path: &Path) -> Result<Clip, Fault> {
         use symphonia::core::{audio::SampleBuffer, errors::Error, io::MediaSourceStream, probe::Hint};
         let name = path.display();
-        let file = std::fs::File::open(path).map_err(|e| Fault::deck(format!("Can't open {name}: {e}")))?;
+        let mut file = std::fs::File::open(path).map_err(|e| Fault::deck(format!("Can't open {name}: {e}")))?;
         let mut hint = Hint::new();
         if let Some(e) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(e);
         }
         let unknown = |e: Error| Fault::deck(format!("{name} isn't audio this deck can read: {e}"));
-        let stream = MediaSourceStream::new(Box::new(file), Default::default());
+        let stream = match plain_wav(&mut file) {
+            Some(bytes) => MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default()),
+            None => MediaSourceStream::new(Box::new(file), Default::default()),
+        };
         let probed = symphonia::default::get_probe().format(&hint, stream, &Default::default(), &Default::default()).map_err(unknown)?;
         let mut format = probed.format;
         let track = format.default_track().ok_or_else(|| Fault::deck(format!("{name} has no sound in it")))?;
@@ -449,5 +475,24 @@ mod tests {
         let mut low = tone(40.0, 0.5);
         low.voice(0..24_000, &Voice { low_cut: 200.0, ..Default::default() });
         assert!(low.frames[12_000..].iter().all(|f| f[0].abs() < 0.05));
+    }
+
+    #[test]
+    fn a_wav_from_an_old_sampler_is_read() {
+        let sound: Vec<u8> = (0..4800i16).flat_map(|i| (i * 5).to_le_bytes()).collect();
+        let mut b = b"RIFF\0\0\0\0WAVEfmt \x14\0\0\0\x01\0\x01\0".to_vec();
+        b.extend(48_000u32.to_le_bytes());
+        b.extend(96_000u32.to_le_bytes());
+        b.extend([2, 0, 16, 0, 0, 0, 0, 0]);
+        b.extend(b"data");
+        b.extend((sound.len() as u32).to_le_bytes());
+        b.extend(sound);
+        let size = (b.len() as u32 - 8).to_le_bytes();
+        b[4..8].copy_from_slice(&size);
+        let f = std::env::temp_dir().join(format!("deck-old-{}.wav", std::process::id()));
+        std::fs::write(&f, &b).unwrap();
+        let read = Clip::load(&f);
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(read.unwrap().frames.len(), 4800);
     }
 }

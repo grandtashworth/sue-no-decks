@@ -102,6 +102,12 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Make::Play => "Plays the song from the line, or pauses it. You can go on changing it while it plays. The space bar does the same.",
             Make::Start => "Plays the song from the beginning.",
             Make::Surprise => "Lays out a whole song from your pads and plays it. Each press gives another one. UNDO brings back the last.",
+            Make::Music(_) => {
+                "What the first eight pads play. The beats, speeds and chords come from what real songs of each kind do. Drums from your own packs are used if there are any."
+            }
+            Make::Weird(_) => {
+                "From how people really play it, to odd beats, wrong instruments and things that fall over. Your song stays, only its sounds change."
+            }
             Make::Add => "Puts the pad you pressed last into the song at the line. ENTER does the same.",
             Make::Copy => "Puts another one of the picked block right after it. CTRL+D does the same.",
             Make::Remove => "Takes the picked block out of the song. DELETE does the same.",

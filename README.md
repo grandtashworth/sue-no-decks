@@ -65,7 +65,11 @@ Suno has no fixed list of words or directions, and treats them as hints. The tip
 2. **Drag the ones you like down** onto the lines. Blocks land on the beat, move when you drag them, and repeat when you pull their right edge.
 3. Not sure how a song goes? **SURPRISE ME** lays out a whole one from your pads, from INTRO to END. Change that instead of starting from nothing.
 
-You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z` takes back, and SAVE SONG AS makes a WAV, MP3 or FLAC. The sounds the desk makes itself are in A minor, so SURPRISE ME puts only its drums under your own pieces.
+**Kinds of music.** Pick one of 17 above the pads and the eight sounds play it. For twelve of them the speeds, the beats, the bass and the chords were measured: averages over more than 2,000 songs written out as tab, so a snare lands where punk puts it and a hi-hat swings where jazz does. The rest are by the book. HOW WEIRD goes from how people play it to things falling over.
+
+**Your own drums.** Put packs of drum sounds in `~/.local/share/sue-no-decks/sounds`, or links to them (WAV, FLAC, AIFF). They are sorted by their names, and every kind of music picks a kit that suits it. Check what a pack's licence allows before you publish a song with it.
+
+You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z` takes back, and SAVE SONG AS makes a WAV, MP3 or FLAC. The sounds the desk makes itself are in A minor or A major, so SURPRISE ME puts only its drums under your own pieces.
 
 **WHOLE DESK** is the decks and Suno at once, with every tool Suno gives your account:
 

@@ -12,15 +12,48 @@ pub fn frames(beats: f32, bpm: f32) -> usize {
     (beats * 60.0 / bpm * RATE as f32).round() as usize
 }
 
-struct Tape {
-    f: Vec<Frame>,
-    beat: f32,
+pub(crate) struct Tape {
+    pub f: Vec<Frame>,
+    /// Frames in a beat.
+    pub beat: f32,
     noise: u32,
 }
 
 impl Tape {
+    pub(crate) fn new(beats: f32, bpm: f32, noise: u32) -> Tape {
+        Tape { f: vec![[0.0; 2]; frames(beats, bpm)], beat: 60.0 / bpm * RATE as f32, noise }
+    }
+
+    /// Put a recording in, at its own pitch or another.
+    pub(crate) fn clip(&mut self, beat: f32, c: &Clip, loud: f32, pan: f32, speed: f32) {
+        let (n, at) = (self.f.len(), (beat * self.beat) as usize);
+        let long = ((c.frames.len() as f32 / speed) as usize).min(n);
+        for i in 0..long {
+            let x = i as f32 * speed;
+            let (k, part) = (x as usize, x.fract());
+            let Some(a) = c.frames.get(k) else { break };
+            let b = c.frames.get(k + 1).unwrap_or(a);
+            let v = |s: usize| (a[s] + (b[s] - a[s]) * part) * loud;
+            let f = &mut self.f[(at + i) % n];
+            *f = [f[0] + v(0) * (1.0 - pan.max(0.0)), f[1] + v(1) * (1.0 + pan.min(0.0))];
+        }
+    }
+
+    /// An amplifier turned up too far, and the speaker that takes the fizz off.
+    pub(crate) fn drive(&mut self, hard: f32) {
+        let mut s = [[0f32; 2]; 2];
+        for f in &mut self.f {
+            for (c, v) in f.iter_mut().enumerate() {
+                let hot = (*v * hard).tanh() * 0.5;
+                s[0][c] += (hot - s[0][c]) * 0.42;
+                s[1][c] += (s[0][c] - s[1][c]) * 0.42;
+                *v = s[1][c];
+            }
+        }
+    }
+
     /// Add a sound from a beat on, going round to the start at the end.
-    fn add(&mut self, beat: f32, seconds: f32, pan: f32, mut sound: impl FnMut(f32, f32) -> f32) {
+    pub(crate) fn add(&mut self, beat: f32, seconds: f32, pan: f32, mut sound: impl FnMut(f32, f32) -> f32) {
         let (n, at) = (self.f.len(), (beat * self.beat) as usize);
         for i in 0..((seconds * RATE as f32) as usize).min(n) {
             self.noise = self.noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -30,14 +63,14 @@ impl Tape {
         }
     }
 
-    fn kick(&mut self, beat: f32) {
+    pub(crate) fn kick(&mut self, beat: f32) {
         self.add(beat, 0.4, 0.0, |t, _| {
             let turns = 46.0 * t + 95.0 * (1.0 - (-32.0 * t).exp()) / 32.0;
             0.85 * (TAU * turns).sin() * (-8.0 * t).exp()
         });
     }
 
-    fn snare(&mut self, beat: f32, loud: f32) {
+    pub(crate) fn snare(&mut self, beat: f32, loud: f32) {
         let mut last = 0.0;
         self.add(beat, 0.28, 0.0, |t, n| {
             let hiss = n - last * 0.6;
@@ -46,7 +79,7 @@ impl Tape {
         });
     }
 
-    fn hat(&mut self, beat: f32, loud: f32, open: bool) {
+    pub(crate) fn hat(&mut self, beat: f32, loud: f32, open: bool) {
         let (mut a, mut b) = (0.0, 0.0);
         self.add(beat, if open { 0.3 } else { 0.07 }, 0.25, |t, n| {
             let v = n - 2.0 * a + b;
@@ -56,7 +89,7 @@ impl Tape {
     }
 
     /// A row of overtones that gets duller as it rings: a saw wave through a closing filter.
-    fn string(&mut self, beat: f32, beats: f32, note: f32, loud: f32, bright: f32, pan: f32) {
+    pub(crate) fn string(&mut self, beat: f32, beats: f32, note: f32, loud: f32, bright: f32, pan: f32) {
         let hz = 440.0 * 2f32.powf((note - 69.0) / 12.0);
         let hold = beats * self.beat / RATE as f32;
         let most = ((9000.0 / hz) as usize).clamp(1, 24);
@@ -74,7 +107,7 @@ impl Tape {
         });
     }
 
-    fn echo(&mut self, beats: f32, back: f32) {
+    pub(crate) fn echo(&mut self, beats: f32, back: f32) {
         let (n, gap) = (self.f.len(), (beats * self.beat) as usize);
         let dry = self.f.clone();
         for r in 1..5 {
@@ -95,7 +128,7 @@ const CHORDS: [[f32; 3]; 4] = [[57.0, 60.0, 64.0], [57.0, 60.0, 65.0], [55.0, 60
 
 pub fn make(i: usize, bpm: f32) -> Clip {
     let beats = KIT[i].2;
-    let mut t = Tape { f: vec![[0.0; 2]; frames(beats as f32, bpm)], beat: 60.0 / bpm * RATE as f32, noise: 7 + i as u32 };
+    let mut t = Tape::new(beats as f32, bpm, 7 + i as u32);
     for bar in 0..beats / 4 {
         let b = bar as f32 * 4.0;
         match i {
@@ -147,11 +180,14 @@ pub fn make(i: usize, bpm: f32) -> Clip {
     if i == 6 {
         t.echo(0.5, 0.25);
     }
-    // Drums on top of drums add up. All of it down together keeps the punch.
-    let mut c = Clip { frames: t.f };
+    level(Clip { frames: t.f }, 0.85)
+}
+
+/// Drums on top of drums add up. All of it down together keeps the punch.
+fn level(mut c: Clip, most: f32) -> Clip {
     let top = c.peaks(1)[0];
-    if top > 0.85 {
-        c.frames.iter_mut().for_each(|f| *f = [f[0] * 0.85 / top, f[1] * 0.85 / top]);
+    if top > most {
+        c.frames.iter_mut().for_each(|f| *f = [f[0] * most / top, f[1] * most / top]);
     }
     c
 }

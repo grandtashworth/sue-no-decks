@@ -60,6 +60,15 @@ impl Desk {
         let mut side = r.right(250.0);
         side.left(12.0);
         let own = b.held.is_some_and(|s| s >= KIT.len() && b.song.pad(s).is_some());
+        let mut set = |mut row: Rect, down, up, name, value: String| {
+            out.push(key(row.left(38.0).inset(2.0), Act::Make(down), "<", false, Tone::Green, false));
+            out.push(key(row.right(38.0).inset(2.0), Act::Make(up), ">", false, Tone::Green, false));
+            out.push(Widget { at: row.inset(2.0), act: Act::Nothing, look: Look::Readout { name, value, tone: Tone::Green } });
+        };
+        let music = if b.song.music.is_empty() { "PLAIN".into() } else { b.song.music.clone() };
+        set(side.top(44.0), Make::Music(false), Make::Music(true), "KIND OF MUSIC", music);
+        set(side.top(44.0), Make::Weird(false), Make::Weird(true), "HOW WEIRD", ["NOT", "A BIT", "STRANGE", "VERY"][b.song.weird.min(3)].into());
+        side.top(3.0);
         let keys = [
             (Make::Chop, if b.chopping { "FINDING THE BEAT" } else { "CHOP A SONG.." }, b.chopping, false),
             (Make::Sound, "ADD A SOUND..", false, false),

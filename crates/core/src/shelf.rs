@@ -1,0 +1,204 @@
+//! The person's own drum sounds and strums: a folder of packs, sorted by what each file is called.
+//! Nothing in it is ever changed.
+
+use crate::audio::{Clip, RATE};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Kick,
+    Snare,
+    Clap,
+    Hat,
+    Open,
+    Crash,
+    Tom,
+    Odd,
+    /// A whole chord on a guitar: its root, and whether it is minor.
+    Strum(u8, bool),
+}
+
+#[derive(Clone, Debug)]
+pub struct Sound {
+    pub path: PathBuf,
+    pub kind: Kind,
+    /// Its path below the packs, in small letters.
+    pub tags: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Shelf(pub Vec<Sound>);
+
+pub fn folder() -> PathBuf {
+    crate::data_dir().join("sounds")
+}
+
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
+fn strum(name: &str) -> Option<Kind> {
+    // "Csharp minor7b5_UP_02" is left out: only plain chords fit anywhere.
+    let n = name.to_lowercase();
+    let head = n.split('_').next()?.replace(' ', "");
+    let (note, minor) = head.strip_suffix("minor").map(|n| (n, true)).or_else(|| head.strip_suffix("major").map(|n| (n, false)))?;
+    let i = ["c", "csharp", "d", "dsharp", "e", "f", "fsharp", "g", "gsharp", "a", "asharp", "b"].iter().position(|x| *x == note)?;
+    Some(Kind::Strum(i as u8, minor))
+}
+
+/// What a sound is, from its name, or else from the folder it is in. Loops and grooves have their
+/// own speed, so they aren't single hits.
+pub fn sort(path: &str) -> Option<Kind> {
+    let mut up = path.rsplit('/');
+    let name = up.next()?;
+    let stem = name.rsplit_once('.').map_or(name, |n| n.0);
+    if let Some(k) = strum(stem) {
+        return Some(k);
+    }
+    let low = path.to_lowercase();
+    if stem.contains('+')
+        || ["loop", "groove", "bongolp", "flourish", "choke", "shapes/", "_fill", "demo", "blast", " bpm/"].iter().any(|w| low.contains(w))
+    {
+        return None;
+    }
+    let of = |text: &str| {
+        let w = words(text);
+        let has = |list: &[&str]| w.iter().any(|x| list.contains(&x.as_str()));
+        let joined = w.join(" ");
+        let hat = has(&["hat", "hats", "hh", "hihat", "hihats", "chh", "ohh", "hhclosed", "hhopen", "pedalhihat", "hho", "hhc"]);
+        if hat && (has(&["open", "ohh", "hhopen", "hho", "o"]) || joined.contains("open")) {
+            Some(Kind::Open)
+        } else if hat || has(&["chh"]) {
+            Some(Kind::Hat)
+        } else if has(&["kick", "kicks", "bd", "bassdrum", "kik", "kck"]) || joined.contains("bass drum") || joined.contains("kick") {
+            Some(Kind::Kick)
+        } else if has(&["snare", "snares", "sd", "snr", "sn"]) || joined.contains("snare") {
+            Some(Kind::Snare)
+        } else if has(&["clap", "claps", "clp"]) {
+            Some(Kind::Clap)
+        } else if has(&["crash", "crashes", "crsh", "crs"]) || joined.contains("crash") {
+            Some(Kind::Crash)
+        } else if has(&["tom", "toms"]) {
+            Some(Kind::Tom)
+        } else if has(&[
+            "shaker",
+            "shakers",
+            "shak",
+            "bongo",
+            "conga",
+            "tamb",
+            "tambourine",
+            "cowbell",
+            "perc",
+            "percussion",
+            "percs",
+            "stab",
+            "stabs",
+            "splats",
+            "whistle",
+            "metal",
+        ]) {
+            Some(Kind::Odd)
+        } else {
+            None
+        }
+    };
+    // The last two folders only: further up they name a whole pack.
+    of(stem).or_else(|| up.take(2).find_map(of))
+}
+
+impl Shelf {
+    pub fn read(root: &Path) -> Shelf {
+        let mut out = Vec::new();
+        let mut todo = vec![(root.to_path_buf(), 0)];
+        while let Some((dir, deep)) = todo.pop() {
+            let Ok(list) = std::fs::read_dir(&dir) else { continue };
+            for e in list.flatten() {
+                let path = e.path();
+                // Links to packs elsewhere count, and one that goes in circles ends soon.
+                let Ok(meta) = std::fs::metadata(&path) else { continue };
+                if meta.is_dir() {
+                    if deep < 7 {
+                        todo.push((path, deep + 1));
+                    }
+                    continue;
+                }
+                let ok = path.extension().is_some_and(|x| ["wav", "flac", "aif", "aiff"].iter().any(|k| x.eq_ignore_ascii_case(k)));
+                if !ok || meta.len() > 3_000_000 {
+                    continue;
+                }
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+                if let Some(kind) = sort(&rel) {
+                    out.push(Sound { path, kind, tags: rel.to_lowercase() });
+                }
+            }
+        }
+        // A disk lists files in any order, and the same seed has to give the same song.
+        out.sort_by(|a, b| a.tags.cmp(&b.tags));
+        Shelf(out)
+    }
+
+    /// One of a kind, suited to the music if there is one. Beside `near`, if that has one too, so
+    /// a drum kit is mostly one kit.
+    pub fn pick(&self, kind: Kind, like: &str, near: Option<&str>, luck: usize) -> Option<(&Sound, Clip)> {
+        let all: Vec<&Sound> = self.0.iter().filter(|s| s.kind == kind).collect();
+        let pack = |t: &str| t.split('/').take(2).collect::<Vec<_>>().join("/");
+        let close: Vec<_> = all.iter().copied().filter(|s| near.is_some_and(|n| pack(n) == pack(&s.tags))).collect();
+        let suits: Vec<_> = all.iter().copied().filter(|s| like.split('|').any(|w| !w.is_empty() && s.tags.contains(w))).collect();
+        let from = [close, suits, all].into_iter().find(|l| !l.is_empty())?;
+        // Some files are broken or empty. Try a few before giving up.
+        (0..6).find_map(|i| {
+            let s = from[(luck + i * 7) % from.len()];
+            tidy(Clip::load(&s.path).ok()?, matches!(kind, Kind::Strum(..) | Kind::Crash)).map(|c| (s, c))
+        })
+    }
+}
+
+/// Starts at once, is as loud as the others and isn't too long.
+fn tidy(mut c: Clip, long: bool) -> Option<Clip> {
+    let top = c.frames.iter().fold(0f32, |m, f| m.max(f[0].abs()).max(f[1].abs()));
+    if top < 0.01 {
+        return None;
+    }
+    let start = c.frames.iter().position(|f| f[0].abs().max(f[1].abs()) > top * 0.03)?;
+    c.frames.drain(..start);
+    let most = RATE as usize * if long { 4 } else { 1 };
+    c.frames.truncate(most);
+    if c.frames.len() < RATE as usize / 100 {
+        return None;
+    }
+    let (n, end) = (c.frames.len(), (c.frames.len() / 5).min(RATE as usize / 5));
+    for (i, f) in c.frames.iter_mut().enumerate() {
+        let g = ((n - i) as f32 / end as f32).min(1.0) / top;
+        *f = [f[0] * g, f[1] * g];
+    }
+    Some(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_says_what_a_sound_is() {
+        for (p, k) in [
+            ("Kits/Snares/snares02 samples/echo gun snare.wav", Kind::Snare),
+            ("Kits/Drum Machines/909 Kit 01 samples/909 kick4.wav", Kind::Kick),
+            ("Kits/Hi Hats/HIHAT HOUSE 03 samples/D2 HH2-112.WAV", Kind::Hat),
+            ("H/HardElectro1/Hard_Hse_OHH_1.flac", Kind::Open),
+            ("H/Millo/hhopen_04.flac", Kind::Open),
+            ("H/Millo/bd_04.flac", Kind::Kick),
+            ("H/Pearl/SabianCrash-Soft.wav", Kind::Crash),
+            ("Kits/Claps/claps01 samples/x 017.wav", Kind::Clap),
+            ("H/x/86335__zgump__tom-0105.wav", Kind::Tom),
+            ("H/Strums/Aminor_DOWN_00.flac", Kind::Strum(9, true)),
+            ("H/Strums/Csharp major_UP_02.flac", Kind::Strum(1, false)),
+        ] {
+            assert_eq!(sort(p), Some(k), "{p}");
+        }
+        for p in ["R/90 BPM/90_HH_TripGroove_04.wav", "R/One Shots/kick+HH_01.wav", "H/Eminor7b5_DOWN_00.flac", "A/Pads/Mod Pad 03.wav", "readme.txt"]
+        {
+            assert_eq!(sort(p), None, "{p}");
+        }
+    }
+}

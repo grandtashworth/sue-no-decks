@@ -1,8 +1,10 @@
 //! A song put together from pads: blocks on lanes, all of them on the beat.
 
 use crate::audio::{Clip, RATE};
+use crate::band::{Band, Luck};
 use crate::kit::{KIT, frames};
-use crate::{Fault, beat, files, kit};
+use crate::shelf::{self, Shelf};
+use crate::{Fault, beat, files, kit, recipe};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -49,11 +51,17 @@ pub struct Song {
     pub blocks: Vec<Block>,
     /// What the parts of the song are called, and the beat each begins on.
     pub parts: Vec<(usize, String)>,
+    /// What kind of music the kit plays. Empty is the desk's own plain one.
+    pub music: String,
+    /// From 0, as people play it, to 3.
+    pub weird: usize,
+    /// Which of the many ways to play it.
+    pub seed: u32,
 }
 
 impl Default for Song {
     fn default() -> Self {
-        Song { bpm: 100.0, quiet: vec![], pads: vec![], blocks: vec![], parts: vec![] }
+        Song { bpm: 100.0, quiet: vec![], pads: vec![], blocks: vec![], parts: vec![], music: String::new(), weird: 0, seed: 1 }
     }
 }
 
@@ -105,11 +113,14 @@ impl Song {
     }
 
     /// A whole song from what is on the pads, to change from there. The same seed gives the same song.
-    pub fn surprise(&mut self, mut seed: u64) {
-        let mut pick = move |n: usize| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-            (seed >> 33) as usize % n.max(1)
-        };
+    pub fn surprise(&mut self, seed: u32) {
+        let mut luck = Luck::new(seed);
+        let mut pick = move |n: usize| luck.next(n);
+        self.seed = seed;
+        // Their own songs on the pads have set the speed already.
+        if let Some(r) = recipe::named(&self.music).filter(|_| self.pads.is_empty()) {
+            self.bpm = f32::from(r.bpm.0) + pick(usize::from(r.bpm.2 - r.bpm.0) + 1) as f32;
+        }
         self.blocks.clear();
         self.parts.clear();
         let own: Vec<(usize, usize)> = self.pads.iter().map(|p| (p.slot, p.beats)).collect();
@@ -168,8 +179,14 @@ impl Song {
     /// `have` are sounds made before, and the song they were for.
     pub fn sounds(&self, root: &Path, have: Option<(&Song, &Sounds)>) -> (Sounds, Vec<Fault>) {
         let have = have.filter(|h| h.0.bpm == self.bpm);
-        let made = |i: usize| have.and_then(|h| h.1.get(&i)).cloned();
-        let mut out: Sounds = (0..KIT.len()).map(|i| (i, made(i).unwrap_or_else(|| Arc::new(kit::make(i, self.bpm))))).collect();
+        let same = have
+            .filter(|h| (&h.0.music, h.0.weird, h.0.seed) == (&self.music, self.weird, self.seed) || (h.0.music.is_empty() && self.music.is_empty()));
+        let made = |i: usize| same.and_then(|h| h.1.get(&i)).cloned();
+        // Looked through again each time, so a pack that was just put there is found.
+        let band =
+            recipe::named(&self.music).filter(|_| same.is_none()).map(|r| Band::new(r, self.weird.min(3), self.seed, &Shelf::read(&shelf::folder())));
+        let play = |i: usize| band.as_ref().map_or_else(|| kit::make(i, self.bpm), |b| b.make(i, self.bpm));
+        let mut out: Sounds = (0..KIT.len()).map(|i| (i, made(i).unwrap_or_else(|| Arc::new(play(i))))).collect();
         let mut faults = Vec::new();
         for p in &self.pads {
             if let Some(s) = have.filter(|h| h.0.pads.contains(p)).and_then(|h| h.1.get(&p.slot)) {

@@ -123,6 +123,7 @@ fn fill(app: &mut App) {
     }
     // The kit's own song, with one of the pieces over it.
     let pads = std::mem::take(&mut app.bench.song.pads);
+    app.bench.song.music = "DARKWAVE".into();
     app.bench.song.surprise(4);
     app.bench.song.pads = pads;
     let (sounds, _) = app.bench.song.sounds(std::path::Path::new("/nonexistent"), None);

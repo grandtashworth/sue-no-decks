@@ -4,6 +4,22 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+SURPRISE ME knows its music.
+
+### Added
+
+- KIND OF MUSIC on BUILD A SONG: rock, pop, metal, punk, funk, reggae, blues, country, folk, jazz, darkwave and industrial play the way those songs do. Speeds, beats, bass and turns of chords come from averages over more than 2,000 songs written out as tab. No song itself is in there. House, techno, hip hop, synthwave and drum and bass are made by the book.
+- HOW WEIRD, from how people play it to odd beats, wrong instruments and things that fall over.
+- Your own drums: put packs of drum sounds in `~/.local/share/sue-no-decks/sounds`, or links to where they are. They are sorted by name, and each kind of music takes a kit that suits it. Recorded guitar chords are used for strumming. The files are never changed.
+- `music` and `weird` for `deck_build`.
+
+### Fixed
+
+- WAV files from some old samplers were refused, because their first part is four bytes too long.
+- SAVE SONG AS and TO CUT + REMIX said there was no song while its sounds were still being made. Now they wait for them.
+
 ## [0.6.0] - 2026-12-27
 
 An easy way in: one question at a time.

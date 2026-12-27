@@ -5,6 +5,7 @@ use crate::pages::Page;
 use crate::sound::Player;
 use decks_core::audio::{Clip, RATE};
 use decks_core::kit::{KIT, frames};
+use decks_core::recipe::{self, RECIPES};
 use decks_core::song::{self, Block, LANES, MOST, Pad, SLOTS, Song, Sounds};
 use decks_core::{Fault, Level, Origin, files};
 use serde_json::{Value, json};
@@ -25,6 +26,9 @@ pub enum Make {
     Play,
     Start,
     Surprise,
+    /// Another kind of music, up or down the list, and how odd.
+    Music(bool),
+    Weird(bool),
     Add,
     Copy,
     Remove,
@@ -50,6 +54,8 @@ pub struct Bench {
     pub chopping: bool,
     /// Play as soon as the sounds are there.
     wanted: bool,
+    /// Pressed while the sounds were being made, so it is done after.
+    later: Option<Make>,
     mix: Option<Arc<Clip>>,
     pub held: Option<usize>,
     pub picked: Option<usize>,
@@ -178,6 +184,9 @@ impl App {
         if running || std::mem::take(&mut self.bench.wanted) {
             self.run();
         }
+        if let Some(m) = self.bench.later.take() {
+            self.make(m);
+        }
     }
 
     pub fn mix(&mut self) -> Arc<Clip> {
@@ -274,6 +283,26 @@ impl App {
         Some(Block { pad: slot, lane: lane.unwrap_or(home), at, beats })
     }
 
+    /// A change that every sound is made again for. The line is kept in beats, so it stays at the
+    /// same place in the song.
+    fn retune(&mut self, change: impl FnOnce(&mut Song)) {
+        let running = self.pause();
+        self.change_song(change);
+        self.bench.wanted |= running;
+        if running && !self.bench.tuning {
+            self.run();
+        }
+    }
+
+    fn about_music(&self) -> String {
+        let s = &self.bench.song;
+        match recipe::named(&s.music) {
+            None => "The desk's own plain sounds".into(),
+            Some(r) if r.heard == 0 => format!("{} at {:.0} beats a minute, the way it is usually made", r.name, s.bpm),
+            Some(r) => format!("{} at {:.0} beats a minute, from what {} songs of that kind do", r.name, s.bpm, r.heard),
+        }
+    }
+
     pub fn make(&mut self, m: Make) {
         let picked = self.bench.picked.filter(|i| *i < self.bench.song.blocks.len());
         match m {
@@ -288,13 +317,28 @@ impl App {
                 self.run();
             }
             Make::Surprise => {
-                let seed = decks_suno::random().map_or(1, |s| s.bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b.into())));
+                let seed = decks_suno::random().map_or(1, |s| s.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b.into())));
                 self.pause();
                 self.bench.finger = None;
                 self.change_song(|s| s.surprise(seed));
                 (self.bench.at, self.bench.picked) = (0.0, None);
-                self.say(Origin::Deck, Level::Good, "A whole song to start from. Drag its blocks about, or press SURPRISE ME for another");
+                self.say(Origin::Deck, Level::Good, format!("{}. Drag its blocks about, or press SURPRISE ME for another", self.about_music()));
                 self.run();
+            }
+            Make::Music(up) => {
+                let n = RECIPES.len() + 1;
+                let at = RECIPES.iter().position(|r| r.name == self.bench.song.music).map_or(0, |i| i + 1);
+                let at = (at + if up { 1 } else { n - 1 }) % n;
+                self.retune(|s| {
+                    s.music = at.checked_sub(1).map_or(String::new(), |i| RECIPES[i].name.into());
+                    if let Some(r) = recipe::named(&s.music).filter(|_| s.pads.is_empty()) {
+                        s.bpm = r.bpm.1.into();
+                    }
+                });
+                self.say(Origin::Deck, Level::Info, self.about_music());
+            }
+            Make::Weird(up) => {
+                self.retune(|s| s.weird = if up { (s.weird + 1).min(3) } else { s.weird.saturating_sub(1) });
             }
             Make::Add => {
                 let at = self.beat().round() as usize;
@@ -333,13 +377,7 @@ impl App {
             },
             Make::Slower | Make::Faster => {
                 let by = if m == Make::Faster { 4.0 } else { -4.0 };
-                // The line is kept in beats, so it stays at the same place in the song.
-                let running = self.pause();
-                self.change_song(|s| s.bpm = (s.bpm + by).clamp(56.0, 200.0));
-                self.bench.wanted |= running;
-                if running && !self.bench.tuning {
-                    self.run();
-                }
+                self.retune(|s| s.bpm = (s.bpm + by).clamp(56.0, 200.0));
             }
             Make::Again => {
                 self.change_song(|s| {
@@ -349,8 +387,12 @@ impl App {
                 self.bench.picked = None;
             }
             Make::ToDeck => {
-                if self.bench.song.blocks.is_empty() || self.bench.tuning {
+                if self.bench.song.blocks.is_empty() {
                     return self.fault(Fault::deck("There is no song to take yet"));
+                }
+                if self.bench.tuning {
+                    self.bench.later = Some(m);
+                    return self.say(Origin::Deck, Level::Info, "Still making the sounds. This happens as soon as they are ready");
                 }
                 self.pause();
                 let mix = self.mix();
@@ -358,8 +400,12 @@ impl App {
                 self.turn(Page::Cut);
             }
             Make::Save => {
-                if self.bench.song.blocks.is_empty() || self.bench.tuning {
+                if self.bench.song.blocks.is_empty() {
                     return self.fault(Fault::deck("There is no song to save yet"));
+                }
+                if self.bench.tuning {
+                    self.bench.later = Some(m);
+                    return self.say(Origin::Deck, Level::Info, "Still making the sounds. This happens as soon as they are ready");
                 }
                 self.pick(Pick::Save(SONG));
             }
@@ -457,7 +503,8 @@ impl App {
             })
             .collect();
         let blocks: Vec<_> = s.blocks.iter().map(|b| json!({ "pad": b.pad, "lane": LANES[b.lane], "at": b.at, "beats": b.beats })).collect();
-        json!({ "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
+        let kinds: Vec<_> = RECIPES.iter().map(|r| r.name).collect();
+        json!({ "music": s.music, "weird": s.weird, "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
             "playing": self.running(), "getting_ready": self.bench.tuning || self.bench.chopping })
     }
 
@@ -465,6 +512,13 @@ impl App {
         self.turn(Page::Build);
         if let Some(v) = ask["bpm"].as_f64() {
             self.change_song(|s| s.bpm = (v as f32).clamp(56.0, 200.0));
+        }
+        if let Some(m) = ask["music"].as_str() {
+            let name = if m.is_empty() { "" } else { recipe::named(m).ok_or_else(|| Fault::deck(format!("The desk has no recipe for {m}")))?.name };
+            self.retune(|s| s.music = name.into());
+        }
+        if let Some(w) = ask["weird"].as_u64() {
+            self.retune(|s| s.weird = w.min(3) as usize);
         }
         if let Some(list) = ask["blocks"].as_array() {
             let mut all = Vec::new();

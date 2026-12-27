@@ -84,11 +84,13 @@ xdotool key ctrl+d; until_ok song 'len(b) == 2 and b[1] == (0, "LEAD", 24, 16)' 
 drag 1029 675 1390 675; until_ok song 'b[1] == (0, "LEAD", 24, 32)' || fail "a block's edge dragged to the right: $(say deck_build)"
 xdotool key Delete; until_ok song 'len(b) == 1' || fail "DELETE: $(say deck_build)"
 xdotool key ctrl+z; until_ok song 'len(b) == 2' || fail "CTRL+Z: $(say deck_build)"
+page 1559 219; until_ok song 's["music"] == "ROCK" and s["bpm"] == 120' || fail "KIND OF MUSIC: $(say deck_build)"
+page 1559 263; until_ok song 's["weird"] == 1' || fail "HOW WEIRD: $(say deck_build)"
 page 355 480; until_ok song 's["beats"] >= 112 and len(b) > 8' || fail "SURPRISE ME: $(say deck_build)"
 sleep .3; shot 6-song
 xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving the song: $(say deck_console | tail -4)"
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/my mix.mp3"); rm "$work/My Song/my mix.mp3"
-python3 -c "import sys; sys.exit(not 60 < $long < 110)" || fail "the saved song is $long s long"
+python3 -c "import sys; sys.exit(not 45 < $long < 130)" || fail "the saved song is $long s long"
 page 1513 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 
 click 207 1045; xdotool type --delay 5 'Hold the line'; click 328 1208 # then the CHORUS key
