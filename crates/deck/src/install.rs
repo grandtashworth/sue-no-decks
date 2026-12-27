@@ -117,6 +117,7 @@ fn fill(app: &mut App) {
     }
     app.decks[0].mark = (6 * RATE as usize, 11 * RATE as usize);
     app.decks[0].at = 9 * RATE as usize;
+    app.apart.demo();
     let own = [("0:16 Cold Harbour", 8), ("0:48 Cold Harbour", 8), ("1:20 Cold Harbour", 8), ("foghorn", 4)];
     for (i, (name, beats)) in own.into_iter().enumerate() {
         app.bench.song.pads.push(decks_core::song::Pad { slot: 8 + i, name: name.into(), file: "none.wav".into(), beats, fits: true });

@@ -160,14 +160,6 @@ def tuned(kind, skip="", style=""):
     return rule
 
 
-def lower(rule):
-    """Named an octave above where they sound, and too rich in overtones for `pitch` to notice."""
-    def new(p):
-        k = rule(p)
-        return k and (k[0], k[1][:-1] + str(int(k[1][-1]) - 1), *k[2:])
-    return new
-
-
 def yr(p):
     """Its notes have no octave: they run up from the low E."""
     m = re.match(r"samples/(finger|pick)/([A-G]#?)(2?)\.", p)
@@ -267,7 +259,7 @@ def orchestra(p):
     return other(p)
 
 
-GUITARS = {"Black And Green Guitars": lower(tuned("guitar", "tremolo", r"(black|green)/\w+")), "Emilyguitar": tuned("guitar"), "Shinyguitar": tuned("guitar", "", r"acoustic|electric"), "Ganjo": tuned("guitar"),
+GUITARS = {"Black And Green Guitars": tuned("guitar", "tremolo|btb", r"(black|green)/\w+"), "Emilyguitar": tuned("guitar"), "Shinyguitar": tuned("guitar", "", r"acoustic|electric"), "Ganjo": tuned("guitar"),
            "Cithara Barbarica": tuned("guitar", "", r"nail|finger"), "Spanish Guitar": tuned("guitar"), "Ukulele": tuned("guitar"),
            **{f"Electric Guitar {n}": tuned("guitar") for n in ("Clean", "Jazz", "Distorted 1", "Distorted 2")}}
 SYNTHS = {"FM Piano 1": tuned("keys"), "FM Piano 2": tuned("keys"), "Old Piano": tuned("keys"), "Upright Piano": tuned("keys"), "Salamander Piano": tuned("keys"), "Rhodes": tuned("keys"),

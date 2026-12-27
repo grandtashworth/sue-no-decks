@@ -21,13 +21,14 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), replay.rs (plays a whole song again from a song sheet), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
+crates/core   recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), replay.rs (plays a whole song again from a song sheet), pattern.rs (beats, fills and riffs: found, written as text, played), mine.rs (the shelves of songs taken apart), music.rs (the person's own collection), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
 crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML. No audio, no window
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
 crates/link   Claude's way in: a socket per project, and the stdio MCP server
 crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs, and what to do next), desk.rs (layout, drawing),
               guide.rs (STEP BY STEP), guide_desk.rs (what that looks like),
+              apart.rs (taking a song apart), apart_desk.rs (what that looks like), pace.rs (the speed of decks and patterns),
               bench.rs (building a song from pads), bench_desk.rs (what that looks like),
               paint.rs, editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
 sounds/       the packs, sorted. Only its README, sources and credits are in git (tools/sounds.py fills it)
@@ -53,6 +54,7 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Say whose tip it is**: Suno's, ours, or other people's. Brackets and style words are hints to Suno, never promises.
 - **Recipes hold averages, never a song.** A turn of chords goes in only if at least three songs share it. Listen after a change: `LISTEN=/some/folder cargo test -p decks-core -- --ignored listen --nocapture` makes a song of every kind and prints how loud each part is.
 - **Only sounds with a known licence play unless a person says otherwise** (`Song::mine`), and Claude doesn't turn that on by itself.
+- **Songs by others stay apart** (`sounds/others`): never in a new song by themselves, and every use says whose they are.
 - **Nobody's sound packs go in this repository**, and nothing offers to share them.
 - **Nothing lost.** Every page is one key away and every control is on the whole desk, except the pads and blocks of BUILD A SONG. No menus, no folding.
 - A page's call to Suno is built by `App::recipe` and shown by `App::told`. Arming always takes the page's own recipe, and turning the page disarms.

@@ -93,6 +93,18 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Some(_) => here("Press to hear it, press again to stop. Drag it down to put it in the song. The letter on it works too."),
             None => here("An empty pad. Press it to pick a song, which is cut on the beat and put on your pads."),
         },
+        Act::Apart(a) => here(crate::apart::about(app, a)),
+        Act::Speed(d) => here(format!(
+            "How fast {} plays. Drag, or use the mouse wheel for single steps. Double-click for its own speed. What you cut, keep or save is at this speed.",
+            if d == crate::pace::PATTERN { "this pattern" } else { ["deck A", "deck B"][d] }
+        )),
+        Act::SpeedStep(_, up) => here(if up { "One hundredth faster." } else { "One hundredth slower." }),
+        Act::Tape(_) => here(
+            "KEEP PITCH: only the speed changes. LIKE A TAPE: slower is also lower and faster is higher, as on a tape or a record. Press to change.",
+        ),
+        Act::Grid => here(
+            "Each square is a step, each row a drum or a note. Click one for a note, again for louder, softer, and gone. The bright line is where it is playing.",
+        ),
         Act::Lane(_) => here("Turns this line off or on, to hear the song without it."),
         Act::Row(_) => {
             here("Drag a block to move it, or its right edge for longer or shorter. SHIFT gives finer steps. Double-click adds the last pad.")
@@ -111,8 +123,8 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Make::Mood(_) => {
                 "How it should feel. The drums, the bass, the tune, the speed and the key are picked to suit it. A FEELING picked in STEP BY STEP sets this too."
             }
-            Make::Mine(_) => {
-                "Lit: only packs whose licence is known play, so you can publish the song. Press it to add your private packs, for songs you keep to yourself."
+            Make::Mine => {
+                "FREE SOUNDS: packs whose licence is known. MY SAMPLES: out of your own songs first. ALL SOUNDS: private packs too, only for songs you keep to yourself."
             }
             Make::Add => "Puts the pad you pressed last into the song at the line. ENTER does the same.",
             Make::Copy => "Puts another one of the picked block right after it. CTRL+D does the same.",
@@ -140,6 +152,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Field::Wish => "What should be different, in your own words. For example: slower, with a cello, and let a woman sing it.",
             Field::Part => "The words of this one part. They go in the words box with the rest.",
             Field::Own => "Any word you like. Press ENTER to use it. Suno has no fixed list.",
+            Field::Music => "Finds songs in your own collection: artist, title, album, year or kind of music.",
             Field::Search => "Finds songs in the list by title, style or model as you type.",
             Field::Patch => {
                 "The settings of the picked Suno tool. @script, @style, @title and @song stand for what is on the desk. Lines starting with # are off."

@@ -1,9 +1,11 @@
 //! What is on the desk, and what every control does. No drawing and no window here.
 
+use crate::apart::{Apart, ApartNews, Taken};
 use crate::bench::{Bench, Make, New, SONG};
 use crate::ear::{self, Said};
 use crate::editor::Editor;
 use crate::guide::{Guide, Walk};
+use crate::pace::Pace;
 use crate::pages::{CHANGES, Change, Page, SING, Sing};
 use crate::sound::{self, Mic, Player, Recorder};
 use crate::suno::{self, Job, Money, News, To};
@@ -33,6 +35,8 @@ pub enum Event {
     Track(String, Result<Clip, Fault>),
     Loaded(usize, Result<(Clip, PathBuf), Fault>),
     Voiced(usize, u64, Clip),
+    /// What is on a deck at another speed: made from what, and how.
+    Sped(usize, Arc<Clip>, (f32, bool), Clip),
     /// A deck was saved: which, its version then, and where.
     Saved(usize, u64, Result<PathBuf, Fault>),
     Picked(Pick, Option<PathBuf>),
@@ -40,11 +44,14 @@ pub enum Event {
     Sounds(decks_core::song::Song, decks_core::song::Sounds, Vec<Fault>),
     /// New sounds for pads, and the speed of the song they came from.
     Pads(Result<(Option<f32>, Vec<New>), Fault>),
+    Apart(ApartNews),
     Fault(Fault),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
+    /// A song to take apart.
+    Apart,
     Audio(usize),
     Folder,
     /// Where to save a deck, and under what name.
@@ -66,6 +73,8 @@ pub enum Field {
     /// A word that isn't on any key.
     Own,
     Search,
+    /// Looks through the person's own collection.
+    Music,
     Patch,
 }
 
@@ -108,6 +117,14 @@ pub enum Act {
     /// A direction for the words, put in at the cursor.
     Cue(usize),
     Make(Make),
+    /// Taking a song apart, and the grid of a pattern.
+    Apart(Apart),
+    Grid,
+    /// How fast it plays: deck A, deck B or the pattern. Then one step slower or faster.
+    Speed(usize),
+    SpeedStep(usize, bool),
+    /// The pitch goes with the speed, as on a tape.
+    Tape(usize),
     Pad(usize),
     /// A line of the song: its name, and the line itself.
     Lane(usize),
@@ -178,7 +195,15 @@ pub struct Deck {
     /// The line: where it plays from, and where things are put in.
     pub at: usize,
     pub version: u64,
-    undo: Vec<Arc<Clip>>,
+    pub pace: Pace,
+    undo: Vec<Was>,
+}
+
+/// A version of what is on a deck, for undo.
+struct Was {
+    clip: Arc<Clip>,
+    path: Option<PathBuf>,
+    pace: Pace,
 }
 
 impl Deck {
@@ -192,12 +217,35 @@ impl Deck {
         if s.is_empty() { 0..self.clip.frames.len() } else { s }
     }
     fn change(&mut self, clip: Clip) {
-        self.undo.push(std::mem::replace(&mut self.clip, Arc::new(clip)));
+        let clip = std::mem::replace(&mut self.clip, Arc::new(clip));
+        // What is made at another speed has that as its own speed from then on.
+        self.undo.push(Was { clip, path: self.path.take(), pace: std::mem::take(&mut self.pace) });
         // Old versions are kept for undo, up to about 400 MB.
-        while self.undo.len() > 1 && self.undo.iter().map(|c| c.frames.len() * 8).sum::<usize>() > 400 << 20 {
+        while self.undo.len() > 1 && self.undo.iter().map(|c| c.clip.frames.len() * 8).sum::<usize>() > 400 << 20 {
             self.undo.remove(0);
         }
         self.touched();
+    }
+    /// The same sound at another speed. The marks are the caller's to move. Going from one speed to
+    /// the next is one step for undo, and going back to its own speed is none.
+    pub fn at_pace(&mut self, own: Arc<Clip>, how: (f32, bool), clip: Clip) {
+        let same = |w: &Was| Arc::ptr_eq(&w.clip, &own);
+        if how.0 == 1.0 {
+            let was = self.undo.pop_if(|w| same(w));
+            self.clip = own;
+            self.pace = Pace::at_rest(how.1);
+            self.version += 1;
+            self.path = was.and_then(|w| w.path);
+            return;
+        }
+        if self.pace.is_own() {
+            let was = Pace::at_rest(how.1);
+            self.undo.push(Was { clip: self.clip.clone(), path: self.path.take(), pace: was });
+        }
+        self.clip = Arc::new(clip);
+        self.pace = Pace::of(own, how);
+        self.version += 1;
+        self.path = None;
     }
     fn touched(&mut self) {
         self.version += 1;
@@ -266,6 +314,7 @@ pub struct App {
     pub patch: Editor,
     pub focus: Option<Field>,
     pub bench: Bench,
+    pub apart: Taken,
     pub decks: [Deck; 2],
     pub active: usize,
     pub voice: Voice,
@@ -373,6 +422,7 @@ impl App {
             patch: Editor::page(""),
             focus: None,
             bench: Bench::default(),
+            apart: Taken::default(),
             decks: Default::default(),
             active: 0,
             voice: Voice::default(),
@@ -524,6 +574,7 @@ impl App {
     /// Keep everything, including edits nobody saved, then let go of the socket.
     pub fn quit(&mut self) {
         self.ear = None;
+        self.apart.stop();
         if self.recorder.is_some() {
             self.stop_recording();
         }
@@ -576,6 +627,7 @@ impl App {
             self.stop_recording();
             self.fault(Fault::deck("The microphone stopped by itself"));
         }
+        self.make_speed();
         if self.changed.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
             self.save();
         }
@@ -627,6 +679,7 @@ impl App {
             Field::Part => &mut self.part,
             Field::Own => &mut self.own,
             Field::Search => &mut self.search,
+            Field::Music => &mut self.apart.search,
             Field::Patch => &mut self.patch,
         }
     }
@@ -657,6 +710,12 @@ impl App {
                 self.edited();
             }
             Act::Make(m) => self.make(m),
+            Act::Apart(a) => self.apart(a),
+            Act::SpeedStep(d, up) => {
+                let now = (self.speed(d) * 100.0).round();
+                self.set_speed(d, (now + if up { 1.0 } else { -1.0 }) / 100.0);
+            }
+            Act::Tape(d) => self.set_tape(d),
             Act::Pad(i) => self.tap(i),
             Act::Lane(i) => self.quiet(i),
             Act::Sing(i) => {
@@ -864,7 +923,16 @@ impl App {
                     self.deck_says("Stopped listening");
                 }
             }
-            Act::Nothing | Act::Row(_) | Act::Ruler | Act::Focus(_) | Act::Wave(_) | Act::Knob(_) | Act::Seek | Act::Console => {}
+            Act::Speed(_)
+            | Act::Nothing
+            | Act::Grid
+            | Act::Row(_)
+            | Act::Ruler
+            | Act::Focus(_)
+            | Act::Wave(_)
+            | Act::Knob(_)
+            | Act::Seek
+            | Act::Console => {}
         }
     }
 
@@ -1271,6 +1339,10 @@ impl App {
     }
 
     pub fn operate(&mut self, d: usize, op: Op) -> Result<(), Fault> {
+        // Whatever happens to a deck happens at the speed it shows.
+        if !matches!(op, Op::Load | Op::Rec) {
+            (0..2).for_each(|d| self.speed_now(d));
+        }
         let line = self.line(d);
         let playing = self.player.as_ref().is_some_and(|p| p.deck == d);
         // Marking and keeping go on while the tape runs. Everything else stops it where it is.
@@ -1326,8 +1398,11 @@ impl App {
                 let Some(p) = &self.project else { return Err(Fault::deck("Open a project first")) };
                 let name = Path::new(&self.decks[d].name);
                 let stem = if files::kind(name).is_some() { name.file_stem().unwrap_or_default().to_string_lossy() } else { name.to_string_lossy() };
-                let s = sel.start / decks_core::audio::RATE as usize;
-                let stem = files::safe_name(&format!("{stem} at {}m{:02}s", s / 60, s % 60));
+                // Where it is in the song itself, however fast this is.
+                let speed = self.decks[d].pace.speed;
+                let s = (sel.start as f32 * speed) as usize / decks_core::audio::RATE as usize;
+                let how = if speed == 1.0 { String::new() } else { format!(" speed {:.0}", speed * 100.0) };
+                let stem = files::safe_name(&format!("{stem} at {}m{:02}s{how}", s / 60, s % 60));
                 let path = files::free(&p.root.join("samples"), &stem, ".wav");
                 let part = now.slice(sel.clone());
                 part.save(&path)?;
@@ -1345,8 +1420,10 @@ impl App {
             Op::Save => self.pick(Pick::Save(d)),
             Op::Undo => {
                 let deck = &mut self.decks[d];
-                deck.clip = deck.undo.pop().ok_or_else(|| Fault::deck("Nothing to undo"))?;
+                let was = deck.undo.pop().ok_or_else(|| Fault::deck("Nothing to undo"))?;
+                (deck.clip, deck.pace) = (was.clip, was.pace);
                 deck.touched();
+                deck.path = was.path;
             }
             Op::All => {
                 let n = now.frames.len();
@@ -1409,7 +1486,9 @@ impl App {
     pub fn hear(&mut self, e: Event) {
         match e {
             Event::Fault(f) => self.fault(f),
+            Event::Apart(n) => self.apart_news(n),
             Event::Picked(_, None) => {}
+            Event::Picked(Pick::Apart, Some(p)) => self.take_apart(p, true),
             Event::Picked(Pick::Audio(d), Some(p)) => self.load(d, p),
             Event::Picked(Pick::Save(d), Some(p)) => self.save_as(d, p),
             Event::Picked(w @ (Pick::Chop | Pick::Pad), Some(p)) => self.fill_pads(p, w == Pick::Chop),
@@ -1455,6 +1534,7 @@ impl App {
                 deck.path = Some(path);
                 self.edited();
             }
+            Event::Sped(d, from, how, clip) => self.sped(d, &from, how, clip),
             Event::Voiced(d, v, clip) => {
                 if self.decks[d].version == v {
                     self.decks[d].change(clip);
@@ -1769,6 +1849,18 @@ impl App {
                 self.keep(d);
                 return Ok(json!({ "deck": self.deck_status(d) }));
             }
+            "speed" => {
+                let v = ask["speed"].as_f64().ok_or_else(|| Fault::deck("speed needs a number in percent: 100 is as it was"))?;
+                if self.decks[d].clip.is_empty() {
+                    return Err(Fault::deck(format!("Deck {} is empty", ["A", "B"][d])));
+                }
+                if ask["tape"].as_bool().is_some_and(|t| t != self.decks[d].pace.tape) {
+                    self.set_tape(d);
+                }
+                self.set_speed(d, v as f32 / 100.0);
+                self.speed_now(d);
+                return Ok(json!({ "deck": self.deck_status(d) }));
+            }
             "keep" => Op::Keep,
             "lay" => Op::Lay,
             "split_and_score" | "score" => {
@@ -1817,7 +1909,7 @@ impl App {
     fn deck_status(&self, d: usize) -> Value {
         let k = &self.decks[d];
         let s = |f: usize| f as f32 / decks_core::audio::RATE as f32;
-        json!({ "name": k.name, "seconds": k.clip.seconds(), "selection": [s(k.selection().start), s(k.selection().end)], "saved_as": k.path })
+        json!({ "name": k.name, "seconds": k.clip.seconds(), "speed": (k.pace.speed * 100.0).round(), "selection": [s(k.selection().start), s(k.selection().end)], "saved_as": k.path })
     }
 
     fn status(&self) -> Value {
@@ -1889,5 +1981,28 @@ mod tests {
         assert_eq!(a.decks[1].clip.seconds(), 0.5);
         a.operate(0, Op::Undo).unwrap();
         assert_eq!(a.decks[0].clip.seconds(), 1.0);
+    }
+
+    #[test]
+    fn a_cut_is_kept_at_the_speed_the_deck_shows() {
+        let mut a = app();
+        a.decks[0].change(Clip { frames: vec![[0.5; 2]; 96_000] });
+        a.decks[0].path = Some("saved.wav".into());
+        a.decks[0].mark = (24_000, 72_000);
+        let was = a.decks[0].undo.len();
+        a.set_speed(0, 0.5);
+        a.set_speed(0, 0.8);
+        // Nobody waited for it to be made.
+        a.operate(0, Op::Trim).unwrap();
+        assert!((a.decks[0].clip.seconds() - 1.25).abs() < 0.001, "{}", a.decks[0].clip.seconds());
+        assert_eq!(a.speed(0), 1.0, "that is its own speed now");
+        a.operate(0, Op::Undo).unwrap();
+        assert_eq!((a.speed(0), a.decks[0].clip.seconds()), (0.8, 2.5));
+        a.set_speed(0, 1.0);
+        a.speed_now(0);
+        assert_eq!((a.decks[0].clip.seconds(), a.decks[0].undo.len()), (2.0, was));
+        assert_eq!(a.decks[0].path, Some("saved.wav".into()), "back as it was, so there is nothing to save");
+        let r = ask(&mut a, json!({ "do": "audio", "deck": "a", "action": "speed", "speed": 200, "tape": true })).unwrap().unwrap();
+        assert_eq!((r["deck"]["seconds"].as_f64(), a.decks[0].pace.tape), (Some(1.0), true));
     }
 }

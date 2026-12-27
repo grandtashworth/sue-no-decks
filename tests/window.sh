@@ -29,6 +29,8 @@ say() { # a tool for Claude, then its arguments
 shows() { say deck_status | python3 -c 'import json,sys; sys.exit(not json.load(sys.stdin)["files"]["folder"].endswith(sys.argv[1]))' "$1"; }
 has() { say "$1" "$2" | grep -qF -- "$3"; }
 
+apart="$work/data/sue-no-decks/sounds/mine/Old Song/patterns"; mkdir -p "$apart"
+printf 'name: BEAT 1\nkind: drums\nbpm: 120\nsnare |....X.......X...|\nkick |X...X...X...X...|\n' > "$apart/BEAT 1.txt"
 mkdir -p "$work/data/sue-no-decks/songs"
 echo '[{"id":"s-2","title":"Far Song","created_at":"2026-01-02","duration":2},{"id":"s-1","title":"Kept Song","created_at":"2026-01-01","duration":2,"unlocked":true}]' > "$work/data/sue-no-decks/library.json"
 ffmpeg -loglevel error -f lavfi -i 'sine=330:duration=2' "$work/data/sue-no-decks/songs/s-1.mp3"
@@ -68,14 +70,14 @@ page 945 185; page 260 370; until_ok has deck_status '{}' '[Verse 1]\n' || fail 
 page 1088 185; page 100 428; until_ok has deck_status '{}' '[Intro: whispered]' || fail "WHISPERED didn't go with the intro"
 sleep .3; shot 8-directions
 page 1147 758; until_ok has deck_status '{}' '"script": ""' || fail "START BLANK cleared nothing"
-page 1038 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
+page 944 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
 until_ok has deck_status '{}' 'Double-click a sound' || fail "an empty cutting page doesn't say how to begin"
 # Building a song: a pad dragged onto a line, moved, copied, made longer and taken back.
 drag() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) mousedown 1; sleep .1
   xdotool mousemove $(( 240 + ($1 + $3) * 9 / 20 )) $(( 135 + ($2 + $4) * 9 / 20 )); sleep .1
   xdotool mousemove $(( 240 + $3 * 9 / 10 )) $(( 135 + $4 * 9 / 10 )); sleep .1; xdotool mouseup 1; sleep .15; }
 song() { say deck_build | python3 -c 'import json,sys; s=json.load(sys.stdin); b=[(x["pad"],x["lane"],x["at"],x["beats"]) for x in s["blocks"]]; sys.exit(not eval(sys.argv[1]))' "$1"; }
-page 879 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
+page 800 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
 until_ok song 'not s["getting_ready"] and len(s["pads"]) == 8' || fail "the pads never got their sounds: $(say deck_build)"
 sleep .3; shot 5-pads
 drag 102 232 330 553; until_ok song 'b == [(0, "DRUMS", 8, 16)]' || fail "a pad dragged onto a line: $(say deck_build)"
@@ -88,13 +90,22 @@ page 1559 219; until_ok song 's["music"] == "ROCK" and s["bpm"] == 120' || fail 
 page 1559 263; until_ok song 's["mood"] == "HOPEFUL"' || fail "MOOD: $(say deck_build)"
 page 1360 263; until_ok song 's["mood"] == "" and s["bpm"] == 120' || fail "MOOD back: $(say deck_build)"
 page 1559 307; until_ok song 's["weird"] == 1' || fail "HOW WEIRD: $(say deck_build)"
-page 1518 389; until_ok song 's["private_sounds"] is True' || fail "ALL SOUNDS: $(say deck_build)"
+page 1518 389; until_ok song 's["own_samples"] is True' || fail "MY SAMPLES: $(say deck_build)"
+page 1518 389; until_ok song 's["private_sounds"] is True and s["own_samples"] is False' || fail "ALL SOUNDS: $(say deck_build)"
 page 1518 389; until_ok song 's["private_sounds"] is False' || fail "FREE SOUNDS: $(say deck_build)"
 page 355 480; until_ok song 's["beats"] >= 112 and len(b) > 8' || fail "SURPRISE ME: $(say deck_build)"
 sleep .3; shot 6-song
 xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving the song: $(say deck_console | tail -4)"
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/my mix.mp3"); rm "$work/My Song/my mix.mp3"
 python3 -c "import sys; sys.exit(not 45 < $long < 130)" || fail "the saved song is $long s long"
+# Taking apart: a pattern of a song from before, one square pressed, saved beside the first one.
+page 1232 95; until_ok has deck_status '{}' '"page": "apart"' || fail "TAKE APART did nothing"
+page 200 243; until_ok has deck_status '{}' 'PLAY it' || fail "a song on the shelf didn't open: $(say deck_status | grep next)"
+page 1052 521; page 1139 651
+until_ok grep -q 'kick .*|X\.x\.X' "$apart/BEAT 1 MINE 1.txt" || fail "the changed pattern: $(cat "$apart"/*.txt; say deck_console | tail -4)"
+[ -s "$apart/BEAT 1 MINE 1.gp5" ] && [ -s "$apart/BEAT 1 MINE 1.mid" ] || fail "no tab or MIDI of the pattern"
+! grep -q 'x' "$apart/BEAT 1.txt" || fail "the first pattern was changed"
+sleep .3; shot 9-apart
 page 1513 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 
 click 207 1045; xdotool type --delay 5 'Hold the line'; click 328 1208 # then the CHORUS key
@@ -108,7 +119,7 @@ say deck_audio '{"deck":"b","action":"splice"}' | grep -q '"seconds": 1.0' || fa
 # The tape: mark a cut on the graph, keep it, find it in the list, and put it back on a deck.
 say deck_audio '{"deck":"a","action":"load","path":"tone.mp3"}' >/dev/null
 until_ok has deck_status '{}' '"seconds": 3.' || fail "the MP3 didn't load again"
-click 228 288; xdotool key i; click 632 288; xdotool key o k # a quarter and three quarters along
+click 202 288; xdotool key i; click 557 288; xdotool key o k # a quarter and three quarters along
 kept() { ls "$work/My Song/samples/"*.wav; } # a function, so the * is looked up again on every try
 until_ok kept || fail "KEEP CUT kept nothing: $(say deck_status | grep -A3 '"a"') $(say deck_console | tail -6)"
 until_ok ffprobe -v error "$work/My Song/samples/"*.wav || fail "the sample can't be read"
@@ -117,6 +128,12 @@ python3 -c "import sys; sys.exit(not 1.2 < $long < 1.8)" || fail "the cut is $lo
 has deck_status '{}' '"seconds": 3.' || fail "keeping a cut changed the sound on the deck"
 xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving under a name didn't work: $(say deck_console | tail -4)"
 [ -z "$(ls -A "$work/My Song" | grep '^\.sue-no-decks-')" ] || fail "saving left something behind"
+# The slider: a quarter along is half as fast, twice in one place is its own speed again.
+speed() { say deck_status | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d.get("decks",d); d=d["a"] if "a" in d else d[0]; sys.exit(not eval(sys.argv[1]))' "$1"; }
+click 357 318; until_ok speed '45 < d["speed"] < 55 and d["seconds"] > 5.4' || fail "the speed slider: $(say deck_status)"
+xdotool key k; sleep .3; ls "$work/My Song/samples/" | grep -q 'speed' || fail "a cut wasn't kept at the speed of the deck: $(ls "$work/My Song/samples")"
+rm "$work/My Song/samples/"*speed*
+sleep .5; twice 500 318; until_ok speed 'd["speed"] == 100 and d["seconds"] < 3.2' || fail "back to its own speed: $(say deck_status)"
 # A folder that is double-clicked opens once: the sound beside the inner folder is then the second row.
 mkdir -p "$work/My Song/AA/inner"; cp "$work/My Song/tone.mp3" "$work/My Song/AA/second.mp3"
 click 968 244; until_ok shows '/My Song' || fail "PROJECT did nothing"
@@ -171,9 +188,14 @@ class C(ctypes.Structure):
                 ("window", ctypes.c_ulong), ("kind", ctypes.c_ulong), ("format", ctypes.c_int), ("data", ctypes.c_long * 5), ("pad", ctypes.c_long * 24)]
 w = int(sys.argv[1]); e = C(33, 0, 1, d, w, atom(b"WM_PROTOCOLS"), 32)
 e.data[0] = atom(b"WM_DELETE_WINDOW")
-x.XSendEvent(d, ctypes.c_ulong(w), 0, 0, ctypes.byref(e)); x.XFlush(d)
+assert x.XSendEvent(d, ctypes.c_ulong(w), 0, 0, ctypes.byref(e)); x.XSync(d, 0) # it has arrived before we leave
 P
-until_ok bash -c "! kill -0 $pid" || fail "it didn't close"
+until_ok bash -c "! kill -0 $pid" || {
+    # Say what it was doing: waiting for the disk, or never asked?
+    for t in /proc/$pid/task/*; do echo "$(cat "$t/comm") $(awk '{print $3}' "$t/stat") $(cat "$t/wchan")"; done
+    ls -la --time-style=full-iso "$work/My Song" "$work/run"; cat /proc/pressure/io; date
+    fail "it didn't close"
+}
 [ "$(ls "$work/My Song/takes" | wc -l)" -ge 1 ] || fail "unsaved edits were lost on closing"
 grep -q 'MAIN AGAIN' "$work/My Song/.sue-no-decks.toml" || fail "the song on the pads was lost on closing"
 grep -q 'Hold the line' "$work/My Song/.sue-no-decks.toml" || fail "the script was lost on closing"

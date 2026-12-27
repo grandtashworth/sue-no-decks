@@ -125,6 +125,16 @@ impl Song {
         i as f32 + (t - b[i]) / (b[i + 1] - b[i]).max(0.01)
     }
 
+    /// When a beat falls, in seconds: `beat` the other way round.
+    pub fn time(&self, beat: f32) -> f32 {
+        let b = &self.beats;
+        if b.len() < 2 {
+            return beat * 0.5;
+        }
+        let i = (beat.max(0.0) as usize).min(b.len() - 2);
+        b[i] + (beat - i as f32) * (b[i + 1] - b[i])
+    }
+
     pub fn tempo(&self) -> f32 {
         match (self.beats.first(), self.beats.last()) {
             (Some(a), Some(b)) if b > a => 60.0 * (self.beats.len() - 1) as f32 / (b - a),
@@ -133,7 +143,7 @@ impl Song {
     }
 
     /// Sixteenths, or triplets if the notes sit clearly better on them.
-    fn steps(&self) -> usize {
+    pub fn steps(&self) -> usize {
         let miss = |n: f32| -> f32 {
             let all = self.parts.iter().flat_map(|p| &p.notes);
             let (mut sum, mut count) = (0.0, 0.0);

@@ -1,5 +1,7 @@
 //! Sue-No-Decks: one window, everything on it. See `sue-no-decks --help`.
 
+mod apart;
+mod apart_desk;
 mod app;
 mod bench;
 mod bench_desk;
@@ -10,11 +12,14 @@ mod explain;
 mod guide;
 mod guide_desk;
 mod install;
+mod pace;
 mod pages;
 mod paint;
+mod patterns;
 mod sound;
 mod suno;
 
+use apart::Apart;
 use app::{Act, App, Event, Field, KNOBS, Op, Post};
 use decks_core::Fault;
 use decks_core::project::Window as Size;
@@ -42,11 +47,21 @@ Sue-No-Decks: a one-window audio desk for Suno
   sue-no-decks --project FOLDER   open it for another folder
   sue-no-decks replay SHEET.json [FOLDER]
                                 play a song again on recorded instruments (docs/song-sheet.md)
+  sue-no-decks music update       get the list of your own music from your music player
+  sue-no-decks music WORDS        look something up in it
+  sue-no-decks patterns SONG [--mine]
+                                take a song apart: beats, fills, riffs, and single sounds. SONG is
+                                an audio file, a song sheet, or a folder that is already split.
+                                --mine says that it is your own song
+  sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--turn N]
+                                make sound, tab, sheet music and MIDI of a pattern you changed
+  sue-no-decks remix SONG FOLDER [--music KIND] [--turn N]
+                                swap every instrument for one from your sounds
   sue-no-decks install            put it in your applications menu
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo] [--page 0-9] [--step 0-10]
+             [--size WxH] [--demo] [--page 0-10] [--step 0-10]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
@@ -108,6 +123,9 @@ enum Drag {
     /// Which deck, and where the mouse went down, on the desk and in the sound.
     Wave(usize, f32, usize),
     Knob(usize, f32, f32),
+    /// Whose speed, where the mouse went down, and where the dial was. A slider has its room instead.
+    Speed(usize, f32, f32),
+    Slide(usize, Rect),
     /// Which pad, and where the mouse went down.
     Pad(usize, (f32, f32)),
     /// Which block, how far into it the hand is, and whether it holds the edge.
@@ -353,6 +371,17 @@ impl Shell {
                     self.drag = Drag::Knob(k, self.mouse.1, *(KNOBS[k].get)(&mut self.app.voice));
                 }
             }
+            Act::Speed(d) => {
+                if twice {
+                    self.app.set_speed(d, 1.0);
+                } else if matches!(w.look, desk::Look::Slide { .. }) {
+                    let at = desk::track(w.at);
+                    self.drag = Drag::Slide(d, at);
+                    self.slide(d, at);
+                } else {
+                    self.drag = Drag::Speed(d, self.mouse.1, pace::turn(self.app.speed(d)));
+                }
+            }
             // The first click on a folder has opened it already. The second must not go into
             // whatever is now under the mouse.
             Act::File(i) if twice => {
@@ -360,6 +389,13 @@ impl Shell {
                     self.app.act(Act::FileOpen);
                 }
             }
+            Act::Grid => {
+                if let Some((step, pitch)) = self.app.apart.shown().and_then(|p| apart_desk::cell(p, w.at, self.mouse)) {
+                    self.app.press_step(step, pitch);
+                }
+            }
+            Act::Apart(Apart::Row(_)) if twice => self.app.act(Act::Apart(Apart::Take)),
+            Act::Apart(Apart::Pick(_)) if twice => self.app.act(Act::Apart(Apart::Play)),
             Act::Pad(i) => {
                 self.app.tap(i);
                 if self.app.bench.song.pad(i).is_some() {
@@ -407,6 +443,12 @@ impl Shell {
         }
     }
 
+    /// The slider goes where the mouse is. Close to its own speed it stops there.
+    fn slide(&mut self, d: usize, at: Rect) {
+        let v = pace::at_turn((self.mouse.0 - at.x) / at.w);
+        self.app.set_speed(d, if (v - 1.0).abs() < 0.015 { 1.0 } else { v });
+    }
+
     fn turn(&mut self, k: usize, to: Option<f32>) {
         let s = &KNOBS[k];
         *(s.get)(&mut self.app.voice) = to.unwrap_or(0.0).clamp(s.low, s.high);
@@ -425,6 +467,8 @@ impl Shell {
                     Some(Act::Focus(_)) => CursorIcon::Text,
                     Some(Act::Wave(_)) => CursorIcon::Crosshair,
                     Some(Act::Knob(_)) => CursorIcon::NsResize,
+                    Some(Act::Speed(_)) if self.under().is_some_and(|w| matches!(w.look, desk::Look::Slide { .. })) => CursorIcon::EwResize,
+                    Some(Act::Speed(_)) => CursorIcon::NsResize,
                     Some(Act::Row(l)) => match self.beat_at(true).and_then(|(_, b)| self.app.bench.block(l, b, self.edge())) {
                         Some((_, true)) => CursorIcon::EwResize,
                         Some(_) => CursorIcon::Grab,
@@ -476,6 +520,11 @@ impl Shell {
                 }
                 self.app.bench.ghost = new;
             }
+            Drag::Slide(d, at) => self.slide(d, at),
+            Drag::Speed(d, y, start) => {
+                let fine = if self.keys.shift_key() { 1600.0 } else { 320.0 };
+                self.app.set_speed(d, pace::at_turn(start + (y - self.mouse.1) / fine));
+            }
             Drag::Knob(k, y, start) => {
                 let fine = if self.keys.shift_key() { 800.0 } else { 160.0 };
                 let to = start + (y - self.mouse.1) / fine * (KNOBS[k].high - KNOBS[k].low);
@@ -505,10 +554,19 @@ impl Shell {
                 let most = self.app.files.all.len().saturating_sub(1);
                 self.app.files.scroll = step(self.app.files.scroll, lines * 3.0).min(most);
             }
+            Act::Apart(Apart::Row(_)) => {
+                let most = self.app.apart.rows().saturating_sub(1);
+                self.app.apart.scroll.0 = step(self.app.apart.scroll.0, lines * 3.0).min(most);
+            }
+            Act::Apart(Apart::Pick(_)) => {
+                let most = self.app.apart.patterns.len().saturating_sub(1);
+                self.app.apart.scroll.1 = step(self.app.apart.scroll.1, lines * 3.0).min(most);
+            }
             Act::Song(_) => {
                 let most = self.app.songs().len().saturating_sub(1);
                 self.app.song_scroll = step(self.app.song_scroll, lines * 3.0).min(most);
             }
+            Act::Speed(d) => self.app.set_speed(d, self.app.speed(d) + lines.signum() / 100.0),
             Act::Knob(k) => {
                 let now = *(KNOBS[k].get)(&mut self.app.voice);
                 self.turn(k, Some(now + lines * (KNOBS[k].high - KNOBS[k].low) / 48.0));
@@ -638,8 +696,18 @@ impl Shell {
                     NamedKey::Enter if f == Field::Own => self.app.own_word(),
                     NamedKey::Enter if !e.single => e.insert("\n"),
                     NamedKey::Tab => {
-                        let order = [Field::Title, Field::Script, Field::Style, Field::Wish, Field::Part, Field::Own, Field::Search, Field::Patch]
-                            .map(|f| self.field_at(f).is_some().then_some(f));
+                        let order = [
+                            Field::Title,
+                            Field::Script,
+                            Field::Style,
+                            Field::Wish,
+                            Field::Part,
+                            Field::Own,
+                            Field::Search,
+                            Field::Music,
+                            Field::Patch,
+                        ]
+                        .map(|f| self.field_at(f).is_some().then_some(f));
                         let order: Vec<Field> = order.into_iter().flatten().collect();
                         let i = order.iter().position(|o| *o == f).unwrap_or(0);
                         self.app.focus = order.get((i + if shift { order.len().saturating_sub(1) } else { 1 }) % order.len().max(1)).copied();
@@ -675,7 +743,9 @@ impl Shell {
             }
         }
         if self.app.field(f).text != before {
-            if f == Field::Search {
+            if f == Field::Music {
+                self.app.look_up();
+            } else if f == Field::Search {
                 self.app.song_scroll = 0;
             } else if f == Field::Part {
                 self.app.part_typed();
@@ -791,7 +861,9 @@ impl ApplicationHandler<Event> for Shell {
                     Some(Act::Wave(d) | Act::Deck(d, _)) => d,
                     _ => self.app.active.min(1),
                 };
-                if self.app.project.is_some() && self.app.page == pages::Page::Build {
+                if self.app.project.is_some() && self.app.page == pages::Page::Apart {
+                    self.app.take_apart(p, true);
+                } else if self.app.project.is_some() && self.app.page == pages::Page::Build {
                     self.app.fill_pads(p, false);
                 } else if self.app.project.is_some() {
                     self.app.load(d, p);
@@ -845,7 +917,7 @@ fn fail(text: impl std::fmt::Display) -> ! {
 
 /// Play a song again on recorded instruments. Without a folder: only say which.
 fn replay(args: &[String]) -> Result<(), decks_core::Fault> {
-    use decks_core::{Fault, replay, write_file};
+    use decks_core::{Fault, replay};
     let (sheet, folder) = match args {
         [s] => (s, None),
         [s, f] => (s, Some(PathBuf::from(f))),
@@ -864,18 +936,7 @@ fn replay(args: &[String]) -> Result<(), decks_core::Fault> {
         }
     }
     if let Some(dir) = folder {
-        std::fs::create_dir_all(dir.join("tracks")).map_err(|e| Fault::deck(format!("{}: {e}", dir.display())))?;
-        for (name, clip) in r.tracks.iter().chain(&r.voices) {
-            clip.save(&dir.join("tracks").join(format!("{}.wav", name.replace(['/', '\\'], "-"))))?;
-        }
-        let new = || r.tracks.iter().map(|t| &t.1);
-        replay::mix(new()).save(&dir.join("without voice.wav"))?;
-        if !r.voices.is_empty() {
-            replay::mix(new().chain(r.voices.iter().map(|t| &t.1))).save(&dir.join("with voice.wav"))?;
-        }
-        text += &format!("\nTHE SOUNDS ARE BY\n{}\n", r.credits.join("\n"));
-        let file = dir.join("who plays what.txt");
-        write_file(&file, text.as_bytes(), false).map_err(|e| Fault::deck(format!("{}: {e}", file.display())))?;
+        text = patterns::save(&r, &sheet.title, &dir)?;
     }
     print!("{text}");
     Ok(())
@@ -895,6 +956,9 @@ fn main() {
             return decks_core::write_file(file.as_ref(), &png, false).unwrap_or_else(|e| fail(e));
         }
         Some("replay") => return replay(args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f)),
+        Some(c @ ("music" | "patterns" | "pattern" | "remix")) => {
+            return patterns::command(c, args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f));
+        }
         Some("install") => return install::install().unwrap_or_else(|f| fail(f)),
         Some("--version" | "-V") => return println!("sue-no-decks {version}"),
         Some("--help" | "-h") => return print!("{HELP}"),

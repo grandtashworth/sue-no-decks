@@ -4,13 +4,17 @@
   tools/fetch.py add github OWNER/REPO --name NAME --credit WHO     note a pack from GitHub
   tools/fetch.py add archive ITEM --name NAME [--credit WHO]        note one from archive.org
   tools/fetch.py get [NAME ...]                                     download what isn't here yet
+  tools/fetch.py check [NAME ...]                                   hold GitHub's archives against its checksums
   tools/fetch.py credits                                            write CREDITS.md again
 
 `add` asks the site for the licence, and refuses a pack without one that allows songs to be sold.
 `get` only says what it would do until you add --execute. Originals go in sounds/raw as they came,
-and stay on this computer.
+and stay on this computer. GitHub's archives can differ from what is in the repository: one with
+`* text eol=crlf` in .gitattributes gets a byte more for every byte 0A, which turns a recording to
+noise. So the recordings are checked, and wrong ones are fetched one by one. The archive as it came
+is kept beside the good one, with `.damaged` behind its name.
 """
-import argparse, base64, hashlib, json, pathlib, re, subprocess, sys, urllib.parse, urllib.request
+import argparse, base64, hashlib, io, json, pathlib, re, subprocess, sys, tarfile, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 HOME = pathlib.Path(__file__).resolve().parent.parent / "sounds"
@@ -117,6 +121,72 @@ def one(p, go):
     return f"{p['name']}: " + (f"{len(said)} files, {', '.join(said[:3])}" if said else "here already")
 
 
+SOUND = re.compile(r"\.(wav|flac|aiff?|ogg|mp3|sf2)$", re.I)
+
+
+def blob(b):
+    return hashlib.sha1(b"blob %d\0" % len(b) + b).hexdigest()
+
+
+def whole(p, go):
+    """Make sure the recordings in a pack from GitHub are the ones its maker put there."""
+    said = []
+    for f in p["files"]:
+        m = re.match(r"https://codeload\.github\.com/([^/]+/[^/]+)/tar\.gz/([0-9a-f]{40})$", f["url"])
+        src = HOME / "raw" / p["name"] / f["as"]
+        if not m or not src.exists():
+            continue
+        tree = gh(f"repos/{m[1]}/git/trees/{m[2]}?recursive=1")
+        want = {x["path"]: x["sha"] for x in tree["tree"] if x["type"] == "blob" and SOUND.search(x["path"])}
+        wrong, seen = [], 0
+        with tarfile.open(src) as t:
+            for e in t:
+                path = e.name.partition("/")[2]
+                if e.isfile() and path in want:
+                    seen += 1
+                    if blob(t.extractfile(e).read()) != want[path]:
+                        wrong.append(path)
+        if not wrong:
+            said.append(f"{seen} recordings right" + (", the list was cut short" if tree["truncated"] else ""))
+            continue
+        said.append(f"{len(wrong)} of {seen} recordings DAMAGED in the archive")
+        if not go:
+            continue
+
+        def fetch(path):
+            url = f"https://raw.githubusercontent.com/{m[1]}/{m[2]}/{urllib.parse.quote(path)}"
+            r = subprocess.run(["curl", "-fsSL", "--retry", "4", "--retry-delay", "5", "-A", "sound-fetch", url], capture_output=True)
+            return path, r.stdout if r.returncode == 0 and blob(r.stdout) == want[path] else None
+
+        part = src.with_name(src.name + ".part")
+        # A few at a time, so a big pack never has to fit in memory.
+        good, bad = {}, []
+        with ThreadPoolExecutor(6) as pool, tarfile.open(src) as old, tarfile.open(part, "w:gz", compresslevel=1) as new:
+            todo = set(wrong)
+            names = [e for e in old if e.isfile()]
+            for i in range(0, len(names), 60):
+                few = names[i:i + 60]
+                good = dict(pool.map(fetch, [q for e in few if (q := e.name.partition("/")[2]) in todo]))
+                for e in few:
+                    path = e.name.partition("/")[2]
+                    data = good[path] if path in good else old.extractfile(e).read()
+                    if data is None:
+                        bad.append(path)
+                        continue
+                    e.size = len(data)
+                    new.addfile(e, io.BytesIO(data))
+        if bad:
+            part.unlink()
+            said.append(f"FAILED to fetch {len(bad)} of them, such as {bad[0]}")
+            continue
+        src.rename(src.with_name(src.name + ".damaged"))
+        part.rename(src)
+        with open(src, "rb") as h:
+            f["sha256"], f["bytes"] = hashlib.file_digest(h, "sha256").hexdigest(), src.stat().st_size
+        said.append("fetched again one by one, all right now")
+    return f"{p['name']}: {', '.join(said)}" if said else None
+
+
 def credits(packs):
     text = ["# Credits\n\nThe sounds these people recorded and gave away. The desk doesn't come with them: `tools/fetch.py get --execute`\ndownloads them from their makers.\n\n",
             "CC-BY and CC-BY-SA ask for the maker's name wherever the sounds are used, so put it with a song you publish.\n\n| Pack | By | Licence |\n|---|---|---|\n"]
@@ -135,6 +205,9 @@ def main():
     g = sub.add_parser("get")
     g.add_argument("names", nargs="*")
     g.add_argument("--execute", action="store_true")
+    c = sub.add_parser("check")
+    c.add_argument("names", nargs="*")
+    c.add_argument("--execute", action="store_true")
     sub.add_parser("credits")
     a = ap.parse_args()
     packs = json.loads(LIST.read_text()) if LIST.exists() else []
@@ -146,9 +219,24 @@ def main():
             for line in pool.map(lambda p: one(p, a.execute), [p for p in packs if not a.names or p["name"] in a.names]):
                 print(line, flush=True)
                 bad |= "FAILED" in line or "outside" in line
+        if a.execute:
+            for p in packs:
+                if (not a.names or p["name"] in a.names) and any("codeload" in f["url"] for f in p["files"]) and not p.get("checked"):
+                    line = whole(p, True) or ""
+                    print(line, flush=True)
+                    p["checked"] = "FAILED" not in line
+                    bad |= "FAILED" in line
         if not a.execute:
             print("Nothing was downloaded. Add --execute to do it")
             return
+    elif a.do == "check":
+        with ThreadPoolExecutor(3) as pool:
+            for line in pool.map(lambda p: whole(p, a.execute), [p for p in packs if not a.names or p["name"] in a.names]):
+                if line:
+                    print(line, flush=True)
+                    bad |= "FAILED" in line or ("DAMAGED" in line and not a.execute)
+        if not a.execute:
+            sys.exit(bad)
     LIST.write_text(json.dumps(packs, indent=1, ensure_ascii=False) + "\n")
     credits(packs)
     sys.exit(bad)

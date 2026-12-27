@@ -117,6 +117,8 @@ pub struct Config {
     pub credentials: Option<PathBuf>,
     pub window: Option<Window>,
     pub recent: Vec<PathBuf>,
+    /// The person's own collection of music.
+    pub music: Option<crate::music::Place>,
 }
 
 impl Config {

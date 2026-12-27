@@ -79,6 +79,12 @@ pub enum Look {
         level: u8,
     },
     Row(Box<crate::bench_desk::Row>),
+    Grid(Box<crate::apart_desk::Grid>),
+    Slide {
+        name: &'static str,
+        value: String,
+        turn: f32,
+    },
     Ruler {
         span: usize,
         head: u32,
@@ -320,6 +326,17 @@ impl Desk {
                     (all, "3  WRITE IT DOWN"),
                 ]
             }
+            Page::Apart => {
+                let songs = all.left(w * 0.30);
+                let found = all.left(w * 0.24);
+                let remix = all.bottom(h * 0.17);
+                vec![
+                    (songs, "1  PICK A SONG"),
+                    (found, "2  PICK A PATTERN"),
+                    (all, "3  HEAR IT, CHANGE IT, USE IT"),
+                    (remix, "OR REMIX THE WHOLE SONG"),
+                ]
+            }
             Page::Voice => {
                 let a = all.top(h * 0.46);
                 let rack = all.top(all.h * 0.48);
@@ -359,11 +376,11 @@ impl Desk {
             Page::Start => {
                 let mut all = Rect::new(8.0, 168.0, self.w - 16.0, self.h - 168.0 - 116.0);
                 all.top(4.0);
-                let first = all.top(142.0);
+                let first = all.top(126.0);
                 for (i, (p, text, tag)) in CARDS.into_iter().enumerate() {
                     let title = PAGES.iter().find(|x| x.0 == p).map_or("", |x| x.1);
                     let look = Look::Card { title: title.into(), text: text.into(), tag: tag.into(), lit: i == 0, dead: false };
-                    let at = if i == 0 { first } else { all.cell(i - 1, 4, 2) };
+                    let at = if i == 0 { first } else { all.cell(i - 1, 3, 3) };
                     out.push(Widget { at: at.inset(8.0), act: Act::Page(p), look });
                 }
             }
@@ -495,6 +512,7 @@ impl Desk {
                 Self::deck(app, 0, at(1), &a, 5, out);
                 Self::score(app, at(2), out);
             }
+            Page::Apart => self.apart(app, fonts, [at(0), at(1), at(2), at(3)], out),
             Page::Voice => {
                 let a = [
                     on(0, "REC MIC", Op::Rec),
@@ -747,7 +765,7 @@ impl Desk {
         let note =
             if k.clip.is_empty() { format!("Empty. Double-click a sound in FILES, press LOAD, or drop one here. {note}") } else { String::new() };
         let tape = rec.map(|r| ((r.seconds() * 10.0).floor() / 10.0, (r.level().min(1.0) * 100.0) as u32));
-        let look = Look::Wave {
+        let wave = Look::Wave {
             deck: d,
             version: k.version,
             name: k.name.clone(),
@@ -757,7 +775,15 @@ impl Desk {
             active: app.active == d,
             note,
         };
-        out.push(Widget { at: r, act: Act::Wave(d), look });
+        // The dial beside the wave, the number under it. They are one control.
+        let speed = r.bottom(34.0);
+        speed_line(app, d, speed, out);
+        r.bottom(3.0);
+        let side = r.right(104.0);
+        r.right(4.0);
+        let look = Look::Knob { name: "SPEED", value: format!("{:.0} %", k.pace.speed * 100.0), turn: crate::pace::turn(k.pace.speed) };
+        out.push(Widget { at: side, act: Act::Speed(d), look });
+        out.push(Widget { at: r, act: Act::Wave(d), look: wave });
         let cut = !k.selection().is_empty();
         for (i, &(label, act)) in ops.iter().enumerate() {
             let at = keys.cell(i, cols, rows).inset(2.0);
@@ -1197,8 +1223,9 @@ impl Desk {
                 let facts_w = facts.chars().count() as f32 * cw;
                 let tone = if *hear == "1 DL" { ink::AMBER } else { ink::BRIGHT };
                 p.text(r.x + 8.0, base, Face::Bold, 12.5, 0.0, tone, if *playing { "PLAY" } else { hear });
-                let room = ((r.w - 62.0 - facts_w - 20.0) / cw) as usize;
-                p.text(r.x + 54.0, base, Face::Mono, 13.0, 0.0, ink::TEXT, &cut(title, room));
+                let left = if hear.is_empty() && !*playing { 8.0 } else { 54.0 };
+                let room = ((r.w - left - 8.0 - facts_w - 20.0) / cw) as usize;
+                p.text(r.x + left, base, Face::Mono, 13.0, 0.0, ink::TEXT, &cut(title, room));
                 p.text(r.x + r.w - 8.0 - facts_w, base, Face::Mono, 13.0, 0.0, if *picked { ink::TEXT } else { ink::DIM }, facts);
             }
             Look::Tile(t) => self.draw_tile(p, r, t),
@@ -1206,6 +1233,7 @@ impl Desk {
             Look::Pad(t) => self.draw_pad(p, r, t),
             Look::Lane { name, quiet, level } => self.draw_lane(p, r, name, *quiet, *level),
             Look::Row(w) => self.draw_row(app, p, r, w),
+            Look::Grid(g) => self.draw_grid(p, r, g),
             Look::Ruler { span, head, text, parts } => self.draw_ruler(p, r, *span, *head, text, parts),
             Look::Seek { title, time, at } => {
                 glass(p, r, false);
@@ -1227,12 +1255,18 @@ impl Desk {
             }
             Look::Card { title, text, tag, lit, dead } => {
                 draw_key(p, r, "", "", *lit, if tag.starts_with("ABOUT") { Tone::Amber } else { Tone::Green }, *dead);
-                let big = r.h > 120.0;
-                let (head, body) = if big { (46.0, 19.0) } else { (24.0, 13.5) };
+                let big = r.h > 90.0;
+                let (head, mut body) = if big { (46.0, 19.0) } else { (24.0, 13.5) };
                 let pad = if big { 28.0 } else { 16.0 };
                 let mut y = r.y + if big { 58.0 } else { 24.0 };
                 p.text(r.x + pad, y, Face::Tube, head, 1.0, if *dead { ink::FAINT } else { ink::BRIGHT }, title);
-                let cols = ((r.w - pad * 2.0) / p.fonts.width(Face::Mono, body, 0.0, "0")) as usize;
+                let fonts = p.fonts;
+                let cols = |body: f32| ((r.w - pad * 2.0) / fonts.width(Face::Mono, body, 0.0, "0")) as usize;
+                // All of the text, a little smaller if it has to be.
+                while big && body > 13.0 && wrap(text, cols(body)).len() as f32 * body * 1.35 > r.h - 82.0 {
+                    body -= 0.5;
+                }
+                let cols = cols(body);
                 y += if big { 14.0 } else { 4.0 };
                 for l in wrap(text, cols) {
                     y += body * 1.35;
@@ -1280,6 +1314,7 @@ impl Desk {
                 }
             }
             Look::Knob { name, value, turn } => draw_knob(p, r, name, value, *turn),
+            Look::Slide { name, value, turn } => draw_slide(p, r, name, value, *turn),
             Look::Text { rows, cursor, marked, hint, size } => {
                 glass(p, r, cursor.is_some());
                 let cw = p.fonts.advance(Face::Mono, size * self.scale) / self.scale;
@@ -1489,7 +1524,7 @@ fn size_of(f: Field) -> f32 {
         Field::Wish => 16.0,
         Field::Part => 17.0,
         Field::Own => 14.0,
-        Field::Search => 14.0,
+        Field::Search | Field::Music => 14.0,
         Field::Patch => 13.0,
     }
 }
@@ -1585,6 +1620,45 @@ fn draw_key(p: &mut Painter, r: Rect, label: &str, tag: &str, lit: bool, tone: T
     }
 }
 
+/// One step slower, a number to drag, one step faster.
+pub fn speed_line(app: &App, d: usize, mut r: Rect, out: &mut Vec<Widget>) {
+    let dead = app.decks.get(d).is_some_and(|k| k.clip.is_empty());
+    out.push(key(r.left(46.0).inset(2.0), Act::SpeedStep(d, false), "-", false, Tone::Green, dead));
+    out.push(key(r.right(46.0).inset(2.0), Act::SpeedStep(d, true), "+", false, Tone::Green, dead));
+    if let Some(k) = app.decks.get(d) {
+        let name = if k.pace.tape { "LIKE A TAPE" } else { "KEEP PITCH" };
+        out.push(key(r.right(112.0).inset(2.0), Act::Tape(d), name, k.pace.tape, Tone::Green, false));
+    }
+    let v = app.speed(d);
+    let mut value = format!("{:.0} %", v * 100.0);
+    if let Some(p) = app.apart.shown().filter(|_| d == crate::pace::PATTERN) {
+        value += &format!("  {:.0} BPM", p.bpm);
+    } else if app.decks.get(d).is_some_and(|k| k.pace.making()) {
+        value += "  ..";
+    }
+    out.push(Widget { at: r.inset(2.0), act: Act::Speed(d), look: Look::Slide { name: "SPEED", value, turn: crate::pace::turn(v) } });
+}
+
+/// The part of a slider that is dragged along. The number stands before it.
+pub fn track(r: Rect) -> Rect {
+    Rect::new(r.x + 176.0, r.y, r.w - 188.0, r.h)
+}
+
+fn draw_slide(p: &mut Painter, r: Rect, name: &str, value: &str, turn: f32) {
+    glass(p, r, false);
+    let room = track(r);
+    let (mid, x) = (room.x + room.w / 2.0, room.x + room.w * turn.clamp(0.0, 1.0));
+    p.fill(Rect::new(mid.min(x), r.y + 3.0, (x - mid).abs(), r.h - 6.0), 0.0, ink::LOW, 0.8);
+    for i in 0..=16 {
+        let t = room.x + room.w * i as f32 / 16.0;
+        let h = if i % 4 == 0 { 7.0 } else { 4.0 };
+        p.fill(Rect::new(t - 0.5, r.y + r.h - 2.0 - h, 1.0, h), 0.0, ink::EDGE, 0.9);
+    }
+    p.text(r.x + 9.0, r.y + r.h / 2.0 + 4.0, Face::Mono, 11.0, 0.3, ink::DIM, name);
+    p.text(r.x + 50.0, r.y + r.h / 2.0 + 5.0, Face::Bold, 14.0, 0.0, ink::BRIGHT, value);
+    p.fill(Rect::new(x - 3.0, r.y + 2.0, 6.0, r.h - 4.0), 2.0, ink::PHOSPHOR, 1.0);
+}
+
 fn draw_knob(p: &mut Painter, r: Rect, name: &str, value: &str, turn: f32) {
     let rad = (r.h - 34.0).min(r.w) / 2.0 - 5.0;
     let c = (r.x + r.w / 2.0, r.y + rad + 6.0);
@@ -1638,6 +1712,10 @@ mod tests {
         for (page, _) in PAGES {
             for i in 0..4 {
                 app.turn(page);
+                app.apart = Default::default();
+                if i > 0 {
+                    app.apart.demo();
+                }
                 app.sing = SING[i % 3].0;
                 app.change = CHANGES[i].0;
                 app.song = (i > 0).then(|| "a".into());

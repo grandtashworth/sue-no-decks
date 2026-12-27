@@ -2,10 +2,10 @@
 //! a MIDI file which notes, and the song's own separate tracks how loud each was. The voice stays
 //! the one from the song. Only sounds whose licence is known are used.
 
-use crate::audio::{Clip, Frame, RATE, resample};
+use crate::audio::{Biquad, Clip, Frame, RATE, resample};
 use crate::recipe::RECIPES;
 use crate::{Fault, shelf};
-use decks_score::{Note, Track};
+use decks_score::{Note, Song, Track};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -13,11 +13,17 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Deserialize)]
 pub struct Sheet {
     pub title: String,
+    /// Only needed to find patterns: the score has its own times.
+    #[serde(default)]
+    pub bpm: f32,
     #[serde(default)]
     pub music: String,
     #[serde(default)]
     pub stems: BTreeMap<String, PathBuf>,
     pub score: Option<PathBuf>,
+    /// The song itself, to know how loud it is.
+    #[serde(default)]
+    pub audio: Option<PathBuf>,
     #[serde(default)]
     pub parts: Vec<Section>,
     pub instruments: Vec<Player>,
@@ -54,6 +60,12 @@ pub struct Player {
     pub tracks: Vec<String>,
     #[serde(default = "middle")]
     pub loud: f32,
+    /// The sound a person chose, by its name in the catalogue. Otherwise the nearest.
+    #[serde(default)]
+    pub with: Option<String>,
+    /// Not the nearest but one further on, to hear another.
+    #[serde(default)]
+    pub turn: usize,
 }
 
 fn middle() -> f32 {
@@ -209,6 +221,10 @@ fn nearest<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<
             // A bass guitar isn't a double bass.
             let wood = ["contrabass", "double bass", "meatbass", "/ergo/", "arco"].iter().any(|w| low.contains(w));
             off += if p.kind == "bass" && wood && !heard(&["upright", "contrabass", "double", "bow", "standup"]) { 0.5 } else { 0.0 };
+            // Nobody plugs a banjo into a big dirty amplifier, unless they say so.
+            let quiet = ["acoustic", "ganjo", "ukulele", "spanish", "psaltery", "dan tranh", "emily", "cithara"].iter().any(|w| low.contains(w));
+            let unplugged = heard(&["acoustic", "nylon", "spanish", "classical", "banjo", "ukulele", "zither"]);
+            off += if p.kind == "guitar" && p.sound.rough >= 3.5 && quiet && !unplugged { 0.6 } else { 0.0 };
             // Ghost notes only go between others.
             off += if low.contains("ghost") && !heard(&["ghost"]) { 1.0 } else { 0.0 };
             // Stretched too far from where it was recorded, nothing sounds like itself.
@@ -225,12 +241,92 @@ fn nearest<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<
     all.into_iter().map(|a| a.1).collect()
 }
 
+/// Everything that plays in a song, when nobody wrote a sheet for it: what the notes say, and how
+/// that kind of music usually sounds. `turn` goes through the instruments that would also do.
+pub fn cast(song: &Song, music: &str, turn: usize) -> Vec<Player> {
+    let hard = matches!(music, "METAL" | "PUNK" | "INDUSTRIAL" | "ROCK");
+    let machine = matches!(music, "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS" | "HIP HOP");
+    let player = |name: &str, kind: &str, role: &str, describe: &str, feel: [f32; 3], line: &str| Player {
+        name: name.into(),
+        kind: kind.into(),
+        role: role.into(),
+        sound: Feel { bright: feel[0], rings: feel[1], rough: feel[2] },
+        describe: describe.into(),
+        parts: Vec::new(),
+        tracks: vec![line.into()],
+        loud: 3.0,
+        with: None,
+        turn,
+    };
+    let mut out: Vec<Player> = Vec::new();
+    for p in song.parts.iter().filter(|p| !p.notes.is_empty()) {
+        let name = p.name.to_lowercase();
+        match p.kind {
+            decks_score::Kind::Voice => {}
+            decks_score::Kind::Drums => {
+                let played: BTreeSet<&str> = p.notes.iter().map(|n| drum(n.pitch)).collect();
+                for d in played {
+                    let rings = if matches!(d, "crash" | "ride" | "open-hat") { 4.0 } else { 2.5 };
+                    out.push(player(d, d, "drums", "", [3.0, rings, 3.0], &p.name));
+                }
+            }
+            decks_score::Kind::Bass if machine => out.push(player(&name, "bass", "bass", "A synth bass", [2.5, 3.0, 3.0], &p.name)),
+            decks_score::Kind::Bass => out.push(player(&name, "bass", "bass", "An electric bass", [3.0, 3.0, if hard { 3.5 } else { 2.0 }], &p.name)),
+            decks_score::Kind::Guitar if hard => out.push(player(&name, "guitar", "chords", "Distorted electric guitars", [3.5, 4.0, 4.5], &p.name)),
+            decks_score::Kind::Guitar => out.push(player(&name, "guitar", "chords", "A clean guitar", [3.0, 3.5, 1.5], &p.name)),
+            decks_score::Kind::Keys => out.push(player(&name, "keys", "chords", "A piano", [3.0, 3.5, 1.5], &p.name)),
+            decks_score::Kind::Other if machine => out.push(player(&name, "synth", "chords", "A synth", [3.0, 3.5, 3.0], &p.name)),
+            decks_score::Kind::Other => out.push(player(&name, "strings", "chords", "A string section", [3.0, 4.0, 2.0], &p.name)),
+        }
+    }
+    out
+}
+
+fn lines(song: &Song) -> Vec<Track> {
+    song.parts.iter().map(|p| Track { name: p.name.clone(), drums: p.kind == decks_score::Kind::Drums, notes: p.notes.clone() }).collect()
+}
+
+/// A short piece by itself, on what suits `music`, with the names of who made the sounds.
+pub fn phrase(song: &Song, root: &Path, music: &str, turn: usize) -> Result<(Clip, Vec<String>), Fault> {
+    // A voice's tune still has to be heard on something.
+    let mut song = song.clone();
+    song.parts.iter_mut().filter(|p| p.kind == decks_score::Kind::Voice).for_each(|p| p.kind = decks_score::Kind::Keys);
+    let sheet = sheet(&song, BTreeMap::new(), music, turn);
+    let r = perform(&sheet, lines(&song), root, true, |_| {})?;
+    if r.tracks.is_empty() {
+        return Err(Fault::deck("There is no sound here yet that can play that"));
+    }
+    let mut c = mix(r.tracks.iter().map(|t| &t.1));
+    c.louder(0.0);
+    Ok((c, r.credits.into_iter().collect()))
+}
+
+fn sheet(song: &Song, stems: BTreeMap<String, PathBuf>, music: &str, turn: usize) -> Sheet {
+    let bpm = song.tempo();
+    Sheet {
+        title: song.title.clone(),
+        bpm,
+        music: music.into(),
+        stems,
+        score: None,
+        audio: None,
+        parts: vec![],
+        instruments: cast(song, music, turn),
+        keep: vec![],
+    }
+}
+
+/// The whole song with every instrument swapped. The voice stays, if there is one.
+pub fn remix(song: &Song, stems: &BTreeMap<String, PathBuf>, root: &Path, music: &str, turn: usize, done: impl FnMut(&str)) -> Result<Replay, Fault> {
+    perform(&sheet(song, stems.clone(), music, turn), lines(song), root, true, done)
+}
+
 fn voice(name: &str) -> bool {
     ["voc", "voice", "choir", "shout"].iter().any(|k| name.to_lowercase().contains(k))
 }
 
 /// The drum a note of a drum track means.
-fn drum(pitch: u8) -> &'static str {
+pub(crate) fn drum(pitch: u8) -> &'static str {
     match pitch {
         35 | 36 => "kick",
         37 | 38 | 40 => "snare",
@@ -350,7 +446,9 @@ impl<'a> Sampler<'a> {
             let top = c.frames.iter().flatten().fold(0f32, |a, b| a.max(b.abs()));
             let from = c.frames.iter().position(|f| f[0].abs().max(f[1].abs()) > top * 0.02).unwrap_or(0);
             // Half a millisecond from before the note, so it doesn't start with a click.
-            c.frames.drain(..from.saturating_sub(24));
+            let from = from.saturating_sub(24);
+            c.frames.drain(..struck(&c.frames[from..], top).map_or(from, |s| from + s));
+            c.frames.iter_mut().take(48).enumerate().for_each(|(i, f)| *f = f.map(|x| x * (i + 1) as f32 / 48.0));
             c.frames.truncate(RATE as usize * 12);
             c.frames.iter_mut().flatten().for_each(|x| *x /= top.max(1e-4));
             self.ready.insert((i, by), resample(&c.frames, 2f64.powf(f64::from(by) / 12.0)));
@@ -359,19 +457,78 @@ impl<'a> Sampler<'a> {
     }
 }
 
+/// Where a note that is struck or picked really begins. Before that is the hand on the string, and
+/// played from there everything comes a little late. A slow sound has no such place.
+fn struck(frames: &[Frame], top: f32) -> Option<usize> {
+    let at = frames.iter().position(|f| f[0].abs().max(f[1].abs()) > top * 0.25)?;
+    (at < RATE as usize / 25).then(|| at.saturating_sub(72))
+}
+
+/// The middles of the bands that a track's tone is measured in, and where they end.
+const BANDS: [(f32, f32); 5] = [(110.0, 180.0), (320.0, 500.0), (850.0, 1400.0), (2400.0, 4000.0), (7000.0, 12000.0)];
+
+/// How strong each band is, in dB.
+fn tone(frames: &[Frame]) -> [f32; 5] {
+    const SIZE: usize = 8192;
+    let fft = rustfft::FftPlanner::new().plan_fft_forward(SIZE);
+    let mut sums = [1e-9f32; 5];
+    // A look every half second says enough about a whole song.
+    for c in frames.chunks(RATE as usize / 2).filter_map(|c| c.get(..SIZE)) {
+        let mut b: Vec<_> = (c.iter().enumerate())
+            .map(|(i, f)| {
+                rustfft::num_complex::Complex::new((f[0] + f[1]) * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).cos()), 0.0)
+            })
+            .collect();
+        fft.process(&mut b);
+        for (i, v) in b[..SIZE / 2].iter().enumerate() {
+            let hz = i as f32 * RATE as f32 / SIZE as f32;
+            if hz >= 50.0
+                && let Some(n) = BANDS.iter().position(|b| hz < b.1)
+            {
+                sums[n] += v.norm_sqr();
+            }
+        }
+    }
+    sums.map(|s| 10.0 * s.log10())
+}
+
+/// What has to change for the new one to have the tone of the old: never more than 6 dB, because it
+/// is another instrument and may sound like one.
+fn closer(was: &[f32; 5], now: &[f32; 5]) -> [f32; 5] {
+    let part = was.map(|w| 10f32.powf(w / 10.0));
+    let all: f32 = part.iter().sum();
+    let mean: f32 = (0..5).map(|i| (was[i] - now[i]) * part[i] / all).sum();
+    std::array::from_fn(|i| ((was[i] - now[i] - mean) * 0.8).clamp(-6.0, 6.0))
+}
+
 /// A valve amplifier turned up, and its loudspeaker, for a guitar that was recorded without one.
+/// A guitar's loudspeaker is loudest around 3 kHz and gives next to nothing above 6. Measured
+/// against the guitars of real metal and rock mixes.
 fn amplifier(track: &mut [Frame], rough: f32) {
     let loud = track.iter().map(|f| f[0].abs()).fold(0f32, f32::max).max(1e-4);
-    let gain = 4f32 * 2f32.powf(rough) / loud;
+    let gain = 6f32 * 2f32.powf(rough) / loud;
     let pole = |hz: f32| 1.0 - (-std::f32::consts::TAU * hz / RATE as f32).exp();
-    let (thin, deep, dark) = (pole(120.0), pole(75.0), pole(4200.0));
-    let (mut a, mut d, mut s) = (0f32, 0f32, [0f32; 3]);
+    let (thin, deep, dark) = (pole(70.0), pole(60.0), pole(6000.0));
+    let bright = pole(700.0);
+    // A bell of 11 dB at 3 kHz.
+    let (w, a) = (std::f32::consts::TAU * 3000.0 / RATE as f32, 10f32.powf(11.0 / 40.0));
+    let q = w.sin() / 1.4;
+    let (b, c) = ([1.0 + q * a, -2.0 * w.cos(), 1.0 - q * a], [1.0 + q / a, -2.0 * w.cos(), 1.0 - q / a]);
+    let (mut low, mut mid, mut d, mut s, mut was) = (0f32, 0f32, 0f32, [0f32; 3], [0f32; 4]);
     for f in track.iter_mut() {
-        a += (f[0] - a) * thin;
+        low += (f[0] - low) * thin;
+        // Never quite nothing: a processor is slow with numbers that are almost none.
+        let x = f[0] - low + 1e-12;
+        // The treble goes in louder, so the lows don't turn to mud.
+        mid += (x - mid) * bright;
+        let x = x + 0.8 * (x - mid);
         // More one way than the other: that is what makes it warm.
-        let x = ((f[0] - a) * gain + 0.2).tanh() - 0.197;
+        let x = (x * gain + 0.2).tanh() - 0.197;
         d += (x - d) * deep;
-        let mut y = x - d;
+        let x = x - d;
+        let y = (b[0] * x + b[1] * was[0] + b[2] * was[1] - c[1] * was[2] - c[2] * was[3]) / c[0];
+        was = [x, was[0], y, was[2]];
+        let mut y = y;
         for p in &mut s {
             *p += (y - *p) * dark;
             y = *p;
@@ -425,6 +582,15 @@ fn octave(notes: &[Note], was: &Clip) -> i32 {
     }
 }
 
+/// A stretch that stays as it was says nothing about how loud the new players should be.
+fn without_kept(sheet: &Sheet, stem: &str, frames: &mut [Frame]) {
+    for k in sheet.keep.iter().filter(|k| k.track.eq_ignore_ascii_case(stem)) {
+        let at = |t: f32| ((t.max(0.0) * RATE as f32) as usize).min(frames.len());
+        let (from, to) = (at(k.from), at(k.to));
+        frames.get_mut(from..to).unwrap_or(&mut []).fill([0.0; 2]);
+    }
+}
+
 /// The song's own track that this instrument is in. One called just what it is comes first.
 fn stem<'a>(sheet: &'a Sheet, p: &Player) -> Option<&'a String> {
     if let Some(t) = p.tracks.iter().find_map(|t| sheet.stems.keys().find(|k| k.eq_ignore_ascii_case(t))) {
@@ -452,6 +618,32 @@ pub struct Replay {
     /// Each new track by name, all the same length, at the loudness they have in the song.
     pub tracks: Vec<(String, Clip)>,
     pub voices: Vec<(String, Clip)>,
+    /// How loud the song itself is, in LUFS.
+    pub loud: Option<f32>,
+}
+
+impl Replay {
+    /// The whole song without its voice, and with it if it has one. As loud as the song was: what
+    /// is softer sounds worse than it is.
+    pub fn mixes(&self) -> (Clip, Option<Clip>) {
+        let new = || self.tracks.iter().map(|t| &t.1);
+        let (mut bare, mut full) = (mix(new()), (!self.voices.is_empty()).then(|| mix(new().chain(self.voices.iter().map(|t| &t.1)))));
+        let mut by = 0.0;
+        let whole = full.as_mut().unwrap_or(&mut bare);
+        // The limiter takes a little away again, so a second look puts that back.
+        for _ in 0..2 {
+            let mut c = whole.clone();
+            c.louder(by);
+            if let (Some(want), Some(is)) = (self.loud, c.loudness()) {
+                by = (by + want - is).clamp(-12.0, 12.0);
+            }
+        }
+        whole.louder(by);
+        if full.is_some() {
+            bare.louder(by);
+        }
+        (bare, full)
+    }
 }
 
 pub fn read(file: &Path) -> Result<Sheet, Fault> {
@@ -460,8 +652,7 @@ pub fn read(file: &Path) -> Result<Sheet, Fault> {
 }
 
 /// Choose who plays what, and with `sound` play it. `root` is the folder of sounds.
-pub fn play(sheet: &Sheet, root: &Path, sound: bool, mut done: impl FnMut(&str)) -> Result<Replay, Fault> {
-    let rows = catalogue(root)?;
+pub fn play(sheet: &Sheet, root: &Path, sound: bool, done: impl FnMut(&str)) -> Result<Replay, Fault> {
     let tracks = match &sheet.score {
         Some(f) => {
             let b = std::fs::read(f).map_err(|e| Fault::deck(format!("I can't read {}: {e}", f.display())))?;
@@ -470,10 +661,21 @@ pub fn play(sheet: &Sheet, root: &Path, sound: bool, mut done: impl FnMut(&str))
         None if sound => return Err(Fault::deck("The sheet has no score. Split the song first: sue-no-decks-ear writes the notes down")),
         None => Vec::new(),
     };
+    perform(sheet, tracks, root, sound, done)
+}
+
+/// Play notes that are here already.
+fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: bool, mut done: impl FnMut(&str)) -> Result<Replay, Fault> {
+    let rows = catalogue(root)?;
     let mut tracks = tracks;
     if sound {
         for t in tracks.iter_mut().filter(|t| !t.drums && !voice(&t.name)) {
             let same = sheet.stems.keys().find(|k| k.eq_ignore_ascii_case(&t.name));
+            // Somebody wrote this line for one instrument, so they know its octave. Beside a low drone
+            // on the same track, "an octave lower" would always seem to fit.
+            if same.is_none() && sheet.instruments.iter().any(|p| p.tracks.iter().any(|k| k.eq_ignore_ascii_case(&t.name))) {
+                continue;
+            }
             let guess = || sheet.instruments.iter().find(|p| p.role != "drums" && on(p, &t.name)).and_then(|p| stem(sheet, p));
             let Some(s) = same.or_else(guess) else { continue };
             let by = octave(&t.notes, &Clip::load(&sheet.stems[s])?);
@@ -491,7 +693,24 @@ pub fn play(sheet: &Sheet, root: &Path, sound: bool, mut done: impl FnMut(&str))
     // Players that share a track of the song share its loudness.
     let mut groups: BTreeMap<Option<&String>, Vec<usize>> = BTreeMap::new();
     for (p, n) in sheet.instruments.iter().zip(&notes) {
-        let near = nearest(&rows, p, &sheet.music, n);
+        let mut near = nearest(&rows, p, &sheet.music, n);
+        if let Some(w) = &p.with {
+            let own = near.iter().position(|s| s == w).map(|i| near.remove(i));
+            // One that isn't the nearest of its pack isn't in the list, but it can be chosen.
+            let any = || {
+                rows.iter()
+                    .filter(|r| r.kind == p.kind)
+                    .map(|r| if TUNED.contains(&p.kind.as_str()) { folder(&r.path) } else { layer(&r.path).0 })
+                    .find(|s| s == w)
+            };
+            match own.or_else(any) {
+                Some(s) => near.insert(0, s),
+                None => return Err(Fault::deck(format!("There is no {} called \"{w}\"", p.kind))),
+            }
+        } else if !near.is_empty() {
+            let by = p.turn % near.len().min(12);
+            near.rotate_left(by);
+        }
         let mut one =
             Played { name: p.name.clone(), with: Err(""), others: near.iter().skip(1).take(2).map(|s| (*s).into()).collect(), notes: n.len() };
         let Some(&name) = near.first() else {
@@ -552,46 +771,66 @@ pub fn play(sheet: &Sheet, root: &Path, sound: bool, mut done: impl FnMut(&str))
     for (stem, who) in groups {
         let Some(stem) = stem.filter(|_| sound) else { continue };
         done(&format!("the loudness of {stem}"));
-        let was = rms(&Clip::load(&sheet.stems[stem])?.frames);
+        let mut was = Clip::load(&sheet.stems[stem])?.frames;
+        without_kept(sheet, stem, &mut was);
         let mut all = vec![[0f32; 2]; long];
         for i in &who {
             all.iter_mut().zip(&out.tracks[*i].1.frames).for_each(|(a, f)| *a = [a[0] + f[0], a[1] + f[1]]);
         }
-        let g = was / rms(&all).max(1e-5);
+        without_kept(sheet, stem, &mut all);
+        // In a remix the others are meant to sound like themselves.
+        if sheet.score.is_some() {
+            let by = closer(&tone(&was), &tone(&all));
+            let shape = |frames: &mut [Frame]| {
+                let mut eq: Vec<Biquad> = BANDS.iter().zip(by).filter(|b| b.1.abs() > 0.5).map(|(b, g)| Biquad::bell(b.0, g, 0.9)).collect();
+                frames.iter_mut().for_each(|f| eq.iter_mut().for_each(|b| b.run(f)));
+            };
+            who.iter().for_each(|i| shape(&mut out.tracks[*i].1.frames));
+            shape(&mut all);
+        }
+        let g = rms(&was) / rms(&all).max(1e-5);
         who.iter().for_each(|i| out.tracks[*i].1.frames.iter_mut().flatten().for_each(|x| *x *= g));
     }
     if sound {
+        done("how loud the song is");
+        out.loud = match &sheet.audio {
+            Some(f) if f.is_file() => Clip::load(f)?.loudness(),
+            _ => {
+                let all: Vec<Clip> = sheet.stems.values().map(|f| Clip::load(f)).collect::<Result<_, _>>()?;
+                mix(all.iter()).loudness()
+            }
+        };
         for (name, file) in sheet.stems.iter().filter(|s| voice(s.0)) {
             out.voices.push((name.clone(), Clip::load(file)?));
         }
+        let mut kept: BTreeMap<String, Vec<&Keep>> = BTreeMap::new();
         for k in &sheet.keep {
-            let file = (sheet.stems.iter().find(|s| s.0.eq_ignore_ascii_case(&k.track)))
-                .ok_or_else(|| Fault::deck(format!("The sheet keeps a stretch of \"{}\", but there is no such stem", k.track)))?;
+            kept.entry(k.track.to_lowercase()).or_default().push(k);
+        }
+        // The voice stays whole as it is, so there is nothing to keep of it.
+        for (track, spans) in kept.into_iter().filter(|k| !voice(&k.0)) {
+            let file = (sheet.stems.iter().find(|s| s.0.eq_ignore_ascii_case(&track)))
+                .ok_or_else(|| Fault::deck(format!("The sheet keeps a stretch of \"{track}\", but there is no such stem")))?;
             let mut c = Clip::load(file.1)?;
-            let at = |t: f32| ((t.max(0.0) * RATE as f32) as usize).min(c.frames.len());
-            let (from, to) = (at(k.from), at(k.to).max(at(k.from)));
-            let soft = RATE as usize / 50;
+            let soft = 0.02;
             for (i, f) in c.frames.iter_mut().enumerate() {
-                let g = if i < from || i >= to { 0.0 } else { ((i - from).min(to - i) as f32 / soft as f32).min(1.0) };
+                let t = i as f32 / RATE as f32;
+                let g = spans.iter().map(|k| ((t - k.from).min(k.to - t) / soft).clamp(0.0, 1.0)).fold(0f32, f32::max);
                 *f = [f[0] * g, f[1] * g];
             }
-            out.voices.push((format!("{} kept from {:.0}", k.track, k.from), c));
+            out.tracks.push((format!("{track} kept from the song"), c));
         }
     }
     out.credits = credits.into_iter().collect();
     Ok(out)
 }
 
-/// All of them together, kept below the top.
-pub fn mix<'a>(all: impl Iterator<Item = &'a Clip>) -> Clip {
+/// All of them together, however loud that gets.
+fn mix<'a>(all: impl Iterator<Item = &'a Clip>) -> Clip {
     let mut out: Vec<Frame> = Vec::new();
     for c in all {
         out.resize(out.len().max(c.frames.len()), [0.0; 2]);
         out.iter_mut().zip(&c.frames).for_each(|(a, f)| *a = [a[0] + f[0], a[1] + f[1]]);
-    }
-    // Only the tips are rounded off. Turning all of it down for one hard hit leaves a song too quiet.
-    for x in out.iter_mut().flatten().filter(|x| x.abs() > 0.7) {
-        *x = x.signum() * (0.7 + 0.27 * ((x.abs() - 0.7) / 0.27).tanh());
     }
     Clip { frames: out }
 }
@@ -610,6 +849,8 @@ mod tests {
             parts: parts.iter().map(|p| (*p).into()).collect(),
             tracks: Vec::new(),
             loud: 3.0,
+            with: None,
+            turn: 0,
         }
     }
 
@@ -651,9 +892,11 @@ mod tests {
         std::fs::write(root.join("song.mid"), decks_score::midi(&song)).unwrap();
         let sheet = Sheet {
             title: "T".into(),
+            bpm: 0.0,
             music: String::new(),
             stems: BTreeMap::new(),
             score: Some(root.join("song.mid")),
+            audio: None,
             parts: vec![Section { name: "ONE".into(), from: 0.0, to: 1.9 }, Section { name: "TWO".into(), from: 1.9, to: 9.0 }],
             instruments: vec![
                 player("muted guitar", "guitar", "chords", "Short and choked", &["ONE"]),
@@ -683,6 +926,34 @@ mod tests {
     }
 
     #[test]
+    fn the_tone_comes_closer_but_stays_its_own() {
+        let make = |low: f32, mid: f32| -> Vec<Frame> {
+            let s = |i: usize, hz: f32| (i as f32 * hz * std::f32::consts::TAU / RATE as f32).sin();
+            (0..RATE as usize * 3).map(|i| [s(i, 100.0) * low + s(i, 330.0) * mid; 2]).collect()
+        };
+        let (was, now) = (tone(&make(0.5, 0.1)), tone(&make(0.5, 0.3)));
+        let by = closer(&was, &now);
+        assert!(by[1] < -5.0 && by[0].abs() < 1.0, "{by:?}");
+        assert!(closer(&was, &was).iter().all(|b| b.abs() < 0.01));
+        let mut late = vec![[0.03; 2]; 700];
+        late.extend(vec![[1.0; 2]; 5000]);
+        assert_eq!(struck(&late, 1.0), Some(628));
+        assert_eq!(struck(&(0..48_000).map(|i| [i as f32 / 48_000.0; 2]).collect::<Vec<_>>(), 1.0), None, "a slow one stays");
+    }
+
+    #[test]
+    fn a_kept_stretch_does_not_count_for_the_loudness() {
+        let sheet: Sheet = serde_json::from_str(
+            r#"{"title": "", "instruments": [], "parts": [], "keep": [{"track": "guitar", "from": 1, "to": 2}, {"track": "bass", "from": 0, "to": 9}]}"#,
+        )
+        .unwrap();
+        let mut f = vec![[1f32; 2]; RATE as usize * 3];
+        without_kept(&sheet, "Guitar", &mut f);
+        assert_eq!(f.iter().filter(|f| f[0] == 0.0).count(), RATE as usize);
+        assert_eq!((f[0][0], f[RATE as usize * 3 / 2][0], f[RATE as usize * 5 / 2][0]), (1.0, 0.0, 1.0));
+    }
+
+    #[test]
     fn a_note_goes_to_whoever_is_on_that_track_then() {
         let section = |name: &str, from, to| Section { name: name.into(), from, to };
         let mut organ = player("soft organ", "organ", "chords", "", &["QUIET"]);
@@ -691,9 +962,11 @@ mod tests {
         loud.tracks = vec!["guitar".into(), "other".into()];
         let sheet = Sheet {
             title: String::new(),
+            bpm: 0.0,
             music: String::new(),
             stems: BTreeMap::new(),
             score: None,
+            audio: None,
             parts: vec![section("LOUD", 0.0, 10.0), section("QUIET", 10.0, 20.0), section("END", 20.0, 30.0)],
             instruments: vec![loud, organ, player("clap", "clap", "drums", "", &["QUIET"]), player("snare", "snare", "drums", "", &["LOUD"])],
             keep: Vec::new(),

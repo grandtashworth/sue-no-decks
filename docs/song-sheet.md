@@ -50,7 +50,7 @@ One JSON file for each song, so the desk can play it again with its own instrume
 | `sound` | each from 1 (least) to 5 (most), decimals allowed: how bright, how long it rings, how rough |
 | `describe` | what it is, how it is played, what it does in the song, what comes before it in the chain: amplifier, echo, room |
 | `parts` | where it plays. Leave it out if it plays all the way |
-| `tracks` | the stems it is on, such as `["guitar", "other"]`. It then gets notes only from those lines of the score, and only in its own `parts`. The first one sets its loudness. Where two play at once, the first in the list of instruments gets the note |
+| `tracks` | the stems it is on, such as `["guitar", "other"]`, or a line of its own in the score and then the stems: `["organ", "other"]`. It then gets notes only from those lines of the score, and only in its own `parts`. The first stem among them sets its loudness. Where two play at once, the first in the list of instruments gets the note |
 | `loud` | 1 (barely there) to 5 (in front) |
 | `sure` | 1 (a guess) to 5 (certain). Honest guesses are useful, false certainty isn't |
 
@@ -63,12 +63,12 @@ Check them: `tools/sheet.py /path/to/sheets/*.json`
 `sue-no-decks replay SHEET.json` says which sounds the desk would use, and `sue-no-decks replay SHEET.json FOLDER` plays the song with them.
 
 - `score` is a MIDI file with a line for each instrument, or the one that `sue-no-decks-ear SONG FOLDER --model FILE` writes. Its lines are given to the instruments by name (Drums, Bass, Guitar, Piano, Synth, Other..) and, where several share one, by the `parts` they play in. A lead takes the high notes.
-- With `stems` the new tracks get the loudness of the old ones, and the voice is laid over them unchanged.
+- With `stems` the new tracks get the loudness of the old ones and come closer to their tone, and the voice is laid over them unchanged. The whole is as loud as `audio`.
 - A guitar that is rough and was recorded without an amplifier gets one. Guitars that play chords are played twice, left and right.
 - What an instrument is called counts for more than how it is described. "Trumpet" gets a trumpet, "orchestra bass drum" one from an orchestra.
 - The score tells only a few drums apart. If the one it names isn't playing in that part, the nearest one that is gets the note: a crash for a hat, a clap for a snare.
 - `music` counts for the drums: real kits for METAL, machines for TECHNO.
-- A line written an octave from where it sounds is moved, if there is a stem to compare it with.
+- A line written an octave from where it sounds is moved, if there is a stem to compare it with. A line that an instrument names in `tracks` is left as it is.
 - `sue-no-decks-ear SONG FOLDER --model FILE --again` writes the notes of a song that is already split once more, without the slow half.
 - Only sounds whose licence is known are used, and nothing of the song is changed.
 - Playing it again changes the sound, not who wrote it. Keep `origin` true.

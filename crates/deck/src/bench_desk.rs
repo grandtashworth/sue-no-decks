@@ -75,7 +75,18 @@ impl Desk {
             (Make::Chop, if b.chopping { "LISTENING.." } else { "CHOP A SONG.." }, b.chopping, false),
             (Make::Sound, "ADD A SOUND..", false, false),
             (Make::Empty, "EMPTY THIS PAD", false, !own),
-            (Make::Mine(!b.song.mine), if b.song.mine { "ALL SOUNDS" } else { "FREE SOUNDS" }, !b.song.mine, false),
+            (
+                Make::Mine,
+                if b.song.mine {
+                    "ALL SOUNDS"
+                } else if b.song.own {
+                    "MY SAMPLES"
+                } else {
+                    "FREE SOUNDS"
+                },
+                !b.song.mine,
+                false,
+            ),
         ];
         for (i, (m, name, lit, dead)) in keys.into_iter().enumerate() {
             out.push(key(side.cell(i, 2, 2).inset(3.0), Act::Make(m), name, lit, Tone::Green, dead));

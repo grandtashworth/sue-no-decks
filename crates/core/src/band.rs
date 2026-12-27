@@ -657,7 +657,7 @@ mod tests {
     fn listen() {
         let Ok(to) = std::env::var("LISTEN") else { return };
         let t = std::time::Instant::now();
-        let shelf = Shelf::read(&crate::shelf::folder(), false);
+        let shelf = Shelf::read(&crate::shelf::folder(), crate::shelf::From::Free);
         let count = |k: Kind| shelf.0.iter().filter(|s| s.kind == k).count();
         println!(
             "{} sounds in {:.1?}: {:?}",

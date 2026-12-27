@@ -30,7 +30,7 @@ pub enum Make {
     /// Another kind of music, up or down the list, and how odd.
     Music(bool),
     Weird(bool),
-    Mine(bool),
+    Mine,
     Mood(bool),
     Add,
     Copy,
@@ -73,10 +73,10 @@ pub struct Bench {
 }
 
 pub struct New {
-    name: String,
-    file: PathBuf,
-    beats: usize,
-    fits: bool,
+    pub name: String,
+    pub file: PathBuf,
+    pub beats: usize,
+    pub fits: bool,
 }
 
 impl Bench {
@@ -385,13 +385,17 @@ impl App {
                 let at = (at + if up { 1 } else { n - 1 }) % n;
                 self.set_mood(at.checked_sub(1).map_or("", |i| MOODS[i].name));
             }
-            Make::Mine(mine) => {
-                self.retune(|s| s.mine = mine);
+            Make::Mine => {
+                // Free ones, one's own, everything, and round again.
+                self.retune(|s| (s.own, s.mine) = (!s.own && !s.mine, s.own && !s.mine));
+                let (mine, own) = (self.bench.song.mine, self.bench.song.own);
                 self.say(
                     Origin::Deck,
                     Level::Info,
                     if mine {
                         "Also plays your private packs. Nobody knows who owns those, so don't publish a song made with them"
+                    } else if own {
+                        "Plays drums and notes out of your own songs first, and free packs for the rest. TAKE APART fills that shelf"
                     } else {
                         "Plays only packs whose licence is known. Saving a song also writes down whose they are"
                     },
@@ -561,7 +565,7 @@ impl App {
             .collect();
         let blocks: Vec<_> = s.blocks.iter().map(|b| json!({ "pad": b.pad, "lane": LANES[b.lane], "at": b.at, "beats": b.beats })).collect();
         let kinds: Vec<_> = RECIPES.iter().map(|r| r.name).collect();
-        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
+        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "own_samples": s.own, "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
             "playing": self.running(), "getting_ready": self.bench.tuning || self.bench.chopping })
     }
 
@@ -583,6 +587,9 @@ impl App {
         }
         if let Some(m) = ask["private_sounds"].as_bool() {
             self.retune(|s| s.mine = m);
+        }
+        if let Some(o) = ask["own_samples"].as_bool() {
+            self.retune(|s| s.own = o);
         }
         if let Some(list) = ask["blocks"].as_array() {
             let mut all = Vec::new();

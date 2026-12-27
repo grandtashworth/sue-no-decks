@@ -12,6 +12,24 @@ KINDS = "kick snare clap hat open-hat crash ride tom percussion hits loops guita
 ROLES = "drums bass chords lead texture voice".split()
 
 
+def lines(file):
+    """The names of the lines in a MIDI file, in small letters."""
+    try:
+        b = pathlib.Path(file).read_bytes()
+    except (OSError, TypeError):
+        return set()
+    out, at = set(), 14
+    while b[at:at + 4] == b"MTrk":
+        end = at + 8 + int.from_bytes(b[at + 4:at + 8], "big")
+        # The name comes first, or after the speed and the time: look among the opening events.
+        m = re.search(rb"\xff\x03([\x00-\x7f])", b[at + 8:min(end, at + 72)])
+        if m:
+            start = at + 8 + m.end()
+            out.add(b[start:start + m[1][0]].decode("utf-8", "replace").lower())
+        at = end
+    return out
+
+
 def check(s):
     bad = [f"{k} is missing" for k in ("title", "artist", "audio", "origin", "bpm", "key", "music", "mood", "instruments") if not s.get(k)]
     for k in [s.get("audio"), s.get("score"), *(s.get("stems") or {}).values()]:
@@ -23,6 +41,7 @@ def check(s):
         bad.append(f"mood {s['mood']}: not one of {', '.join(MOODS)}")
     parts = [p.get("name") for p in s.get("parts") or []]
     bad += [f"{p.get('name')}: bpm {p['bpm']} isn't a speed" for p in s.get("parts") or [] if "bpm" in p and not (isinstance(p["bpm"], (int, float)) and 30 <= p["bpm"] <= 300)]
+    known = {k.lower() for k in s.get("stems") or {}} | lines(s.get("score")) | {"piano"}
     for i in s.get("instruments") or []:
         n = i.get("name", "an instrument without a name")
         if i.get("kind") not in KINDS:
@@ -34,8 +53,7 @@ def check(s):
         if len(i.get("describe", "")) < 20:
             bad.append(f"{n}: describe it in a sentence or two")
         bad += [f"{n}: there is no part {p}" for p in i.get("parts") or [] if p not in parts]
-        stems = {k.lower() for k in s.get("stems") or {}}
-        bad += [f"{n}: track {t} isn't one of the stems" for t in i.get("tracks") or [] if stems and str(t).lower() not in stems and str(t).lower() != "piano"]
+        bad += [f"{n}: track {t} is neither a stem nor a line of the score" for t in i.get("tracks") or [] if len(known) > 1 and str(t).lower() not in known]
     for k in s.get("keep") or []:
         if str(k.get("track", "")).lower() not in {x.lower() for x in s.get("stems") or {}}:
             bad.append(f"keep: there is no stem {k.get('track')}")

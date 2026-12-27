@@ -59,6 +59,8 @@ pub struct Song {
     pub seed: u32,
     /// Also the packs that nobody knows the owner of. Not for a song to publish.
     pub mine: bool,
+    /// Sounds out of the person's own songs come first.
+    pub own: bool,
     /// How it should feel. Empty is however the kind of music usually does.
     pub mood: String,
 }
@@ -75,6 +77,7 @@ impl Default for Song {
             weird: 0,
             seed: 1,
             mine: false,
+            own: false,
             mood: String::new(),
         }
     }
@@ -88,6 +91,14 @@ impl Song {
         match KIT.get(slot) {
             Some(k) => Some(*k),
             None => self.pads.iter().find(|p| p.slot == slot).map(|p| (p.name.as_str(), 4, p.beats)),
+        }
+    }
+
+    pub fn from(&self) -> shelf::From {
+        match (self.mine, self.own) {
+            (true, _) => shelf::From::All,
+            (_, true) => shelf::From::Own,
+            _ => shelf::From::Free,
         }
     }
 
@@ -193,12 +204,12 @@ impl Song {
 
     /// Whether the eight sounds of the kit would be the same.
     pub fn sounds_like(&self, o: &Song) -> bool {
-        (&self.music, self.weird, self.seed, self.mine, &self.mood) == (&o.music, o.weird, o.seed, o.mine, &o.mood)
+        (&self.music, self.weird, self.seed, self.mine, self.own, &self.mood) == (&o.music, o.weird, o.seed, o.mine, o.own, &o.mood)
     }
 
     fn band(&self) -> Option<Band> {
         let r = recipe::named(&self.music)?;
-        Some(Band::new(r, self.weird.min(3), mood::named(&self.mood), self.seed, &Shelf::read(&shelf::folder(), self.mine), real::font(self.mine)))
+        Some(Band::new(r, self.weird.min(3), mood::named(&self.mood), self.seed, &Shelf::read(&shelf::folder(), self.from()), real::font(self.mine)))
     }
 
     /// Who recorded the sounds the desk plays in it.

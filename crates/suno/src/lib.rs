@@ -222,6 +222,18 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, Fault> {
     Ok(out)
 }
 
+/// Fetch the index of a music player on the person's own network. Nothing about them is sent.
+pub fn index(url: &str) -> Result<Vec<u8>, Fault> {
+    let res = agent(120).get(url).call().map_err(|e| Fault::line(format!("the music player doesn't answer: {e}")))?;
+    if !res.status().is_success() {
+        return Err(Fault::line(format!("the music player said HTTP {}", res.status().as_u16())));
+    }
+    let mut out = Vec::new();
+    let mut body = res.into_body().into_with_config().limit(300 << 20).reader();
+    body.read_to_end(&mut out).map_err(|e| Fault::line(format!("the music index was cut off: {e}")))?;
+    Ok(out)
+}
+
 /// Fetch a large file, and only keep it if it is exactly the one expected. `go` hears how far
 /// it is, and says whether to carry on.
 pub fn download(url: &str, file: &std::path::Path, sha256: &str, go: impl Fn(f32) -> bool) -> Result<(), Fault> {

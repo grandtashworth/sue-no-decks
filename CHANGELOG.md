@@ -4,6 +4,35 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-27
+
+A song is a set of patterns. Take them out, change them, use them.
+
+### Added
+
+- TAKE APART, a new page. It splits a song into its instruments and finds the beats, fills, riffs and tunes in it, with where each one is played. A pattern shows as a grid to click in, and can be heard as in the song or on instruments from your library, moved up or down, made faster or slower, opened as tab, sheet music or MIDI, and put on a pad for a new song. Changed ones are saved beside the first.
+- SWAP EVERY INSTRUMENT, on the same page: the whole song again with other instruments, chosen for a kind of music if you like. The voice stays.
+- MY SAMPLES: single drums and notes out of your own songs go on a shelf of their own, and BUILD A SONG can play new music on them. Songs by others go on another shelf that never gets into a new song by itself.
+- Your own music collection, searched by artist, title, album, year or kind, from an index named under `[music]` in the settings.
+- SPEED on both decks and on patterns, as a dial and as a slider with a number, from 25 to 400 %. The pitch stays, or goes along as on a tape. What you cut, keep or save has the speed you hear. For Claude: `speed` in `deck_audio`.
+- On the command line: `music`, `patterns`, `pattern` and `remix`. A pattern is a text file that can be changed in any editor.
+- `tools/fetch.py check` holds the recordings in every pack from GitHub against the repository's own checksums, and with `--execute` fetches wrong ones one by one. `get` does it by itself.
+
+### Changed
+
+- A song played again is as loud as the song itself, with a limiter for the peaks, and each new track gets closer to the tone of the old one.
+- Notes that are struck or picked begin on the beat, not with the hand on the string before it.
+
+### Fixed
+
+- A stretch that is kept was missing from the version without the voice.
+- The guitars of Black And Green Guitars were white noise: GitHub's archive of that pack is damaged. If you have it, run `tools/fetch.py check "Black And Green Guitars" --execute`, move `sounds/free/Black And Green Guitars` away, then run `tools/mix.py "Black And Green Guitars" --execute` and `tools/sounds.py catalogue`.
+- A line of the score that belongs to one instrument keeps the octave it was written in.
+- Guitars played through the desk's own amplifier were dull. Its loudspeaker now has the bite around 3 kHz of a real one.
+- A rough electric guitar is no longer played by an acoustic one or a banjo.
+- A stretch of a track that is kept no longer counts for the loudness of the new instruments on that track.
+- `tools/sheet.py` accepts the names of the score's lines in `tracks`.
+
 ## [0.11.0] - 2026-12-27
 
 The right instrument plays the right notes.

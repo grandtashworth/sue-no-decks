@@ -36,6 +36,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
 | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
 | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
+| **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, or swap every instrument | free |
 | **MY VOICE** | record, clean it up, make a Suno voice | free to record |
 
 Each page is numbered in the order you work. The **NEXT** line along the top always says what to do now, and the step it means is marked. Before anything is sent, the page lists in plain words what Suno will be told and what it costs.
@@ -88,7 +89,7 @@ You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z
 Green is your own sound, on this computer: free, and nothing leaves it. Amber is Suno: at the bottom left the words for a new song, and on the right Suno itself, with the price on every key that has one. Point at any control and the strip along the top says what it does, where, and what it costs.
 
 - **Script**: title, words, and keys for section marks.
-- **Decks A and B**: load WAV, MP3, FLAC, OGG, M4A or AIFF, or record from any input and channel. The whole sound is a graph: click to move there and play, mark a cut as it runs, and keep it as a sample. Insert or overlay one deck on the other, trim, erase, fade, level, reverse, undo. Joins are crossfaded so they don't click. Your original files are never changed, and recordings are saved the moment you stop.
+- **Decks A and B**: load WAV, MP3, FLAC, OGG, M4A or AIFF, or record from any input and channel. The whole sound is a graph: click to move there and play, mark a cut as it runs, and keep it as a sample. Insert or overlay one deck on the other, trim, erase, fade, level, reverse, undo. A dial and a slider make it faster or slower, with or without the pitch, and what you cut then has that speed. Joins are crossfaded so they don't click. Your original files are never changed, and recordings are saved the moment you stop.
 - **Files**: your folders, samples, parts and takes, one double-click from a deck.
 - **Split + score**: see [below](#splitting-and-scores).
 - **Voice rack**: low cut, gate, warmth, presence, squeeze, pitch and gain, for getting your own voice right before you spend anything on it.
@@ -121,6 +122,37 @@ SPLIT + SCORE takes the song on a deck, or just the marked cut, and leaves this 
 It runs on your processor, at low priority, and takes a while: on a busy four-core machine, about four times as long as the music lasts. You can carry on working meanwhile, and marking a cut first makes it shorter. The first time, it fetches a 136 MB model. After that it needs no network, and nothing you made is ever sent anywhere.
 
 **It is a draft.** On a test song with known notes, about eight in ten notes were found and as many of those written were right; tempo, bar lines and drums do better, piano worse. It hears kick, snare and hi-hat, but not toms, and takes everything as four beats to the bar. A clean recording of one instrument does best: use SCORE ONLY for that.
+
+## Taking a song apart
+
+![Taking a song apart](docs/apart.png)
+
+A recording is a set of patterns, each with its place in time. TAKE APART splits a song, writes down what is played, and looks for what comes back: beats, riffs, tunes, and the fills in between. Each one has its own sound out of the song, its notes, and the places where it is played.
+
+Click in the grid to change a pattern. Hear it as in the song, or on instruments from your library. Then put it on a pad and build something new with it. SWAP EVERY INSTRUMENT does that to the whole song and leaves the voice.
+
+A pattern is also a small text file, so you can change it in any editor:
+
+```
+name: DRUMS FILL 1
+kind: drums
+bpm: 98
+snare    |....X.xx........|
+high-tom |........X.x.....|
+low-tom  |.............xXX|
+kick     |X.....X...X.....|
+```
+
+`X` is loud, `x` normal, `o` soft, `-` rings on and `.` is nothing.
+
+| On the command line | |
+|---|---|
+| `sue-no-decks patterns SONG [--mine]` | take a song apart. `--mine` says it is your own |
+| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed |
+| `sue-no-decks remix SONG FOLDER [--music KIND] [--turn N]` | swap the instruments |
+| `sue-no-decks music update`, `sue-no-decks music WORDS` | read the index of your collection, and search it |
+
+**Whose is it?** What comes out of your own songs goes on the shelf MY SAMPLES, and is yours to use. What comes out of anybody else's is marked with their name. Practise with it, but don't publish it or send it to Suno: a riff on other instruments is still their riff. The notes are a draft by ear, as above.
 
 ## Credits
 

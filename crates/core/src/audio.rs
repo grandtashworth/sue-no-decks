@@ -193,6 +193,65 @@ impl Clip {
         Clip { frames: out }
     }
 
+    /// How loud it is to an ear, in LUFS, by the broadcasters' rule (BS.1770): bass counts less, and
+    /// quiet stretches don't count.
+    pub fn loudness(&self) -> Option<f32> {
+        let mut heard = self.frames.clone();
+        let mut ear = [Biquad::new([1.535_124_9, -2.691_696_2, 1.198_392_8], [1.0, -1.690_659_3, 0.732_480_8]), Biquad::high_pass(38.0)];
+        heard.iter_mut().for_each(|f| ear.iter_mut().for_each(|b| b.run(f)));
+        let tenth = RATE as usize / 10;
+        let power: Vec<f64> = heard.chunks(tenth).map(|c| c.iter().flatten().map(|x| f64::from(x * x)).sum::<f64>() / tenth as f64).collect();
+        let blocks: Vec<f64> = power.windows(4).map(|w| w.iter().sum::<f64>() / 4.0).collect();
+        let mean = |over: f64| {
+            let b: Vec<f64> = blocks.iter().copied().filter(|p| *p > over).collect();
+            (!b.is_empty()).then(|| b.iter().sum::<f64>() / b.len() as f64)
+        };
+        let rough = mean(10f64.powf(-6.930_9))?;
+        Some((-0.691 + 10.0 * mean((rough * 0.1).max(10f64.powf(-6.930_9)))?.log10()) as f32)
+    }
+
+    /// Louder or softer, with the peaks turned down for a moment instead of cut off.
+    pub fn louder(&mut self, by: f32) {
+        const TOP: f32 = 0.84;
+        let ahead = RATE as usize / 250;
+        let g = db(by);
+        let need: Vec<f32> = self.frames.iter().map(|f| (TOP / (f[0].abs().max(f[1].abs()) * g).max(1e-9)).min(1.0)).collect();
+        // The least there is room for, just before and just after each moment.
+        let mut low: std::collections::VecDeque<usize> = Default::default();
+        let (mut now, mut sum) = (1f32, 0f64);
+        let mut held = std::collections::VecDeque::from(vec![1f32; ahead]);
+        sum += ahead as f64;
+        let back = 1.0 - (-1.0 / (0.12 * RATE as f32)).exp();
+        for i in 0..self.frames.len() + ahead {
+            if let Some(n) = need.get(i) {
+                while low.back().is_some_and(|b| need[*b] >= *n) {
+                    low.pop_back();
+                }
+                low.push_back(i);
+            }
+            while low.front().is_some_and(|f| f + ahead < i) {
+                low.pop_front();
+            }
+            let least = low.front().map_or(1.0, |f| need[*f]);
+            now = if least < now { least } else { now + (least - now) * back };
+            // Averaged over the same stretch, so it is all the way down when the peak comes.
+            sum += f64::from(now) - f64::from(held.pop_front().unwrap_or(1.0));
+            held.push_back(now);
+            if let Some(f) = i.checked_sub(ahead).and_then(|j| self.frames.get_mut(j)) {
+                let g = g * (sum / ahead as f64) as f32;
+                *f = f.map(|x| (x * g).clamp(-TOP, TOP));
+            }
+        }
+    }
+
+    /// Faster or slower: 2 takes half the time. The pitch stays, or goes with it as on a tape.
+    pub fn at_speed(&self, speed: f32, tape: bool) -> Clip {
+        if tape {
+            return Clip { frames: resample(&self.frames, f64::from(speed)) };
+        }
+        self.stretch_to((self.frames.len() as f64 / f64::from(speed)).round() as usize)
+    }
+
     /// The highest point in each of `n` equal parts, for drawing.
     pub fn peaks(&self, n: usize) -> Vec<f32> {
         let len = self.frames.len();
@@ -318,7 +377,7 @@ pub struct Voice {
     pub gain: f32,
 }
 
-struct Biquad {
+pub(crate) struct Biquad {
     c: [f32; 5],
     z: [[f32; 2]; 2],
 }
@@ -333,18 +392,20 @@ impl Biquad {
         let q = s / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
         Self::new([(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0], [1.0 + q, -2.0 * c, 1.0 - q])
     }
-    fn bell(hz: f32, gain: f32, width: f32) -> Self {
+    pub(crate) fn bell(hz: f32, gain: f32, width: f32) -> Self {
         let w = TAU * hz / RATE as f32;
         let (s, c) = w.sin_cos();
         let (a, q) = (10f32.powf(gain / 40.0), s / (2.0 * width));
         Self::new([1.0 + q * a, -2.0 * c, 1.0 - q * a], [1.0 + q / a, -2.0 * c, 1.0 - q / a])
     }
-    fn run(&mut self, f: &mut Frame) {
+    pub(crate) fn run(&mut self, f: &mut Frame) {
         let c = self.c;
         for (x, z) in f.iter_mut().zip(&mut self.z) {
             let y = c[0] * *x + z[0];
-            z[0] = c[1] * *x - c[3] * y + z[1];
-            z[1] = c[2] * *x - c[4] * y;
+            // In silence what is left gets so small that a processor takes a hundred times as long over it.
+            let still = |v: f32| if v.abs() < 1e-15 { 0.0 } else { v };
+            z[0] = still(c[1] * *x - c[3] * y + z[1]);
+            z[1] = still(c[2] * *x - c[4] * y);
             *x = y;
         }
     }
@@ -453,6 +514,44 @@ mod tests {
     fn resampling_keeps_the_note() {
         let r = resample(&tone(440.0, 1.0).frames, 44_100.0 / 48_000.0);
         assert!((pitch(&r) - 440.0 * 44_100.0 / 48_000.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn as_loud_as_wanted_without_going_over() {
+        let tone = |a: f32| Clip { frames: (0..RATE as usize * 4).map(|i| [(i as f32 * 997.0 * TAU / RATE as f32).sin() * a; 2]).collect() };
+        // The rule's own test: this tone at -23 dB on both sides is -23 LUFS.
+        let mut c = tone(db(-23.0));
+        assert!((c.loudness().unwrap() + 23.0).abs() < 0.2, "{:?}", c.loudness());
+        c.louder(9.0);
+        assert!((c.loudness().unwrap() + 14.0).abs() < 0.2, "{:?}", c.loudness());
+        for f in &mut c.frames[RATE as usize..RATE as usize + 50] {
+            *f = [0.99; 2];
+        }
+        c.louder(3.0);
+        assert!(c.peaks(1)[0] <= 0.841);
+        let calm = c.slice(RATE as usize * 3..RATE as usize * 4).peaks(1)[0];
+        assert!((calm / (db(-14.0) * db(3.0)) - 1.0).abs() < 0.03, "only the peak was turned down: {calm}");
+        assert!(Clip::default().loudness().is_none());
+    }
+
+    #[test]
+    fn silence_takes_no_longer_than_sound() {
+        let mut b = Biquad::bell(320.0, -6.0, 0.9);
+        b.run(&mut [1.0; 2]);
+        for _ in 0..RATE {
+            b.run(&mut [0.0; 2]);
+        }
+        assert_eq!(b.z, [[0.0; 2]; 2]);
+    }
+
+    #[test]
+    fn speed_keeps_the_pitch_unless_it_is_a_tape() {
+        let c = Clip { frames: (0..RATE as usize).map(|i| [(i as f32 * 440.0 * TAU / RATE as f32).sin() * 0.5; 2]).collect() };
+        for (speed, tape, hz) in [(0.5, false, 440.0), (2.0, false, 440.0), (0.5, true, 220.0), (2.0, true, 880.0)] {
+            let s = c.at_speed(speed, tape);
+            assert!((s.seconds() - 1.0 / speed).abs() < 0.01, "{speed}: {}", s.seconds());
+            assert!((pitch(&s.frames) / hz - 1.0).abs() < 0.02, "{speed} {tape}: {}", pitch(&s.frames));
+        }
     }
 
     #[test]
