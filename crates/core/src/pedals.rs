@@ -687,8 +687,8 @@ fn loud(x: &[Frame]) -> f32 {
 const SIZE: usize = 2048;
 /// When the note is looked at, in seconds after the stroke.
 const WHEN: [f32; 6] = [-0.004, 0.03, 0.08, 0.16, 0.28, 0.42];
-const LOW: f32 = 65.0;
-const MANY: usize = 15;
+pub(crate) const LOW: f32 = 65.0;
+pub(crate) const MANY: usize = 15;
 
 /// How a note unfolds: how strong each band is at each moment, in dB beside the note as a whole,
 /// and how filled up it is between the overtones.
@@ -698,7 +698,7 @@ pub struct Print {
     grit: [f32; MANY],
 }
 
-fn band(hz: f32) -> usize {
+pub(crate) fn band(hz: f32) -> usize {
     ((hz / LOW).log2() * 2.0).max(0.0) as usize
 }
 

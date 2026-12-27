@@ -68,6 +68,7 @@ Check them: `tools/sheet.py /path/to/sheets/*.json`
 `sue-no-decks replay SHEET.json` says which sounds the desk would use, and `sue-no-decks replay SHEET.json FOLDER` plays the song with them.
 
 - `score` is a MIDI file with a line for each instrument, or the one that `sue-no-decks-ear SONG FOLDER --model FILE` writes. Its lines are given to the instruments by name (Drums, Bass, Guitar, Piano, Synth, Other..) and, where several share one, by the `parts` they play in. A lead takes the high notes.
+- With `"argue": true` at the top level, six judges choose among the nearest sounds by how the players go together. Without it everybody gets the nearest. A sound named in `with` always stays.
 - With `stems` the new tracks get the loudness of the old ones and come closer to their tone, and the voice is laid over them unchanged. The whole is as loud as `audio`.
 - A note as loud as `v` in the score (0 to 1, so the MIDI number / 127) is played at 0.25 + 0.75 v² of full strength. To get a real loudness out, work backwards from that.
 - Single notes that follow each other closely are joined the way that instrument does it. When each note starts and how loud it is stays as in the score. A note that is clearly louder than the one before starts anew.

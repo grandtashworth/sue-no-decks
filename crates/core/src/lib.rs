@@ -8,6 +8,7 @@ pub mod console;
 pub mod files;
 pub mod fx;
 pub mod hear;
+pub mod jury;
 pub mod kit;
 pub mod ledger;
 pub mod library;

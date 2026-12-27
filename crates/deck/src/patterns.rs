@@ -223,6 +223,9 @@ pub fn save(r: &replay::Replay, title: &str, dir: &Path) -> Result<String, Fault
     if let Some(c) = full {
         c.save(&dir.join("with voice.wav"))?;
     }
+    if !r.argued.is_empty() {
+        text += &format!("\nHOW THE JUDGES CHOSE\n{}\n", r.argued.join("\n"));
+    }
     text += &format!("\nWHAT IT GOES THROUGH\n{}\n", r.effects.join("\n"));
     text += &format!("\nTHE SOUNDS ARE BY\n{}\n", r.credits.join("\n"));
     let file = dir.join("who plays what.txt");

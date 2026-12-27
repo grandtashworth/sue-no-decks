@@ -5,6 +5,7 @@
 use crate::audio::{Biquad, Clip, Frame, RATE, resample};
 use crate::fx::{self, Effect};
 use crate::hear::{self, Heard};
+use crate::jury;
 use crate::pedals::{self, Board};
 use crate::recipe::RECIPES;
 use crate::touch::{self, Hand, How, Sound};
@@ -48,6 +49,9 @@ pub struct Sheet {
     /// The notes were written on a grid, so when each is played is up to the player.
     #[serde(skip)]
     grid: bool,
+    /// Let the judges in jury.rs choose among the nearest sounds, by how the players go together.
+    #[serde(default)]
+    pub argue: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -211,7 +215,7 @@ fn key(path: &str) -> Option<i32> {
 
 /// What could play this, nearest first, and one from each pack. Instruments with notes are judged
 /// whole and named by their folder; a drum is all the recordings of one drum.
-fn nearest<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<&'a str> {
+fn ranked<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<(f32, &'a str)> {
     let g: Vec<&Row> = rows.iter().filter(|r| r.kind == p.kind).collect();
     let tuned = TUNED.contains(&p.kind.as_str());
     // By place among the others: "bright" for a kick isn't "bright" for a cymbal.
@@ -253,6 +257,10 @@ fn nearest<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<
             // A bass guitar isn't a double bass.
             let wood = ["contrabass", "double bass", "meatbass", "/ergo/", "arco"].iter().any(|w| low.contains(w));
             off += if p.kind == "bass" && wood && !heard(&["upright", "contrabass", "double", "bow", "standup"]) { 0.5 } else { 0.0 };
+            // Nor is a bass out of a synthesizer, except where machines play anyway.
+            let made = ["synth", "lately", "sfxr"].iter().any(|w| low.contains(w));
+            let machines = matches!(music, "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS" | "HIP HOP" | "INDUSTRIAL" | "POP" | "DARKWAVE" | "");
+            off += if p.kind == "bass" && made && !machines && !heard(&["synth", "sub", "808", "electronic"]) { 0.5 } else { 0.0 };
             // Nobody plugs a banjo into a big dirty amplifier, unless they say so.
             let quiet = ["acoustic", "ganjo", "ukulele", "spanish", "psaltery", "dan tranh", "emily", "cithara", "strumstick"]
                 .iter()
@@ -287,7 +295,7 @@ fn nearest<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut packs = BTreeSet::new();
     all.retain(|(_, n)| packs.insert(n.split('/').nth(1)));
-    all.into_iter().map(|a| a.1).collect()
+    all
 }
 
 /// Everything that plays in a song, when nobody wrote a sheet for it: what the notes say, and how
@@ -374,6 +382,7 @@ fn sheet(song: &Song, stems: BTreeMap<String, PathBuf>, music: &str, turn: usize
         effects: String::new(),
         time: String::new(),
         grid: false,
+        argue: false,
     }
 }
 
@@ -387,7 +396,13 @@ pub fn remix(
     turn: usize,
     done: impl FnMut(&str),
 ) -> Result<Replay, Fault> {
-    perform(&Sheet { style: how.0.into(), effects: how.1.into(), ..sheet(song, stems.clone(), music, turn) }, lines(song), root, true, done)
+    perform(
+        &Sheet { style: how.0.into(), effects: how.1.into(), argue: true, ..sheet(song, stems.clone(), music, turn) },
+        lines(song),
+        root,
+        true,
+        done,
+    )
 }
 
 fn voice(name: &str) -> bool {
@@ -848,6 +863,8 @@ pub struct Replay {
     pub loud: Option<f32>,
     /// What each group of tracks went through.
     pub effects: Vec<String>,
+    /// How the judges came to these instruments, and what they couldn't put right.
+    pub argued: Vec<String>,
 }
 
 impl Replay {
@@ -890,6 +907,96 @@ pub fn play(sheet: &Sheet, root: &Path, sound: bool, done: impl FnMut(&str)) -> 
         None => Vec::new(),
     };
     perform(sheet, tracks, root, sound, done)
+}
+
+/// Measure who could play each part, on the notes it has, and let the judges argue about it.
+fn settle<'a>(
+    sheet: &Sheet,
+    rows: &'a [Row],
+    root: &Path,
+    notes: &[Vec<Note>],
+    said: &mut Vec<String>,
+    mut done: impl FnMut(&str),
+) -> Vec<Option<&'a str>> {
+    const MANY: usize = 8;
+    done("measuring who could play what");
+    let measure = |i: usize| -> (Vec<&'a str>, jury::Seat) {
+        let (p, n) = (&sheet.instruments[i], &notes[i]);
+        let mut seat = jury::Seat { name: p.name.clone(), role: p.role.clone(), notes: n.clone(), cards: vec![], fixed: p.with.is_some() };
+        let mut all = if n.is_empty() || p.role == "voice" { vec![] } else { ranked(rows, p, &sheet.music, n) };
+        let best = all.first().map_or(0.0, |a| a.0);
+        if let Some(w) = &p.with {
+            all.retain(|a| a.1 == w);
+        } else if !all.is_empty() {
+            let by = p.turn % all.len().min(12);
+            all.rotate_left(by);
+        }
+        // Low, middle and high, of what it really has to play.
+        let mut keys: Vec<u8> = n.iter().map(|n| n.pitch).collect();
+        keys.sort_unstable();
+        let tuned = TUNED.contains(&p.kind.as_str());
+        let mut names = vec![];
+        for (off, name) in all.into_iter().take(MANY) {
+            let mut s = Sampler::new(root, rows, name, tuned);
+            let amplified = p.kind == "guitar" && p.sound.rough >= 3.5 && !name.to_lowercase().contains("distort");
+            let one = |key: Option<u8>| {
+                let wave = s.sound(key.map_or(0, i32::from), 0.6, false)?.wave;
+                let mut f = wave[..wave.len().min(RATE as usize * 3 / 2)].to_vec();
+                if amplified {
+                    pedals::run(&mut f, &pedals::usual(p.sound.rough, false, p.role == "lead"), 0.4);
+                }
+                Some((key, f))
+            };
+            let at = |part: usize| keys[(keys.len() - 1) * part / 10];
+            let sounds: Vec<(Option<u8>, Vec<Frame>)> = if tuned {
+                [2, 5, 8].map(|k| Some(at(k))).into_iter().filter_map(one).collect()
+            } else {
+                [None].into_iter().filter_map(one).collect()
+            };
+            let few: Vec<(Option<u8>, &[Frame])> = sounds.iter().map(|s| (s.0, s.1.as_slice())).collect();
+            // After TRY OTHERS the first is meant to be another one, so it isn't held against it.
+            let off = if p.turn > 0 { 0.0 } else { off - best };
+            if let Some(c) = jury::card(name, off, &few) {
+                seat.cards.push(c);
+                names.push(name);
+            }
+        }
+        (names, seat)
+    };
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut all: Vec<(usize, (Vec<&'a str>, jury::Seat))> = std::thread::scope(|s| {
+        let work: Vec<_> = (0..3)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = vec![];
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= notes.len() {
+                            return mine;
+                        }
+                        mine.push((i, measure(i)));
+                    }
+                })
+            })
+            .collect();
+        work.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    });
+    all.retain(|a| !a.1.0.is_empty());
+    all.sort_by_key(|a| a.0);
+    let (who, seats): (Vec<_>, Vec<_>) = all.into_iter().map(|(i, (names, seat))| ((i, names), seat)).unzip();
+    done("the judges argue about who goes with whom");
+    let v = jury::argue(&seats);
+    said.extend(v.minutes);
+    said.push(format!("In all, {:.1} was wrong before and {:.1} after", v.before, v.after));
+    said.extend(
+        v.open
+            .iter()
+            .map(|c| format!("NOT SETTLED, for your ears: {}, on {}: {} ({:.1})", jury::JUDGES[c.judge], seats[c.seat].name, c.why, c.points)),
+    );
+    said.iter().for_each(|m| done(m));
+    let mut out = vec![None; notes.len()];
+    who.iter().zip(&v.picks).for_each(|((i, names), pick)| out[*i] = names.get(*pick).copied());
+    out
 }
 
 /// Play notes that are here already.
@@ -969,8 +1076,9 @@ fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: bool, mut done
     let mut credits = BTreeSet::new();
     // Players that share a track of the song share its loudness.
     let mut groups: BTreeMap<Option<&String>, (Vec<usize>, bool)> = BTreeMap::new();
+    let chosen = if sheet.argue { settle(sheet, &rows, root, &notes, &mut out.argued, &mut done) } else { vec![None; notes.len()] };
     for (who, (p, n)) in sheet.instruments.iter().zip(&notes).enumerate() {
-        let mut near = nearest(&rows, p, &sheet.music, n);
+        let mut near: Vec<&str> = ranked(&rows, p, &sheet.music, n).into_iter().map(|a| a.1).collect();
         if let Some(w) = &p.with {
             let own = near.iter().position(|s| s == w).map(|i| near.remove(i));
             // One that isn't the nearest of its pack isn't in the list, but it can be chosen.
@@ -987,6 +1095,10 @@ fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: bool, mut done
         } else if !near.is_empty() {
             let by = p.turn % near.len().min(12);
             near.rotate_left(by);
+            if let Some(at) = chosen[who].and_then(|c| near.iter().position(|s| *s == c)) {
+                let c = near.remove(at);
+                near.insert(0, c);
+            }
         }
         let mut one =
             Played { name: p.name.clone(), with: Err(""), others: near.iter().skip(1).take(2).map(|s| (*s).into()).collect(), notes: n.len() };
@@ -1301,6 +1413,7 @@ mod tests {
         };
         std::fs::write(root.join("song.mid"), decks_score::midi(&song)).unwrap();
         let sheet = Sheet {
+            argue: false,
             style: "STRAIGHT".into(),
             effects: "DRY".into(),
             time: String::new(),
@@ -1395,6 +1508,7 @@ mod tests {
         let mut loud = player("guitars", "guitar", "chords", "", &["LOUD"]);
         loud.tracks = vec!["guitar".into(), "other".into()];
         let sheet = Sheet {
+            argue: false,
             style: "STRAIGHT".into(),
             effects: "DRY".into(),
             time: String::new(),

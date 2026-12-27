@@ -134,6 +134,8 @@ Click in the grid to change a pattern. Hear it as in the song, or on instruments
 
 PLAYED LIKE changes how the notes are played and leaves the notes alone: how they flow into each other, swing, slide, shake and ring. A piano that plays FOLK holds its pedal, one that plays FUNK doesn't. There are 24 ways, and STRAIGHT is a machine.
 
+SWAP EVERY INSTRUMENT doesn't only look for the nearest sound. Six judges measure whether the players suit each other: in tune, quick enough, out of each other's way, overtones that agree, a lead that stands out, and still what was asked for. They argue and vote, and `who plays what.txt` has every word of it, with what they left for your ears. They measure; they have no taste.
+
 EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS THE MUSIC, every instrument gets what it usually has in that kind of music. DRY is the bare recording, and there are sets such as GARAGE, DUB, BIG HALL and OLD TAPE. In a command or a song sheet you can also write your own, each from 0 to 5: `"WAH 3, AMP 4, ECHO 2"`. There are SQUEEZE, WAH, DIRT, AMP, PHASER, FLANGER, CHORUS, TREMOLO, CRUSH, TAPE, RADIO, WIDE, ECHO, ROOM and HALL.
 
 ### Pedals, and where everybody stands

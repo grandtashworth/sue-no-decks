@@ -4,6 +4,20 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
+Instruments that suit each other, not only what was asked for.
+
+### Added
+
+- SWAP EVERY INSTRUMENT lets six judges choose. Each hears one thing, measured on the notes that will really be played: CASTING (is it what was asked for), TUNER (is it in tune), TIMING (is it quick enough, does it last), SPACE (do two cover each other), HARMONY (do their overtones grind) and FRONT (does the lead stand out). They complain, propose somebody else and vote; one strong objection stops a change, unless a second change settles it.
+- `who plays what.txt` says who was swapped, why, and who was against. What they couldn't settle is listed for your ears.
+- `argue` in a song sheet does the same for a song played from its score.
+
+### Changed
+
+- A bass guitar is no longer swapped for a synthesizer, except in music made by machines.
+
 ## [0.16.0] - 2026-12-27
 
 Pedals to stack, a stage to stand on, and a desk that looks like a machine.
