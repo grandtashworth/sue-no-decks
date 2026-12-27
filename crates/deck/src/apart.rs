@@ -10,7 +10,7 @@ use decks_core::mine::{self, Shelved};
 use decks_core::music::{self, Track};
 use decks_core::pattern::Pattern;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, Level, Origin, files, replay, shelf};
+use decks_core::{Fault, Level, Origin, files, replay, shelf, touch};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -31,6 +31,8 @@ pub enum Apart {
     Real(bool),
     Another,
     Music(bool),
+    /// How it is played.
+    Style(bool),
     Move(bool),
     Undo,
     /// Onto deck A, to cut it.
@@ -87,6 +89,7 @@ pub struct Taken {
     pub other: bool,
     pub turn: usize,
     pub music: usize,
+    pub style: &'static str,
     pub scroll: (usize, usize),
     pub job: Option<Job>,
     pub making: bool,
@@ -367,14 +370,14 @@ impl App {
             return;
         }
         let a = &self.apart;
-        let (v, other, music, turn, speed) = (a.version, a.other, a.music(), a.turn, a.speed());
+        let (v, other, music, style, turn, speed) = (a.version, a.other, a.music(), a.style, a.turn, a.speed());
         let dir = a.open.as_ref().map(|o| o.dir.clone()).unwrap_or_default();
         let part = p.name.rsplitn(3, ' ').nth(2).unwrap_or("").to_string();
         let post = self.post.clone();
         std::thread::spawn(move || {
             let make = || {
                 if other {
-                    return p.play(&shelf::folder(), music, turn).map(|c| c.0);
+                    return p.play(&shelf::folder(), music, style, turn).map(|c| c.0);
                 }
                 let raw = mine::source(&dir)?;
                 let track = raw.tracks.iter().find(|t| t.0.to_uppercase() == part).map(|t| t.1);
@@ -444,11 +447,11 @@ impl App {
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.apart.job = Some(Job { step: "Swapping the instruments".into(), done: 0.0, stop: stop.clone() });
-        let (music, turn, post) = (self.apart.music(), self.apart.turn, self.post.clone());
+        let (music, style, turn, post) = (self.apart.music(), self.apart.style, self.apart.turn, self.post.clone());
         std::thread::spawn(move || {
             let work = || {
                 let raw = mine::source(&o.dir)?;
-                let r = replay::remix(&raw.song, &raw.tracks, &shelf::folder(), music, turn, |s| {
+                let r = replay::remix(&raw.song, &raw.tracks, &shelf::folder(), music, style, turn, |s| {
                     if !stop.load(Relaxed) {
                         post(Event::Apart(ApartNews::Step(format!("Swapping the instruments: {s}"), 0.5)));
                     }
@@ -531,6 +534,10 @@ impl App {
                 (self.apart.music, self.apart.turn, self.apart.other) = ((self.apart.music + if up { 1 } else { n - 1 }) % n, 0, true);
                 again(self);
             }
+            Apart::Style(up) => {
+                (self.apart.style, self.apart.other) = (touch::next(self.apart.style, up), true);
+                again(self);
+            }
             Apart::Move(up) => self.change_pattern(|p| *p = p.clone().moved(if up { 1 } else { -1 })),
             Apart::Undo => {
                 if let Some(p) = self.apart.undo.pop() {
@@ -571,6 +578,7 @@ pub fn about(app: &App, a: Apart) -> String {
         Apart::Real(false) => "Plays the same notes on instruments from your sound library.",
         Apart::Another => "Plays it on the next instruments that suit it. Each press gives others. It counts for the remix too.",
         Apart::Music(_) => "Which kind of music the instruments should suit, for this pattern and for the remix.",
+        Apart::Style(_) => "How the notes are played: how they flow into each other, swing, slide, shake and ring. The notes stay the same. AS THE MUSIC follows the kind of music. STRAIGHT is a machine.",
         Apart::Move(_) => "Moves all the notes one step on the piano, up or down. Drums stay as they are.",
         Apart::Deck => "Puts it on deck A as you hear it now, to cut it, change it and save it as a sample.",
         Apart::Undo => "Takes back the last change to the pattern.",

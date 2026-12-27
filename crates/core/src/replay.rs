@@ -4,11 +4,13 @@
 
 use crate::audio::{Biquad, Clip, Frame, RATE, resample};
 use crate::recipe::RECIPES;
+use crate::touch::{self, Hand, How, Sound};
 use crate::{Fault, shelf};
 use decks_score::{Note, Song, Track};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Sheet {
@@ -30,6 +32,12 @@ pub struct Sheet {
     /// Stretches of the song's own tracks that stay as they are.
     #[serde(default)]
     pub keep: Vec<Keep>,
+    /// How the notes are played, by the name of a style. Empty is as in its kind of music.
+    #[serde(default)]
+    pub style: String,
+    /// The notes were written on a grid, so when each is played is up to the player.
+    #[serde(skip)]
+    grid: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -225,6 +233,16 @@ fn nearest<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<
             let quiet = ["acoustic", "ganjo", "ukulele", "spanish", "psaltery", "dan tranh", "emily", "cithara"].iter().any(|w| low.contains(w));
             let unplugged = heard(&["acoustic", "nylon", "spanish", "classical", "banjo", "ukulele", "zither"]);
             off += if p.kind == "guitar" && p.sound.rough >= 3.5 && quiet && !unplugged { 0.6 } else { 0.0 };
+            // "A piano" is one with strings.
+            let plugged = ["e-pianos", "rhodes", "fm piano", "/synth/"].iter().any(|w| low.contains(w));
+            off += if heard(&["piano", "grand"]) && plugged && !heard(&["electric", "rhodes", "wurli", "synth"]) { 0.8 } else { 0.0 };
+            off += if p.kind == "strings" && low.contains("synth") && !heard(&["synth"]) { 0.5 } else { 0.0 };
+            let plucked = ["/harp", " pizz"].iter().any(|w| low.contains(w));
+            off += if p.kind == "strings" && plucked && !heard(&["harp", "pizz", "pluck"]) { 0.5 } else { 0.0 };
+            // Recordings of short notes are for short notes, and those find them by themselves.
+            let clipped = [" spic/", " stac/", "/stac/", " stacc/", "staccato/", " short/", "/mute/"].iter().any(|w| low.contains(w));
+            let wanted = heard(&["muted", "choked", "chug", "stac", "short", "stab", "spic", "bounc"]);
+            off += if tuned && clipped && !wanted { 0.5 } else { 0.0 };
             // Ghost notes only go between others.
             off += if low.contains("ghost") && !heard(&["ghost"]) { 1.0 } else { 0.0 };
             // Stretched too far from where it was recorded, nothing sounds like itself.
@@ -287,11 +305,11 @@ fn lines(song: &Song) -> Vec<Track> {
 }
 
 /// A short piece by itself, on what suits `music`, with the names of who made the sounds.
-pub fn phrase(song: &Song, root: &Path, music: &str, turn: usize) -> Result<(Clip, Vec<String>), Fault> {
+pub fn phrase(song: &Song, root: &Path, music: &str, style: &str, turn: usize) -> Result<(Clip, Vec<String>), Fault> {
     // A voice's tune still has to be heard on something.
     let mut song = song.clone();
     song.parts.iter_mut().filter(|p| p.kind == decks_score::Kind::Voice).for_each(|p| p.kind = decks_score::Kind::Keys);
-    let sheet = sheet(&song, BTreeMap::new(), music, turn);
+    let sheet = Sheet { style: style.into(), grid: true, ..sheet(&song, BTreeMap::new(), music, turn) };
     let r = perform(&sheet, lines(&song), root, true, |_| {})?;
     if r.tracks.is_empty() {
         return Err(Fault::deck("There is no sound here yet that can play that"));
@@ -313,12 +331,22 @@ fn sheet(song: &Song, stems: BTreeMap<String, PathBuf>, music: &str, turn: usize
         parts: vec![],
         instruments: cast(song, music, turn),
         keep: vec![],
+        style: String::new(),
+        grid: false,
     }
 }
 
 /// The whole song with every instrument swapped. The voice stays, if there is one.
-pub fn remix(song: &Song, stems: &BTreeMap<String, PathBuf>, root: &Path, music: &str, turn: usize, done: impl FnMut(&str)) -> Result<Replay, Fault> {
-    perform(&sheet(song, stems.clone(), music, turn), lines(song), root, true, done)
+pub fn remix(
+    song: &Song,
+    stems: &BTreeMap<String, PathBuf>,
+    root: &Path,
+    music: &str,
+    style: &str,
+    turn: usize,
+    done: impl FnMut(&str),
+) -> Result<Replay, Fault> {
+    perform(&Sheet { style: style.into(), ..sheet(song, stems.clone(), music, turn) }, lines(song), root, true, done)
 }
 
 fn voice(name: &str) -> bool {
@@ -413,36 +441,48 @@ struct Sampler<'a> {
     root: &'a Path,
     /// Key, how hard, which of the same, and the file.
     all: Vec<(i32, u32, u32, &'a str)>,
+    /// The same instrument played short, if somebody recorded that too.
+    quick: Vec<(i32, u32, u32, &'a str)>,
+    shakes: bool,
     tuned: bool,
-    ready: HashMap<(usize, i32), Vec<Frame>>,
+    ready: HashMap<(&'a str, i32), Arc<Vec<Frame>>>,
     turn: usize,
 }
 
 impl<'a> Sampler<'a> {
     fn new(root: &'a Path, rows: &'a [Row], name: &str, tuned: bool) -> Sampler<'a> {
-        let own = rows.iter().filter(|r| if tuned { folder(&r.path) == name } else { layer(&r.path).0 == name });
-        let all = own.filter_map(|r| {
-            let (_, v, n) = layer(&r.path);
-            Some((if tuned { key(&r.path)? } else { 0 }, v, n, r.path.as_str()))
-        });
-        Sampler { root, all: all.collect(), tuned, ready: HashMap::new(), turn: 0 }
+        let of = |name: &str| {
+            let own = rows.iter().filter(|r| if tuned { folder(&r.path) == name } else { layer(&r.path).0 == name });
+            let all = own.filter_map(|r| {
+                let (_, v, n) = layer(&r.path);
+                Some((if tuned { key(&r.path)? } else { 0 }, v, n, r.path.as_str()))
+            });
+            all.collect::<Vec<_>>()
+        };
+        let quick = if tuned { shorter(rows, name).map_or(vec![], of) } else { vec![] };
+        let shakes = name.contains("vib") && !name.contains("non-vib");
+        Sampler { root, all: of(name), quick, shakes, tuned, ready: HashMap::new(), turn: 0 }
     }
 
     /// The recording for a note, already at the right pitch.
-    fn sound(&mut self, n: &Note) -> Option<&[Frame]> {
-        let want = if self.tuned { i32::from(n.pitch) } else { 0 };
-        let near = self.all.iter().map(|s| s.0).min_by_key(|k| (k - want).abs())?;
-        let mut hard: Vec<u32> = self.all.iter().filter(|s| s.0 == near).map(|s| s.1).collect();
+    fn sound(&mut self, pitch: i32, loud: f32, short: bool) -> Option<Sound> {
+        let want = if self.tuned { pitch } else { 0 };
+        let far = |l: &[(i32, u32, u32, &str)]| l.iter().map(|s| (s.0 - want).abs()).min();
+        // Not when the short ones would have to be stretched out of shape.
+        let short = short && far(&self.quick).is_some_and(|q| q <= 4 + far(&self.all).unwrap_or(99));
+        let all = if short { &self.quick } else { &self.all };
+        let near = all.iter().map(|s| s.0).min_by_key(|k| (k - want).abs())?;
+        let mut hard: Vec<u32> = all.iter().filter(|s| s.0 == near).map(|s| s.1).collect();
         hard.sort_unstable();
         hard.dedup();
-        let v = hard[((n.loud * hard.len() as f32) as usize).min(hard.len() - 1)];
-        let same: Vec<usize> = (0..self.all.len()).filter(|i| self.all[*i].0 == near && self.all[*i].1 == v).collect();
+        let v = hard[((loud * hard.len() as f32) as usize).min(hard.len() - 1)];
+        let same: Vec<&str> = all.iter().filter(|s| s.0 == near && s.1 == v).map(|s| s.3).collect();
         // Never the same recording twice in a row where there are two: that sounds like a machine.
         self.turn += 1;
         let i = same[self.turn % same.len()];
         let by = want - near;
         if !self.ready.contains_key(&(i, by)) {
-            let mut c = Clip::load(&self.root.join(self.all[i].3)).ok()?;
+            let mut c = Clip::load(&self.root.join(i)).ok()?;
             let top = c.frames.iter().flatten().fold(0f32, |a, b| a.max(b.abs()));
             let from = c.frames.iter().position(|f| f[0].abs().max(f[1].abs()) > top * 0.02).unwrap_or(0);
             // Half a millisecond from before the note, so it doesn't start with a click.
@@ -451,10 +491,39 @@ impl<'a> Sampler<'a> {
             c.frames.iter_mut().take(48).enumerate().for_each(|(i, f)| *f = f.map(|x| x * (i + 1) as f32 / 48.0));
             c.frames.truncate(RATE as usize * 12);
             c.frames.iter_mut().flatten().for_each(|x| *x /= top.max(1e-4));
-            self.ready.insert((i, by), resample(&c.frames, 2f64.powf(f64::from(by) / 12.0)));
+            self.ready.insert((i, by), Arc::new(resample(&c.frames, 2f64.powf(f64::from(by) / 12.0))));
         }
-        self.ready.get(&(i, by)).map(Vec::as_slice)
+        let wave = self.ready.get(&(i, by))?.clone();
+        Some(Sound { wave, layers: hard.len() > 1, shakes: self.shakes && !short, short })
     }
+}
+
+impl touch::Sounds for Sampler<'_> {
+    fn get(&mut self, key: i32, loud: f32, short: bool) -> Option<Sound> {
+        self.sound(key, loud, short)
+    }
+}
+
+/// The folder with the same instrument played short: a bow that bounces, a hand on the strings.
+fn shorter<'a>(rows: &'a [Row], name: &str) -> Option<&'a str> {
+    const LONG: [&str; 14] =
+        ["sus", "susvib", "susnv", "suslong", "vib", "expvib", "sustain", "vibrato", "non-vibrato", "arco", "ord", "notes", "finger", "pluck"];
+    const SHORT: [&str; 7] = ["spic", "stac", "stacc", "staccato", "short", "mute", "spiccato"];
+    let (up, last) = name.rsplit_once('/')?;
+    let mut who: Vec<&str> = last.split(' ').collect();
+    let all = who.len();
+    while who.last().is_some_and(|w| LONG.contains(w)) {
+        who.pop();
+    }
+    if who.len() == all {
+        return None;
+    }
+    let is = |f: &str| {
+        let (u, l) = f.rsplit_once('/').unwrap_or_default();
+        let l: Vec<&str> = l.split(' ').collect();
+        u == up && l.len() == who.len() + 1 && l.starts_with(&who) && SHORT.contains(&l[who.len()])
+    };
+    rows.iter().map(|r| folder(&r.path)).find(|f| is(f))
 }
 
 /// Where a note that is struck or picked really begins. Before that is the hand on the string, and
@@ -667,6 +736,8 @@ pub fn play(sheet: &Sheet, root: &Path, sound: bool, done: impl FnMut(&str)) -> 
 /// Play notes that are here already.
 fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: bool, mut done: impl FnMut(&str)) -> Result<Replay, Fault> {
     let rows = catalogue(root)?;
+    touch::known(&sheet.style)?;
+    let style = touch::style_for(&sheet.style, &sheet.music);
     let mut tracks = tracks;
     if sound {
         for t in tracks.iter_mut().filter(|t| !t.drums && !voice(&t.name)) {
@@ -692,7 +763,7 @@ fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: bool, mut done
     let mut credits = BTreeSet::new();
     // Players that share a track of the song share its loudness.
     let mut groups: BTreeMap<Option<&String>, Vec<usize>> = BTreeMap::new();
-    for (p, n) in sheet.instruments.iter().zip(&notes) {
+    for (who, (p, n)) in sheet.instruments.iter().zip(&notes).enumerate() {
         let mut near = nearest(&rows, p, &sheet.music, n);
         if let Some(w) = &p.with {
             let own = near.iter().position(|s| s == w).map(|i| near.remove(i));
@@ -735,26 +806,41 @@ fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: bool, mut done
         credits.extend(s.all.first().and_then(|a| shelf::credit(&root.join(a.3))));
         // Two takes of a guitar that plays chords, one on each side, as it is done in a studio.
         let takes: &[f32] = if p.kind == "guitar" && p.role == "chords" { &[-0.85, 0.85] } else { &[0.0] };
+        let amplified = p.kind == "guitar" && p.sound.rough >= 3.5 && !name.to_lowercase().contains("distort");
         let mut mixed = vec![[0f32; 2]; long];
         for (take, pan) in takes.iter().enumerate() {
             let mut t = vec![[0f32; 2]; long];
             s.turn += take;
-            for (i, n) in n.iter().enumerate() {
-                // Nobody plays the same thing twice at exactly the same moment.
-                let late = if take == 0 { 0 } else { (i * 7919 % 13) * RATE as usize / 1000 };
-                let at = (n.start.max(0.0) * RATE as f32) as usize + late;
-                let stop = if tuned { ((n.end - n.start).max(0.05) * RATE as f32) as usize } else { usize::MAX };
-                // Promised in docs/song-sheet.md: scores are written to come out right with this.
-                let g = 0.25 + 0.75 * n.loud * n.loud;
-                let Some(wave) = s.sound(n) else { continue };
-                let fade = RATE as usize / 12;
-                for (k, w) in wave.iter().take(stop.saturating_add(fade)).enumerate() {
-                    let Some(f) = t.get_mut(at + k) else { break };
-                    let g = g * (stop.saturating_add(fade).saturating_sub(k) as f32 / fade as f32).min(1.0);
-                    *f = [f[0] + w[0] * g, f[1] + w[1] * g];
+            // Nobody plays the same thing twice at exactly the same moment.
+            let late = |i: usize| if take == 0 { 0 } else { (i * 7919 % 13) * RATE as usize / 1000 };
+            // Promised in docs/song-sheet.md: scores are written to come out right with this.
+            let gain = |loud: f32| 0.25 + 0.75 * loud * loud;
+            let seed = (who * 101 + take) as u32;
+            if tuned {
+                let how = How {
+                    style,
+                    bpm: sheet.grid.then_some(sheet.bpm).filter(|b| *b > 0.0),
+                    swung: false,
+                    free: sheet.score.is_none(),
+                    dirty: amplified || name.to_lowercase().contains("distort"),
+                    seed,
+                };
+                let hand = Hand::of(&p.kind, name);
+                touch::play(&touch::plan(n, hand, &how), hand, &mut s, late, gain, &mut t);
+                t.truncate(long);
+            } else {
+                for (i, n) in n.iter().enumerate() {
+                    let (start, loud) = if sheet.grid && sheet.bpm > 0.0 && !style.straight() {
+                        style.drum(n.start, n.loud, sheet.bpm, seed + i as u32 * 7)
+                    } else {
+                        (n.start.max(0.0), n.loud)
+                    };
+                    let at = (start * RATE as f32) as usize + late(i);
+                    let (g, Some(sound)) = (gain(loud), s.sound(0, loud, false)) else { continue };
+                    t.iter_mut().skip(at).zip(sound.wave.iter()).for_each(|(f, w)| *f = [f[0] + w[0] * g, f[1] + w[1] * g]);
                 }
             }
-            if p.kind == "guitar" && p.sound.rough >= 3.5 && !name.to_lowercase().contains("distort") {
+            if amplified {
                 t.iter_mut().for_each(|f| *f = [(f[0] + f[1]) * 0.5; 2]);
                 amplifier(&mut t, p.sound.rough - 3.0);
             }
@@ -892,6 +978,8 @@ mod tests {
         };
         std::fs::write(root.join("song.mid"), decks_score::midi(&song)).unwrap();
         let sheet = Sheet {
+            style: "STRAIGHT".into(),
+            grid: false,
             title: "T".into(),
             bpm: 0.0,
             music: String::new(),
@@ -924,6 +1012,26 @@ mod tests {
         let ups = some.windows(2).filter(|w| w[0][0] <= 0.0 && w[1][0] > 0.0).count() as f32 / 0.3;
         assert!((ups - 123.5).abs() < 5.0, "{ups} Hz");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_short_recordings_of_an_instrument_are_found() {
+        let row = |p: &str| Row { path: format!("free/{p}/060_v1_r1.flac"), kind: "wind".into(), feel: [0.0; 3] };
+        let rows = [
+            "A/wind/horn sus",
+            "A/wind/horn stac",
+            "A/wind/oboe vib",
+            "A/strings/solo violin spic",
+            "B/wind/oboe stacc",
+            "C/bass/finger",
+            "C/bass/mute",
+        ]
+        .map(row);
+        assert_eq!(shorter(&rows, "free/A/wind/horn sus"), Some("free/A/wind/horn stac"));
+        assert_eq!(shorter(&rows, "free/A/strings/solo violin arco vib"), Some("free/A/strings/solo violin spic"));
+        assert_eq!(shorter(&rows, "free/C/bass/finger"), Some("free/C/bass/mute"));
+        assert_eq!(shorter(&rows, "free/A/wind/oboe vib"), None, "not somebody else's");
+        assert_eq!(shorter(&rows, "free/A/wind/horn stac"), None);
     }
 
     #[test]
@@ -962,6 +1070,8 @@ mod tests {
         let mut loud = player("guitars", "guitar", "chords", "", &["LOUD"]);
         loud.tracks = vec!["guitar".into(), "other".into()];
         let sheet = Sheet {
+            style: "STRAIGHT".into(),
+            grid: false,
             title: String::new(),
             bpm: 0.0,
             music: String::new(),

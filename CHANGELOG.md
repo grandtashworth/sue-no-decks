@@ -4,9 +4,25 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-27
+
+The notes say what is played. How they are glued together is what makes it music.
+
 ### Added
 
+- A player between the notes and the sounds. Notes grow out of each other: a horn or a bow goes on without a new start, a guitar is hammered and slid, a bass slides, a synth glides. Both tones bend together through the joint and their waves are lined up, so there is no hole and no click. Chords are spread as a hand spreads them, a pedal holds until the harmony changes, long notes shake, soft notes are duller.
+- PLAYED LIKE, on BUILD A SONG and TAKE APART: 24 ways to play the same notes. One for each kind of music, and CLASSICAL, ROMANTIC, GOSPEL, BOSSA NOVA, LULLABY, DRUNK and STRAIGHT, which is how a machine does it and how the desk did it until now. `--style NAME` for `pattern` and `remix`, `--style ALL` for a pattern in all of them, `style` in a song sheet and for Claude.
+- Short notes use the short recordings where there are any: bouncing bows, tongued brass, muted strings.
+- Held notes last as long as they are written. A recording that is too short goes round in its steady part.
 - The song sheet guide says how a note's number becomes its loudness.
+
+### Changed
+
+- A song played again from a score keeps its own timing and loudness. Only what happens between the notes is new.
+
+### Fixed
+
+- "A piano" is no longer an electric one, and "a string section" no longer a synth or a harp, unless the words say so.
 
 ## [0.12.0] - 2026-12-27
 

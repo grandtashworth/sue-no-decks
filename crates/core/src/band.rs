@@ -1,15 +1,17 @@
 //! The eight sounds of the kit played by a band: what a kind of music does, with a choice made by
 //! luck and as much oddness as was asked for. The same settings always give the same sounds.
 
-use crate::audio::{Clip, RATE};
+use crate::audio::{Clip, Frame, RATE, resample};
 use crate::kit::{KIT, Tape};
 use crate::mood::Mood;
 use crate::real::{self, Font};
 use crate::recipe::{Comp, Recipe, Voice};
 use crate::shelf::{self, Kind, Shelf};
-use std::collections::BTreeSet;
+use crate::touch::{self, Hand, How, Sound, Style};
+use std::collections::{BTreeSet, HashMap};
 use std::f32::consts::TAU;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub struct Luck(u64);
 
@@ -54,6 +56,8 @@ pub struct Band {
     who: [i32; 3],
     /// Which sounds of the person's own are in it.
     pub used: Vec<String>,
+    /// How they play.
+    style: &'static Style,
     /// Who made them.
     pub credits: BTreeSet<String>,
 }
@@ -187,7 +191,42 @@ fn voice(program: i32, r: &Recipe) -> Voice {
     }
 }
 
+/// How the hands work on an instrument with this number in General MIDI.
+fn hand(program: i32) -> Hand {
+    match program {
+        0..=7 => Hand::Keys,
+        8..=15 | 45..=47 | 108 => Hand::Bell,
+        16..=21 | 23 => Hand::Organ,
+        24..=31 | 104..=107 => Hand::Guitar,
+        32..=37 => Hand::Bass,
+        40..=44 | 48..=51 => Hand::Bowed,
+        52..=54 | 88..=95 => Hand::Pad,
+        22 | 56..=79 => Hand::Wind,
+        _ => Hand::Synth,
+    }
+}
+
+/// A note every few steps, and the ones between made out of the nearest.
+struct Few<'a> {
+    from: &'a [(i32, Clip)],
+    ready: HashMap<i32, Arc<Vec<Frame>>>,
+}
+
+impl touch::Sounds for Few<'_> {
+    fn get(&mut self, key: i32, _: f32, _: bool) -> Option<Sound> {
+        let (own, c) = self.from.iter().min_by_key(|l| (l.0 - key).abs())?;
+        let wave = self.ready.entry(key).or_insert_with(|| Arc::new(resample(&c.frames, 2f64.powf(f64::from(key - own) / 12.0))));
+        Some(Sound { wave: wave.clone(), layers: false, shakes: false, short: false })
+    }
+}
+
 impl Band {
+    /// Played in another style than the kind of music usually is.
+    pub fn styled(mut self, name: &str) -> Band {
+        self.style = touch::named(name).unwrap_or(self.style);
+        self
+    }
+
     pub fn new(r: &'static Recipe, weird: usize, mood: Option<&'static Mood>, seed: u32, shelf: &Shelf, font: Option<(Font, PathBuf)>) -> Band {
         let mut l = Luck::new(seed);
         let minor = l.next(100) < mood.map_or(r.minor, |m| m.minor) as usize;
@@ -265,18 +304,42 @@ impl Band {
             );
             f
         });
-        Band { real, credits, font, who, r, weird, seed, minor, turn, kick, snare, hat, bass, chords, lead, drums, odd, strums, used }
+        Band {
+            real,
+            credits,
+            font,
+            who,
+            r,
+            weird,
+            seed,
+            minor,
+            turn,
+            kick,
+            snare,
+            hat,
+            bass,
+            chords,
+            lead,
+            drums,
+            odd,
+            strums,
+            used,
+            style: touch::style_for("", r.name),
+        }
     }
 
     pub fn key(&self) -> &'static str {
         if self.minor { "A MINOR" } else { "A MAJOR" }
     }
 
+    fn swings(&self) -> bool {
+        matches!(self.r.name, "BLUES" | "JAZZ" | "REGGAE")
+    }
+
     /// A sixteenth in beats. Blues and jazz lean on the first of every two.
     fn step(&self, s: usize) -> f32 {
-        let swing = matches!(self.r.name, "BLUES" | "JAZZ" | "REGGAE");
         match s % 4 {
-            2 | 3 if swing => (s / 4) as f32 + 2.0 / 3.0,
+            2 | 3 if self.swings() => (s / 4) as f32 + 2.0 / 3.0,
             _ => s as f32 / 4.0,
         }
     }
@@ -348,21 +411,32 @@ impl Band {
         }
     }
 
-    /// The nearest note there is a recording of, a little faster or slower, and a hand that stops it.
-    fn play_real(from: &[(i32, Clip)], t: &mut Tape, notes: &[real::Note]) {
+    /// What the player of this pad makes of the notes. The grid swings already where the music does.
+    fn strokes(&self, who: usize, bpm: f32, notes: &[real::Note]) -> (Hand, Vec<touch::Stroke>) {
+        let hand = match (who, hand(self.who[who])) {
+            // A synth plays the bass in dance music, whatever its number says.
+            (0, _) if self.who[0] < 38 => Hand::Bass,
+            (_, h) => h,
+        };
+        let s = |f: usize| f as f32 / RATE as f32;
+        let notes: Vec<_> = notes
+            .iter()
+            .map(|n| decks_score::Note { start: s(n.at), end: s(n.at + n.long), pitch: n.key.clamp(0, 127) as u8, loud: n.loud.min(1.0) })
+            .collect();
+        let dirty = (29..=30).contains(&self.who[who]);
+        let how = How { style: self.style, bpm: Some(bpm), swung: self.swings(), free: true, dirty, seed: self.seed ^ who as u32 };
+        (hand, touch::plan(&notes, hand, &how))
+    }
+
+    fn play_real(&self, who: usize, bpm: f32, t: &mut Tape, notes: &[real::Note]) {
+        let (hand, strokes) = self.strokes(who, bpm, notes);
+        let mut out = Vec::new();
+        touch::play(&strokes, hand, &mut Few { from: &self.real[who], ready: HashMap::new() }, |_| 0, |l| l, &mut out);
+        // What still rings at the end goes on at the start.
         let end = t.f.len();
-        for n in notes {
-            let Some((key, c)) = from.iter().min_by_key(|l| (l.0 - n.key).abs()) else { return };
-            let speed = 2f32.powf((n.key - key) as f32 / 12.0);
-            let (long, stop) = (n.long + RATE as usize / 20, RATE as usize / 20);
-            for i in 0..long {
-                let x = i as f32 * speed;
-                let (k, part) = (x as usize, x.fract());
-                let (Some(a), Some(b)) = (c.frames.get(k), c.frames.get(k + 1)) else { break };
-                let g = n.loud * ((long - i) as f32 / stop as f32).min(1.0);
-                let f = &mut t.f[(n.at + i) % end];
-                *f = [f[0] + (a[0] + (b[0] - a[0]) * part) * g, f[1] + (a[1] + (b[1] - a[1]) * part) * g];
-            }
+        for (i, o) in out.into_iter().enumerate() {
+            let f = &mut t.f[i % end];
+            *f = [f[0] + o[0], f[1] + o[1]];
         }
     }
 
@@ -409,10 +483,17 @@ impl Band {
         // Real guitars are recorded through a real amplifier.
         let real = match (font, t.notes.take()) {
             (_, Some(n)) if own.is_some() && !n.is_empty() => {
-                Self::play_real(&self.real[own.unwrap_or(0)], &mut t, &n);
+                self.play_real(own.unwrap_or(0), bpm, &mut t, &n);
                 true
             }
-            (Some(f), Some(n)) if !n.is_empty() => real::play(f, self.who[i.saturating_sub(5)], &n, &mut t.f).is_some(),
+            (Some(f), Some(n)) if !n.is_empty() => {
+                let who = i.saturating_sub(5);
+                let f32s = |s: f32| (s * RATE as f32) as usize;
+                let n: Vec<_> = (self.strokes(who, bpm, &n).1.iter())
+                    .map(|s| real::Note { at: f32s(s.at), long: f32s(s.end - s.at), key: s.key, loud: s.loud })
+                    .collect();
+                real::play(f, self.who[who], &n, &mut t.f).is_some()
+            }
             _ => false,
         };
         match i {
@@ -510,7 +591,7 @@ impl Band {
         for (k, long) in when {
             for (n, up) in notes.iter().enumerate() {
                 // A hand crosses the strings one after another.
-                let late = if v == Voice::Strum { n as f32 * 0.02 } else { 0.0 };
+                let late = if v == Voice::Strum && t.notes.is_none() { n as f32 * 0.02 } else { 0.0 };
                 Self::play(t, v, b + k + late, long, root + up, 0.16, (n as f32 - 1.0) * 0.35);
             }
         }
@@ -619,10 +700,10 @@ mod tests {
     fn a_real_bass_plays_the_right_note() {
         // One note, a low A at 55 turns a second. A C is three steps up, at 65.4.
         let a = Clip { frames: (0..RATE as usize * 2).map(|i| [(TAU * 55.0 * i as f32 / RATE as f32).sin(); 2]).collect() };
-        let mut band = Band::new(&RECIPES[0], 0, None, 1, &Shelf::default(), None);
+        let mut band = Band::new(&RECIPES[0], 0, None, 1, &Shelf::default(), None).styled("STRAIGHT");
         band.real[0] = vec![(33, a)];
         let mut t = Tape::new(4.0, 60.0, 1);
-        Band::play_real(&band.real[0], &mut t, &[real::Note { at: 0, long: RATE as usize, key: 36, loud: 1.0 }]);
+        band.play_real(0, 60.0, &mut t, &[real::Note { at: 0, long: RATE as usize, key: 36, loud: 1.0 }]);
         let ups = t.f[..RATE as usize].windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count();
         assert!((64..=66).contains(&ups), "{ups}");
         assert!(t.f[RATE as usize * 11 / 10..].iter().all(|f| f[0] == 0.0), "it was not stopped");

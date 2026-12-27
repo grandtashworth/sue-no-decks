@@ -7,7 +7,7 @@ use decks_core::mine::{self, Raw};
 use decks_core::pattern::Pattern;
 use decks_core::project::Config;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, files, music, replay, shelf, write_file};
+use decks_core::{Fault, files, music, replay, shelf, touch, write_file};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc;
@@ -72,6 +72,11 @@ fn kind_of_music(args: &[String]) -> Result<String, Fault> {
         .ok_or_else(|| Fault::deck(format!("I don't know {m}. It can be {}", all.join(", "))))
 }
 
+/// How it is played.
+fn style(args: &[String]) -> Result<&'static str, Fault> {
+    touch::known(value(args, "--style").unwrap_or_default())
+}
+
 fn number(args: &[String], k: &str) -> Result<i32, Fault> {
     value(args, k).map_or(Ok(0), |v| v.parse().map_err(|_| Fault::deck(format!("{k} needs a number, not {v}"))))
 }
@@ -133,7 +138,9 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             }
         }
         "pattern" => {
-            let file: &Path = first.ok_or_else(|| Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--turn N]"))?.as_ref();
+            let file: &Path = first
+                .ok_or_else(|| Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME | --style ALL] [--turn N]"))?
+                .as_ref();
             let text = std::fs::read_to_string(file).map_err(|e| Fault::deck(format!("I can't read {}: {e}", file.display())))?;
             let mut p = Pattern::read(&text)?;
             let by = number(args, "--move")?;
@@ -141,21 +148,36 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
                 p = p.moved(by);
                 p.name = format!("{} {by:+}", p.name);
             }
-            let (clip, by) = p.play(&shelf::folder(), &kind_of_music(args)?, number(args, "--turn")?.max(0) as usize)?;
+            let (music, turn) = (kind_of_music(args)?, number(args, "--turn")?.max(0) as usize);
+            let every = value(args, "--style").is_some_and(|s| s.eq_ignore_ascii_case("all"));
+            let (clip, by) = p.play(&shelf::folder(), &music, if every { "" } else { style(args)? }, turn)?;
             // Next to the one it was made from, and never over it.
             let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let dir = files::free(file.parent().unwrap_or(Path::new(".")), &format!("{stem} made"), "");
             p.save(&dir)?;
             clip.save(&dir.join(format!("{}.wav", files::safe_name(&p.name))))?;
+            // The same notes on the same instrument, in every way of playing there is.
+            for s in touch::STYLES.iter().filter(|_| every) {
+                say(s.name);
+                p.play(&shelf::folder(), &music, s.name, turn)?.0.save(&dir.join(format!("{} - {}.wav", files::safe_name(&p.name), s.name)))?;
+            }
             write_file(&dir.join("sounds by.txt"), format!("{}\n", by.join("\n")).as_bytes(), false).map_err(Fault::deck)?;
             println!("{} beats at {} a minute, in {}\n{}", p.beats(), p.bpm, dir.display(), by.join("\n"));
         }
         _ => {
             let (Some(from), Some(to)) = (first, args.get(1).filter(|a| !a.starts_with("--"))) else {
-                return Err(Fault::deck("sue-no-decks remix SONG FOLDER [--music KIND] [--turn N]"));
+                return Err(Fault::deck("sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--turn N]"));
             };
             let (raw, other) = open(from.as_ref(), args.iter().any(|a| a == "--mine"), &on, step)?;
-            let r = replay::remix(&raw.song, &raw.tracks, &shelf::folder(), &kind_of_music(args)?, number(args, "--turn")?.max(0) as usize, say)?;
+            let r = replay::remix(
+                &raw.song,
+                &raw.tracks,
+                &shelf::folder(),
+                &kind_of_music(args)?,
+                style(args)?,
+                number(args, "--turn")?.max(0) as usize,
+                say,
+            )?;
             print!("{}", save(&r, &raw.song.title, to.as_ref())?);
             if let Some(o) = other {
                 println!("The tune is still by {o}. A remix of it is to practise with, unless they agree");

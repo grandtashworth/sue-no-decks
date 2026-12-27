@@ -66,10 +66,12 @@ impl Desk {
             out.push(Widget { at: row.inset(2.0), act: Act::Nothing, look: Look::Readout { name, value, tone: Tone::Green } });
         };
         let music = if b.song.music.is_empty() { "PLAIN".into() } else { b.song.music.clone() };
-        set(side.top(44.0), Make::Music(false), Make::Music(true), "KIND OF MUSIC", music);
+        set(side.top(37.0), Make::Music(false), Make::Music(true), "KIND OF MUSIC", music);
         let mood = if b.song.mood.is_empty() { "ANY".into() } else { b.song.mood.clone() };
-        set(side.top(44.0), Make::Mood(false), Make::Mood(true), "MOOD", mood);
-        set(side.top(44.0), Make::Weird(false), Make::Weird(true), "HOW WEIRD", ["NOT", "A BIT", "STRANGE", "VERY"][b.song.weird.min(3)].into());
+        set(side.top(37.0), Make::Mood(false), Make::Mood(true), "MOOD", mood);
+        let style = if b.song.style.is_empty() { "AS THE MUSIC".into() } else { b.song.style.clone() };
+        set(side.top(37.0), Make::Style(false), Make::Style(true), "PLAYED LIKE", style);
+        set(side.top(37.0), Make::Weird(false), Make::Weird(true), "HOW WEIRD", ["NOT", "A BIT", "STRANGE", "VERY"][b.song.weird.min(3)].into());
         side.top(3.0);
         let keys = [
             (Make::Chop, if b.chopping { "LISTENING.." } else { "CHOP A SONG.." }, b.chopping, false),

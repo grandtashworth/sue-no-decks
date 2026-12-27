@@ -120,6 +120,9 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Make::Weird(_) => {
                 "From how people really play it, to odd beats, wrong instruments and things that fall over. Your song stays, only its sounds change."
             }
+            Make::Style(_) => {
+                "How the bass, chords and lead are played: how notes flow into each other, swing, slide, shake and ring. The notes stay the same. STRAIGHT is a machine."
+            }
             Make::Mood(_) => {
                 "How it should feel. The drums, the bass, the tune, the speed and the key are picked to suit it. A FEELING picked in STEP BY STEP sets this too."
             }

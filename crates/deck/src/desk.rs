@@ -1342,7 +1342,14 @@ impl Desk {
             Look::Readout { name, value, tone } => {
                 glass(p, r, false);
                 p.text(r.x + 7.0, r.y + 12.5, Face::Mono, 10.5, 0.6, ink::DIM, name);
-                p.label(Rect::new(r.x + 6.0, r.y + 12.0, r.w - 12.0, r.h - 12.0), Face::Tube, 31.0, 1.0, tone.ink().1, value);
+                p.label(
+                    Rect::new(r.x + 6.0, r.y + 12.0, r.w - 12.0, r.h - 12.0),
+                    Face::Tube,
+                    ((r.h - 11.0) * 1.12).min(31.0),
+                    1.0,
+                    tone.ink().1,
+                    value,
+                );
             }
             Look::Bar { name, value, fill, tone } => {
                 glass(p, r, false);

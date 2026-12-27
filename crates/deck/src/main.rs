@@ -53,9 +53,10 @@ Sue-No-Decks: a one-window audio desk for Suno
                                 take a song apart: beats, fills, riffs, and single sounds. SONG is
                                 an audio file, a song sheet, or a folder that is already split.
                                 --mine says that it is your own song
-  sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--turn N]
-                                make sound, tab, sheet music and MIDI of a pattern you changed
-  sue-no-decks remix SONG FOLDER [--music KIND] [--turn N]
+  sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--turn N]
+                                make sound, tab, sheet music and MIDI of a pattern you changed.
+                                --style says how it is played: JAZZ, ROMANTIC, STRAIGHT.. or ALL
+  sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--turn N]
                                 swap every instrument for one from your sounds
   sue-no-decks install            put it in your applications menu
   sue-no-decks mcp                the desk as an MCP server, for Claude Code

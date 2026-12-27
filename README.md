@@ -131,6 +131,8 @@ A recording is a set of patterns, each with its place in time. TAKE APART splits
 
 Click in the grid to change a pattern. Hear it as in the song, or on instruments from your library. Then put it on a pad and build something new with it. SWAP EVERY INSTRUMENT does that to the whole song and leaves the voice.
 
+PLAYED LIKE changes how the notes are played and leaves the notes alone: how they flow into each other, swing, slide, shake and ring. A piano that plays FOLK holds its pedal, one that plays FUNK doesn't. There are 24 ways, and STRAIGHT is a machine.
+
 A pattern is also a small text file, so you can change it in any editor:
 
 ```
@@ -148,8 +150,8 @@ kick     |X.....X...X.....|
 | On the command line | |
 |---|---|
 | `sue-no-decks patterns SONG [--mine]` | take a song apart. `--mine` says it is your own |
-| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed |
-| `sue-no-decks remix SONG FOLDER [--music KIND] [--turn N]` | swap the instruments |
+| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed. `--style ALL` plays it in every style |
+| `sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--turn N]` | swap the instruments |
 | `sue-no-decks music update`, `sue-no-decks music WORDS` | read the index of your collection, and search it |
 
 **Whose is it?** What comes out of your own songs goes on the shelf MY SAMPLES, and is yours to use. What comes out of anybody else's is marked with their name. Practise with it, but don't publish it or send it to Suno: a riff on other instruments is still their riff. The notes are a draft by ear, as above.

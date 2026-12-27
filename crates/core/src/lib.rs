@@ -22,6 +22,7 @@ pub mod recipe;
 pub mod replay;
 pub mod shelf;
 pub mod song;
+pub mod touch;
 pub mod words;
 
 pub use console::{Entry, Fault, Level, Origin};

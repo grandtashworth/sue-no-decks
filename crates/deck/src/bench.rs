@@ -8,6 +8,7 @@ use decks_core::kit::{KIT, frames};
 use decks_core::mood::{self, MOODS};
 use decks_core::recipe::{self, RECIPES};
 use decks_core::song::{self, Block, LANES, MOST, Pad, SLOTS, Song, Sounds};
+use decks_core::touch;
 use decks_core::{Fault, Level, Origin, files, words};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -32,6 +33,8 @@ pub enum Make {
     Weird(bool),
     Mine,
     Mood(bool),
+    /// How the notes are played.
+    Style(bool),
     Add,
     Copy,
     Remove,
@@ -385,6 +388,7 @@ impl App {
                 let at = (at + if up { 1 } else { n - 1 }) % n;
                 self.set_mood(at.checked_sub(1).map_or("", |i| MOODS[i].name));
             }
+            Make::Style(up) => self.retune(|s| s.style = touch::next(&s.style, up).into()),
             Make::Mine => {
                 // Free ones, one's own, everything, and round again.
                 self.retune(|s| (s.own, s.mine) = (!s.own && !s.mine, s.own && !s.mine));
@@ -565,7 +569,7 @@ impl App {
             .collect();
         let blocks: Vec<_> = s.blocks.iter().map(|b| json!({ "pad": b.pad, "lane": LANES[b.lane], "at": b.at, "beats": b.beats })).collect();
         let kinds: Vec<_> = RECIPES.iter().map(|r| r.name).collect();
-        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "own_samples": s.own, "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
+        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "own_samples": s.own, "style": s.style, "styles": touch::STYLES.iter().map(|s| s.name).collect::<Vec<_>>(), "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
             "playing": self.running(), "getting_ready": self.bench.tuning || self.bench.chopping })
     }
 
@@ -581,6 +585,10 @@ impl App {
         if let Some(m) = ask["mood"].as_str() {
             let name = if m.is_empty() { "" } else { mood::named(m).ok_or_else(|| Fault::deck(format!("The desk has no mood called {m}")))?.name };
             self.set_mood(name);
+        }
+        if let Some(n) = ask["style"].as_str() {
+            let name = touch::known(n)?;
+            self.retune(|s| s.style = name.into());
         }
         if let Some(w) = ask["weird"].as_u64() {
             self.retune(|s| s.weird = w.min(3) as usize);
