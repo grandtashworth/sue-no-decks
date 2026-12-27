@@ -70,7 +70,22 @@ impl Clip {
     }
 
     pub fn load(path: &Path) -> Result<Clip, Fault> {
-        use symphonia::core::{audio::SampleBuffer, errors::Error, io::MediaSourceStream, probe::Hint};
+        Clip::read(path, None)
+    }
+
+    /// Only this stretch of a file, in seconds. Of a long song that is a hundred times quicker.
+    pub fn part(path: &Path, from: f32, to: f32) -> Result<Clip, Fault> {
+        Clip::read(path, Some((from.max(0.0), to)))
+    }
+
+    fn read(path: &Path, only: Option<(f32, f32)>) -> Result<Clip, Fault> {
+        use symphonia::core::{
+            audio::SampleBuffer,
+            errors::Error,
+            formats::{SeekMode, SeekTo},
+            io::MediaSourceStream,
+            probe::Hint,
+        };
         let name = path.display();
         let mut file = std::fs::File::open(path).map_err(|e| Fault::deck(format!("Can't open {name}: {e}")))?;
         let mut hint = Hint::new();
@@ -88,7 +103,18 @@ impl Clip {
         let id = track.id;
         let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(unknown)?;
         let (mut frames, mut rate) = (Vec::new(), RATE);
+        // Where the first frame that is read really is, in frames of the file.
+        let mut first = 0u64;
+        if let Some((from, _)) = only {
+            // A little early, so nothing is missing at the edge. Where that can't be done it is read from the start.
+            let to = SeekTo::Time { time: f64::from((from - 0.1).max(0.0)).into(), track_id: Some(id) };
+            first = format.seek(SeekMode::Accurate, to).map_or(0, |s| s.actual_ts);
+            decoder.reset();
+        }
         loop {
+            if only.is_some_and(|(_, to)| (first as f32 + frames.len() as f32) / rate as f32 > to + 0.1) {
+                break;
+            }
             let packet = match format.next_packet() {
                 Ok(p) => p,
                 Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
@@ -113,7 +139,30 @@ impl Clip {
         if frames.is_empty() {
             return Err(Fault::deck(format!("{name} has no sound in it")));
         }
-        Ok(Clip { frames: resample(&frames, f64::from(rate) / f64::from(RATE)) })
+        let mut frames = resample(&frames, f64::from(rate) / f64::from(RATE));
+        if let Some((from, to)) = only {
+            let at = |t: f32| ((f64::from(t) - first as f64 / f64::from(rate)) * f64::from(RATE)).round().max(0.0) as usize;
+            frames.truncate(at(to));
+            frames.drain(..at(from).min(frames.len()));
+        }
+        Ok(Clip { frames })
+    }
+
+    /// Whom a file says it is by.
+    pub fn artist(path: &Path) -> Option<String> {
+        use symphonia::core::{io::MediaSourceStream, meta::StandardTagKey, probe::Hint};
+        let mut hint = Hint::new();
+        if let Some(e) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(e);
+        }
+        let stream = MediaSourceStream::new(Box::new(std::fs::File::open(path).ok()?), Default::default());
+        let mut p = symphonia::default::get_probe().format(&hint, stream, &Default::default(), &Default::default()).ok()?;
+        let find = |tags: &[symphonia::core::meta::Tag]| {
+            tags.iter().find(|t| t.std_key == Some(StandardTagKey::Artist)).map(|t| t.value.to_string().trim().to_string())
+        };
+        let inside = p.format.metadata().current().and_then(|r| find(r.tags()));
+        let before = p.metadata.get().and_then(|m| m.current().and_then(|r| find(r.tags())));
+        inside.or(before).filter(|a| !a.is_empty())
     }
 
     /// 24-bit WAV.
@@ -282,15 +331,44 @@ pub fn resample(src: &[Frame], step: f64) -> Vec<Frame> {
     const HALF: isize = 16;
     let cutoff = (1.0 / step).min(1.0) as f32;
     let len = (src.len() as f64 / step).round() as usize;
+    let weight = |x: f32| {
+        let sinc = if x.abs() < 1e-6 { cutoff } else { (PI * x * cutoff).sin() / (PI * x) };
+        sinc * (0.5 + 0.5 * (PI * x / HALF as f32).cos())
+    };
+    // From one usual rate to another the same few hundred places between two samples come round
+    // again and again: 160 of them from 44100. Worked out once, a whole song takes no time.
+    if let Some(turn) = (1..=640usize).find(|n| ((step * *n as f64).round() - step * *n as f64).abs() < 1e-7) {
+        let all: Vec<(usize, [f32; HALF as usize * 2])> = (0..turn)
+            .map(|i| {
+                let pos = i as f64 * step;
+                let mid = pos.floor();
+                let mut w: [f32; HALF as usize * 2] = std::array::from_fn(|k| weight((pos - mid - (k as isize - HALF + 1) as f64) as f32));
+                let sum: f32 = w.iter().sum();
+                w.iter_mut().for_each(|w| *w /= sum);
+                (mid as usize, w)
+            })
+            .collect();
+        let round = (step * turn as f64).round() as usize;
+        return (0..len)
+            .map(|i| {
+                let (mid, w) = &all[i % turn];
+                let from = (i / turn * round + mid) as isize - HALF + 1;
+                let mut out = [0f32; 2];
+                for (k, w) in w.iter().enumerate() {
+                    let s = src[(from + k as isize).clamp(0, src.len() as isize - 1) as usize];
+                    out = [out[0] + s[0] * w, out[1] + s[1] * w];
+                }
+                out
+            })
+            .collect();
+    }
     (0..len)
         .map(|i| {
             let pos = i as f64 * step;
             let mid = pos.floor() as isize;
             let (mut out, mut sum) = ([0f32; 2], 0f32);
             for k in mid - HALF + 1..=mid + HALF {
-                let x = (pos - k as f64) as f32;
-                let sinc = if x.abs() < 1e-6 { cutoff } else { (PI * x * cutoff).sin() / (PI * x) };
-                let w = sinc * (0.5 + 0.5 * (PI * x / HALF as f32).cos());
+                let w = weight((pos - k as f64) as f32);
                 let s = src[k.clamp(0, src.len() as isize - 1) as usize];
                 out = [out[0] + s[0] * w, out[1] + s[1] * w];
                 sum += w;
@@ -593,5 +671,29 @@ mod tests {
         let read = Clip::load(&f);
         std::fs::remove_file(&f).unwrap();
         assert_eq!(read.unwrap().frames.len(), 4800);
+    }
+
+    #[test]
+    fn a_part_of_a_file_is_that_part_of_the_whole() {
+        let f = std::env::temp_dir().join(format!("decks-part-{}.wav", std::process::id()));
+        // As the splitter writes them: at 44100, and no two places alike.
+        let spec = hound::WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 24, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&f, spec).unwrap();
+        for i in 0..44_100 * 6 {
+            let t = i as f32 / 44_100.0;
+            let x = (TAU * (200.0 + 40.0 * t) * t).sin() * 0.5;
+            w.write_sample((x * 8e6) as i32).unwrap();
+            w.write_sample((x * 4e6) as i32).unwrap();
+        }
+        w.finalize().unwrap();
+        let all = Clip::load(&f).unwrap();
+        for (from, to) in [(0.0, 1.0), (2.5, 3.75), (5.5, 9.0)] {
+            let p = Clip::part(&f, from, to).unwrap();
+            let want = all.slice((from * 48e3) as usize..((to * 48e3) as usize).min(all.frames.len()));
+            assert!(p.frames.len().abs_diff(want.frames.len()) < 3, "{from}: {} {}", p.frames.len(), want.frames.len());
+            let off = p.frames.iter().zip(&want.frames).skip(40).take(20_000).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0, f32::max);
+            assert!(off < 0.03, "{from}: {off}");
+        }
+        std::fs::remove_file(f).unwrap();
     }
 }

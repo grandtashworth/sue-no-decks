@@ -1,12 +1,13 @@
 //! What the page for taking a song apart looks like.
 
-use crate::apart::{Apart, whose};
+use crate::apart::{Apart, WHOLE, whose};
 use crate::app::{Act, App, Field};
 use crate::bench_desk::{MINT, PINK, SKY, VIOLET};
 use crate::desk::{Desk, Look, Tone, Widget, glass, key, speed_line};
 use crate::paint::{Face, Fonts, Painter, Rect, blend, ink};
 use decks_core::pattern::{Pattern, row};
 use decks_score::{BAR, Kind};
+use std::sync::Arc;
 
 /// The most rows that can still be read and hit with a mouse.
 const ROWS: usize = 20;
@@ -43,6 +44,18 @@ impl Grid {
     }
 }
 
+/// The whole song, and where in it a pattern is played.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strip {
+    kind: Kind,
+    loud: Arc<Vec<f32>>,
+    /// From and to, as parts of the whole.
+    marks: Vec<(f32, f32)>,
+    /// In thousandths, so it isn't drawn again for less.
+    line: u32,
+    note: &'static str,
+}
+
 /// The step and the note under the mouse.
 pub fn cell(p: &Pattern, r: Rect, (x, y): (f32, f32)) -> Option<(usize, u8)> {
     let rows = p.rows(ROWS);
@@ -51,6 +64,15 @@ pub fn cell(p: &Pattern, r: Rect, (x, y): (f32, f32)) -> Option<(usize, u8)> {
         return None;
     }
     Some(((x * p.long() as f32) as usize, *rows.get((y * rows.len() as f32) as usize)?))
+}
+
+fn color(k: Kind) -> crate::paint::Rgb {
+    match k {
+        Kind::Drums => PINK,
+        Kind::Bass => MINT,
+        Kind::Voice => VIOLET,
+        _ => SKY,
+    }
 }
 
 fn clock(s: f32) -> String {
@@ -62,11 +84,59 @@ fn words(at: Rect, text: impl Into<String>) -> Widget {
 }
 
 impl Desk {
-    pub fn apart(&self, app: &App, fonts: &Fonts, [songs, found, hear, remix]: [Rect; 4], out: &mut Vec<Widget>) {
+    pub fn apart(&self, app: &App, fonts: &Fonts, [songs, found, hear, remix, song]: [Rect; 5], out: &mut Vec<Widget>) {
         self.apart_songs(app, fonts, songs, out);
         self.apart_found(app, found, out);
         self.apart_hear(app, hear, out);
         self.apart_remix(app, remix, out);
+        self.apart_song(app, song, out);
+    }
+
+    fn apart_song(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
+        let a = &app.apart;
+        let long = a.picture.as_ref().map_or(0.0, |p| p.1);
+        let part = |t: f32| if long > 0.0 { (t / long).clamp(0.0, 1.0) } else { 0.0 };
+        let (at, heard) = app.song_line();
+        let run = app.player.as_ref().is_some_and(|p| p.deck == WHOLE);
+        let mut side = r.left(172.0);
+        r.left(4.0);
+        let label = if run {
+            "STOP"
+        } else if a.reading {
+            "ONE MOMENT.."
+        } else {
+            "PLAY THE SONG"
+        };
+        out.push(key(side.top(44.0).inset(2.0), Act::Apart(Apart::Song), label, run, Tone::Green, a.open.is_none()));
+        let time = if long > 0.0 { format!("{} OF {}", clock(at), clock(long)) } else { "-".into() };
+        out.push(Widget {
+            at: side.top(44.0).inset(2.0),
+            act: Act::Nothing,
+            look: Look::Readout { name: "WHERE IT IS", value: time, tone: Tone::Green },
+        });
+        let note = if a.open.is_none() {
+            "Pick a song. Here you see all of it, and where each pattern is."
+        } else if a.picture.is_none() {
+            "Reading the song.."
+        } else {
+            ""
+        };
+        if r.h > 70.0 {
+            let words_ = match a.shown() {
+                Some(p) if long > 0.0 => format!("The marks are where {} is played. Click to play the song from there.", p.name),
+                _ => String::new(),
+            };
+            out.push(words(r.bottom(20.0), words_));
+        }
+        let marks = a.shown().map_or(vec![], |p| p.places.iter().map(|x| (part(x.0), part(x.1))).collect());
+        let strip = Strip {
+            kind: a.shown().map_or(Kind::Other, |p| p.kind),
+            loud: a.picture.as_ref().map(|p| p.0.clone()).unwrap_or_default(),
+            marks,
+            line: if heard || at > 0.0 { (part(at) * 1000.0) as u32 } else { 0 },
+            note,
+        };
+        out.push(Widget { at: r, act: Act::Strip, look: Look::Strip(Box::new(strip)) });
     }
 
     fn apart_songs(&self, app: &App, fonts: &Fonts, mut r: Rect, out: &mut Vec<Widget>) {
@@ -146,7 +216,9 @@ impl Desk {
                 Some((_, p)) => {
                     let times = p.places.len().max(1);
                     let facts = format!("{} BAR{} {times:>2}x", p.bars, if p.bars == 1 { " " } else { "S" });
-                    let look = Look::Song { title: p.name.clone(), facts, hear: "", picked: a.picked == Some(from + i), playing: false };
+                    // The blank keeps room for the word PLAY, so nothing jumps when it comes on.
+                    let look =
+                        Look::Song { title: p.name.clone(), facts, hear: " ", picked: a.picked == Some(from + i), playing: app.heard(from + i) };
                     Widget { at, act: Act::Apart(Apart::Pick(from + i)), look }
                 }
                 None => words(at, if i == 0 && a.open.is_some() { "No patterns were found in this one." } else { "" }),
@@ -183,9 +255,21 @@ impl Desk {
         }
         let mut top = r.top(42.0);
         let w = top.w;
-        put(top.left(w * 0.16), Apart::Play, if run { "STOP" } else { "PLAY" }, run, false);
+        put(
+            top.left(w * 0.16),
+            Apart::Play,
+            if run {
+                "STOP"
+            } else if a.making && !a.other {
+                "WAIT.."
+            } else {
+                "PLAY"
+            },
+            run,
+            false,
+        );
         put(top.left(w * 0.27), Apart::Real(true), "AS IN THE SONG", !a.other, a.new_notes());
-        put(top.left(w * 0.31), Apart::Real(false), if a.making { "ONE MOMENT.." } else { "OTHER INSTRUMENTS" }, a.other, false);
+        put(top.left(w * 0.31), Apart::Real(false), if a.making && a.other { "ONE MOMENT.." } else { "OTHER INSTRUMENTS" }, a.other, false);
         put(top, Apart::Another, "TRY OTHERS", false, false);
         speed_line(app, crate::pace::PATTERN, r.bottom(34.0), out);
         r.top(4.0);
@@ -217,15 +301,32 @@ impl Desk {
         }
     }
 
+    pub fn draw_strip(&self, p: &mut Painter, r: Rect, s: &Strip) {
+        glass(p, r, false);
+        let c = color(s.kind);
+        for m in &s.marks {
+            let (from, to) = (r.x + m.0 * r.w, r.x + m.1 * r.w);
+            p.fill(Rect::new(from, r.y + 2.0, (to - from).max(2.0), r.h - 4.0).within(r), 0.0, blend(c, ink::VOID, 0.55), 0.8);
+        }
+        let n = s.loud.len().max(1) as f32;
+        for (i, v) in s.loud.iter().enumerate() {
+            let x = i as f32 / n;
+            let high = (v * (r.h - 12.0)).max(1.0);
+            let inside = s.marks.iter().any(|m| (m.0..m.1).contains(&x));
+            let at = Rect::new(r.x + x * r.w, r.y + (r.h - high) / 2.0, (r.w / n * 0.7).max(0.8), high);
+            p.fill(at, 0.0, if inside { c } else { ink::PHOSPHOR }, if inside { 1.0 } else { 0.55 });
+        }
+        if !s.note.is_empty() {
+            p.label(r, Face::Mono, 13.0, 0.0, ink::DIM, s.note);
+        } else {
+            p.fill(Rect::new(r.x + s.line as f32 / 1000.0 * r.w - 1.0, r.y + 1.0, 2.5, r.h - 2.0).within(r), 0.0, ink::TEXT, 1.0);
+        }
+    }
+
     pub fn draw_grid(&self, p: &mut Painter, r: Rect, g: &Grid) {
         glass(p, r, false);
         let long = g.rows.first().map_or(1, |l| l.1.len()).max(1);
-        let c = match g.kind {
-            Kind::Drums => PINK,
-            Kind::Bass => MINT,
-            Kind::Voice => VIOLET,
-            _ => SKY,
-        };
+        let c = color(g.kind);
         let (w, h) = ((r.w - NAMES) / long as f32, r.h / g.rows.len().max(1) as f32);
         let x = |i: usize| r.x + NAMES + i as f32 * w;
         for (n, (name, line)) in g.rows.iter().enumerate() {

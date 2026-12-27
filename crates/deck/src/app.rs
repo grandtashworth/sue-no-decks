@@ -120,6 +120,8 @@ pub enum Act {
     /// Taking a song apart, and the grid of a pattern.
     Apart(Apart),
     Grid,
+    /// The picture of the whole song.
+    Strip,
     /// How fast it plays: deck A, deck B or the pattern. Then one step slower or faster.
     Speed(usize),
     SpeedStep(usize, bool),
@@ -600,6 +602,7 @@ impl App {
             match p.deck {
                 2 => self.track.iter_mut().for_each(|t| t.at = 0),
                 SONG => self.bench.at = 0.0,
+                crate::apart::WHOLE => self.apart.song_at = 0.0,
                 _ => {}
             }
         }
@@ -926,6 +929,7 @@ impl App {
             Act::Speed(_)
             | Act::Nothing
             | Act::Grid
+            | Act::Strip
             | Act::Row(_)
             | Act::Ruler
             | Act::Focus(_)

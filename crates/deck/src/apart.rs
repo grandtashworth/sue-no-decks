@@ -17,6 +17,10 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Its number in the player, away from the decks and the pads.
 pub const TAPE: usize = 2000;
+/// The song the patterns came from, whole.
+pub const WHOLE: usize = 2001;
+/// How many strokes the picture of a song has.
+const STROKES: usize = 420;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Apart {
@@ -27,6 +31,8 @@ pub enum Apart {
     Stop,
     Pick(usize),
     Play,
+    /// The whole song, from where it was.
+    Song,
     /// The sound it had in the song, or other instruments.
     Real(bool),
     Another,
@@ -61,6 +67,10 @@ pub enum ApartNews {
     /// Which version of the pattern it is, and what it is for.
     Sound(u64, To, Result<Clip, Fault>),
     Remix(Result<(PathBuf, String), Fault>),
+    /// The picture of the song in this folder: how loud it is all along, and how long it takes.
+    Picture(PathBuf, Result<(Vec<f32>, f32), Fault>),
+    /// The song itself, to be played.
+    Whole(PathBuf, Result<Clip, Fault>),
 }
 
 pub struct Job {
@@ -96,6 +106,12 @@ pub struct Taken {
     pub scroll: (usize, usize),
     pub job: Option<Job>,
     pub making: bool,
+    /// What the open song looks like, and how many seconds it has.
+    pub picture: Option<(Arc<Vec<f32>>, f32)>,
+    /// Where the whole song goes on, in seconds.
+    pub song_at: f32,
+    /// It is being read, to be played.
+    pub reading: bool,
     /// Counts up with every change, so a sound made for an older one is let go.
     version: u64,
     sound: Option<(u64, Arc<Clip>)>,
@@ -138,6 +154,8 @@ impl Taken {
         self.fixed = true;
         self.shelves = vec![one("Cold Harbour", None), one("Low Tide", None), one("Rust Choir - Harbour Lights", Some("Rust Choir"))];
         self.open = self.shelves.first().cloned();
+        let wave = |i: usize| (0.35 + 0.3 * (i as f32 * 0.021).sin() + 0.35 * ((i * 7919 % 97) as f32 / 97.0)).clamp(0.05, 1.0);
+        (self.picture, self.song_at) = (Some((Arc::new((0..STROKES).map(wave).collect()), 214.0)), 41.6);
         let texts = [
             "name: DRUMS BEAT 1\nkind: drums\nbpm: 98\nplayed at: 12.2-14.6, 14.6-17.1, 17.1-19.5\nhat |x.o.x.o.x.o.x.o.|\nsnare |....X.......X..o|\nkick |X..x..X...X.....|",
             "name: DRUMS FILL 1\nkind: drums\nbpm: 98\nplayed at: 41.6-44.1\ncrash |X...............|\nsnare |....X.xx........|\nhigh-tom |........X.x.....|\ntom |...........xX...|\nlow-tom |.............xXX|\nkick |X.....X...X.....|",
@@ -196,8 +214,17 @@ impl App {
         if a.now.is_some() {
             return (
                 3,
-                if a.making {
-                    "Playing it on other instruments..".into()
+                if a.reading {
+                    "Getting the song..".into()
+                } else if a.making {
+                    if a.other { "Playing it on other instruments. It starts by itself..".into() } else { "Getting it out of the song..".into() }
+                } else if self.hears(WHOLE) {
+                    "The whole song is playing. The patterns that are heard light up. Click anywhere in the picture to go there.".into()
+                } else if self.hears(TAPE) {
+                    format!(
+                        "{} goes round until you press STOP. Pick another, or PLAY THE SONG to hear all of it.",
+                        a.now.as_ref().map_or("It", |n| &n.name)
+                    )
                 } else {
                     "PLAY it. Click squares to change it, then put it on a pad for your own song.".into()
                 },
@@ -254,7 +281,77 @@ impl App {
         (a.open, a.scroll.1) = (Some(s), 0);
         a.other = false;
         a.show(0);
-        self.player.take_if(|p| p.deck == TAPE);
+        (a.picture, a.song_at, a.reading) = (None, 0.0, false);
+        self.player.take_if(|p| p.deck == TAPE || p.deck == WHOLE);
+        if self.apart.fixed {
+            return;
+        }
+        let (post, dir) = (self.post.clone(), self.apart.open.as_ref().map(|o| o.dir.clone()).unwrap_or_default());
+        std::thread::spawn(move || {
+            let r = whole(&dir).map(|c| {
+                let step = c.frames.len().div_ceil(STROKES).max(1);
+                let all: Vec<f32> = c.frames.chunks(step).map(decks_core::fx::strong).collect();
+                let top = all.iter().copied().fold(1e-6, f32::max);
+                (all.iter().map(|v| v / top).collect(), c.seconds())
+            });
+            post(Event::Apart(ApartNews::Picture(dir, r)));
+        });
+    }
+
+    fn hears(&self, deck: usize) -> bool {
+        self.player.as_ref().is_some_and(|p| p.deck == deck)
+    }
+
+    /// Play the whole song from here, in seconds.
+    pub fn play_whole(&mut self, from: f32) {
+        self.apart.song_at = from.max(0.0);
+        let Some(dir) = self.apart.open.as_ref().map(|o| o.dir.clone()) else { return };
+        if self.recorder.is_some() {
+            return self.fault(Fault::deck("Recording. Press STOP REC first"));
+        }
+        if let Some(clip) = self.player.as_ref().filter(|p| p.deck == WHOLE).and_then(Player::clip) {
+            return self.roll_song(&clip);
+        }
+        self.player = None;
+        if !std::mem::replace(&mut self.apart.reading, true) {
+            let post = self.post.clone();
+            std::thread::spawn(move || {
+                let r = whole(&dir);
+                post(Event::Apart(ApartNews::Whole(dir, r)));
+            });
+        }
+    }
+
+    fn roll_song(&mut self, clip: &Arc<Clip>) {
+        let from = ((self.apart.song_at * RATE as f32) as usize).min(clip.frames.len().saturating_sub(RATE as usize / 10));
+        self.player = None;
+        match Player::start(WHOLE, clip, from, clip.frames.len()) {
+            Ok(p) => self.player = Some(p),
+            Err(f) => self.fault(f),
+        }
+    }
+
+    /// Where in the song it is now, in seconds, and whether that is being heard.
+    pub fn song_line(&self) -> (f32, bool) {
+        let a = &self.apart;
+        match &self.player {
+            Some(p) if p.deck == WHOLE => (p.at() as f32 / RATE as f32, true),
+            // The song's own sound of a pattern comes from the first place it was heard.
+            Some(p) if p.deck == TAPE && !a.other => {
+                let from = a.now.as_ref().and_then(|n| n.places.first()).map_or(0.0, |x| x.0);
+                (from + p.at() as f32 / RATE as f32 * a.speed(), true)
+            }
+            _ => (a.song_at, false),
+        }
+    }
+
+    /// Whether this pattern is heard at this moment.
+    pub fn heard(&self, i: usize) -> bool {
+        if self.hears(TAPE) {
+            return self.apart.picked == Some(i);
+        }
+        let (t, _) = self.song_line();
+        self.hears(WHOLE) && self.apart.patterns.get(i).is_some_and(|p| p.1.places.iter().any(|x| (x.0..x.1).contains(&t)))
     }
 
     pub fn apart_news(&mut self, n: ApartNews) {
@@ -301,6 +398,24 @@ impl App {
                         self.apart.sound = Some((v, c.into()));
                         self.sound_of_it(to);
                     }
+                }
+            }
+            ApartNews::Picture(dir, r) => {
+                if self.apart.open.as_ref().is_some_and(|o| o.dir == dir) {
+                    match r {
+                        Ok((all, long)) => self.apart.picture = Some((all.into(), long)),
+                        Err(f) => self.fault(f),
+                    }
+                }
+            }
+            ApartNews::Whole(dir, r) => {
+                // Another song was opened, or something else is wanted by now.
+                if !std::mem::take(&mut self.apart.reading) || self.apart.open.as_ref().is_none_or(|o| o.dir != dir) {
+                    return;
+                }
+                match r {
+                    Ok(c) => self.roll_song(&c.into()),
+                    Err(f) => self.fault(f),
                 }
             }
             ApartNews::Remix(r) => {
@@ -364,7 +479,7 @@ impl App {
                 }
             }
             match Player::start(TAPE, &c, 0, c.frames.len()) {
-                Ok(p) => self.player = Some(p),
+                Ok(p) => self.player = Some(p.around()),
                 Err(f) => self.fault(f),
             }
             return;
@@ -385,7 +500,7 @@ impl App {
                 let raw = mine::source(&dir)?;
                 let track = raw.tracks.iter().find(|t| t.0.to_uppercase() == part).map(|t| t.1);
                 let track = track.ok_or_else(|| Fault::deck("This has no track of its own in the song. Press OTHER INSTRUMENTS"))?;
-                let own = p.sound(&Clip::load(track)?).ok_or_else(|| Fault::deck("That place isn't in the track any more"))?;
+                let own = p.sound_in(track)?;
                 Ok(if speed == 1.0 { own } else { own.at_speed(speed, false) })
             };
             post(Event::Apart(ApartNews::Sound(v, to, make())));
@@ -504,6 +619,14 @@ impl App {
                 self.apart.stop();
                 self.say(Origin::Deck, Level::Info, "Stopped");
             }
+            Apart::Song => {
+                if self.hears(WHOLE) {
+                    self.apart.song_at = self.song_line().0;
+                    self.player = None;
+                } else if !std::mem::take(&mut self.apart.reading) {
+                    self.play_whole(self.apart.song_at);
+                }
+            }
             Apart::Pick(i) => {
                 let playing = self.player.take_if(|p| p.deck == TAPE).is_some();
                 self.apart.show(i);
@@ -518,6 +641,7 @@ impl App {
                     if self.recorder.is_some() {
                         return self.fault(Fault::deck("Recording. Press STOP REC first"));
                     }
+                    self.stop_song();
                     self.sound_of_it(To::Ear);
                 }
             }
@@ -564,12 +688,54 @@ impl App {
         }
     }
 
+    /// What the space bar does here: stop what plays, else play the pattern.
+    pub fn apart_space(&self) -> Apart {
+        if self.hears(WHOLE) || self.apart.reading { Apart::Song } else { Apart::Play }
+    }
+
+    /// Leave the song where it is, to go on from there.
+    fn stop_song(&mut self) {
+        if self.hears(WHOLE) {
+            self.apart.song_at = self.song_line().0;
+            self.player = None;
+        }
+        self.apart.reading = false;
+    }
+
     /// Which step is sounding.
     pub fn step_now(&self) -> Option<usize> {
         let p = self.apart.now.as_ref()?;
+        if self.hears(WHOLE) {
+            let (t, _) = self.song_line();
+            let own = self.apart.patterns.get(self.apart.picked?)?.1.bpm;
+            let from = p.places.iter().find(|x| (x.0..x.1).contains(&t))?.0;
+            return Some(((t - from) * own / 60.0 * p.steps as f32) as usize);
+        }
         let at = self.player.as_ref().filter(|p| p.deck == TAPE)?.at() as f32 / RATE as f32;
         Some((at * p.bpm / 60.0 * p.steps as f32) as usize)
     }
+}
+
+/// The song a folder was taken from.
+fn whole(dir: &std::path::Path) -> Result<Clip, Fault> {
+    let raw = mine::source(dir)?;
+    // The splitter leaves the song beside its parts.
+    let beside = raw.tracks.values().find_map(|t| Some(t.parent()?.join("song.wav")).filter(|s| s.is_file()));
+    if let Some(s) = beside {
+        return Clip::load(&s);
+    }
+    let mut all: Option<Clip> = None;
+    for t in raw.tracks.values() {
+        let c = Clip::load(t)?;
+        match &mut all {
+            None => all = Some(c),
+            Some(a) => {
+                a.frames.resize(a.frames.len().max(c.frames.len()), [0.0; 2]);
+                a.frames.iter_mut().zip(c.frames).for_each(|(a, c)| *a = [a[0] + c[0], a[1] + c[1]]);
+            }
+        }
+    }
+    all.ok_or_else(|| Fault::deck("The song is gone. Take it apart again"))
 }
 
 pub fn about(app: &App, a: Apart) -> String {
@@ -580,7 +746,8 @@ pub fn about(app: &App, a: Apart) -> String {
         Apart::Take => "Splits the song into its instruments, writes down what they play, and looks for beats, fills and riffs. Can take four times as long as the song.",
         Apart::Stop => "Stops the work. What is on your shelves stays.",
         Apart::Pick(_) => "Shows this pattern as a grid. Double-click plays it.",
-        Apart::Play => "Plays the pattern, or stops it.",
+        Apart::Play => "Plays the pattern round and round, until you press STOP. SPACE does the same.",
+        Apart::Song => "Plays the whole song, with everybody in it, from the line in the picture. The patterns that are heard light up in the list.",
         Apart::Real(true) => "The way it sounds in the song itself.",
         Apart::Real(false) => "Plays the same notes on instruments from your sound library.",
         Apart::Another => "Plays it on the next instruments that suit it. Each press gives others. It counts for the remix too.",
@@ -626,8 +793,66 @@ mod tests {
         a.press_step(3, 36);
         a.apart(Apart::Undo);
         assert!(!a.apart.changed());
+        (a.apart.reading, a.apart.song_at) = (true, 7.0);
+        assert_eq!((a.apart_space(), a.song_line()), (Apart::Song, (7.0, false)));
+        a.apart(Apart::Song);
+        assert!(!a.apart.reading, "pressed again, it isn't wanted any more");
         a.apart(Apart::Pick(0));
         assert_eq!(a.apart.shown().unwrap().hits.len(), 4, "the first one is as it was");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Needs a sound server, like the other one. Plays only silence.
+    #[test]
+    #[ignore]
+    fn a_long_song_is_heard_at_once_and_goes_round() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("decks-long-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("patterns")).unwrap();
+        // Six minutes of nothing, as the splitter writes it: 44100 a second, 24 bits, two channels.
+        let long = 44_100u32 * 360 * 6;
+        let mut w = b"RIFF".to_vec();
+        w.extend((36 + long).to_le_bytes());
+        w.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+        [44_100u32, 44_100 * 6].iter().for_each(|n| w.extend(n.to_le_bytes()));
+        w.extend(b"\x06\0\x18\0data");
+        w.extend(long.to_le_bytes());
+        w.resize(44 + long as usize, 0);
+        std::fs::write(dir.join("drums.wav"), w).unwrap();
+        let text = "name: DRUMS BEAT 1\nkind: drums\nbpm: 240\nplayed at: 300.0-301.0, 10.0-11.0\nkick |X...X...X...X...|\n";
+        std::fs::write(dir.join("patterns/DRUMS BEAT 1.txt"), text).unwrap();
+        let song = r#"{"title":"L","artist":"","beats":[],"parts":[]}"#;
+        std::fs::write(dir.join("SOURCE.json"), format!(r#"{{"song":{song},"tracks":{{"drums":{:?}}}}}"#, dir.join("drums.wav"))).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = App::new("/nonexistent".into(), Arc::new(move |e| drop(tx.send(e))));
+        let wait = |a: &mut App, on: usize| {
+            let from = Instant::now();
+            while !a.hears(on) && from.elapsed() < Duration::from_secs(20) {
+                if let Ok(e) = rx.recv_timeout(Duration::from_millis(20)) {
+                    a.hear(e);
+                }
+            }
+            from.elapsed().as_secs_f32()
+        };
+        a.open_song(Shelved { title: "L".into(), dir: dir.clone(), other: None });
+        a.apart(Apart::Play);
+        let took = wait(&mut a, TAPE);
+        assert!(took < 1.0, "a pattern of one second took {took} s to start");
+        std::thread::sleep(Duration::from_millis(1700));
+        a.tick();
+        assert!(a.hears(TAPE) && a.heard(0), "it goes round");
+        assert!((300.0..301.1).contains(&a.song_line().0), "{:?}", a.song_line());
+        // Then the song, from a place in the picture where the same beat is.
+        a.play_whole(10.2);
+        println!("a pattern: {took:.2} s. The song: {:.2} s", wait(&mut a, WHOLE));
+        std::thread::sleep(Duration::from_millis(400));
+        let (t, heard) = a.song_line();
+        assert!(heard && (10.2..11.0).contains(&t) && a.heard(0), "{t}");
+        assert!(a.step_now().is_some_and(|s| s < 16));
+        assert!(a.apart.picture.is_some());
+        assert_eq!(a.apart_space(), Apart::Song);
+        a.apart(Apart::Song);
+        assert!(a.player.is_none() && a.apart.song_at > 10.2, "it goes on from here next time");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

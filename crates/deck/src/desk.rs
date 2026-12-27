@@ -80,6 +80,7 @@ pub enum Look {
     },
     Row(Box<crate::bench_desk::Row>),
     Grid(Box<crate::apart_desk::Grid>),
+    Strip(Box<crate::apart_desk::Strip>),
     Slide {
         name: &'static str,
         value: String,
@@ -327,14 +328,17 @@ impl Desk {
                 ]
             }
             Page::Apart => {
-                let songs = all.left(w * 0.30);
-                let found = all.left(w * 0.24);
+                let mut left = all.left(w * 0.54);
+                let song = left.bottom(h * 0.215);
+                let songs = left.left(w * 0.30);
+                let found = left;
                 let remix = all.bottom(h * 0.215);
                 vec![
                     (songs, "1  PICK A SONG"),
                     (found, "2  PICK A PATTERN"),
                     (all, "3  HEAR IT, CHANGE IT, USE IT"),
                     (remix, "OR REMIX THE WHOLE SONG"),
+                    (song, "THE WHOLE SONG"),
                 ]
             }
             Page::Voice => {
@@ -512,7 +516,7 @@ impl Desk {
                 Self::deck(app, 0, at(1), &a, 5, out);
                 Self::score(app, at(2), out);
             }
-            Page::Apart => self.apart(app, fonts, [at(0), at(1), at(2), at(3)], out),
+            Page::Apart => self.apart(app, fonts, [at(0), at(1), at(2), at(3), at(4)], out),
             Page::Voice => {
                 let a = [
                     on(0, "REC MIC", Op::Rec),
@@ -1234,6 +1238,7 @@ impl Desk {
             Look::Lane { name, quiet, level } => self.draw_lane(p, r, name, *quiet, *level),
             Look::Row(w) => self.draw_row(app, p, r, w),
             Look::Grid(g) => self.draw_grid(p, r, g),
+            Look::Strip(s) => self.draw_strip(p, r, s),
             Look::Ruler { span, head, text, parts } => self.draw_ruler(p, r, *span, *head, text, parts),
             Look::Seek { title, time, at } => {
                 glass(p, r, false);

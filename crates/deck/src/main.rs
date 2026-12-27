@@ -391,6 +391,12 @@ impl Shell {
                     self.app.act(Act::FileOpen);
                 }
             }
+            Act::Strip => {
+                let t = ((self.mouse.0 - w.at.x) / w.at.w).clamp(0.0, 1.0);
+                if let Some((_, long)) = self.app.apart.picture {
+                    self.app.play_whole(t * long);
+                }
+            }
             Act::Grid => {
                 if let Some((step, pitch)) = self.app.apart.shown().and_then(|p| apart_desk::cell(p, w.at, self.mouse)) {
                     self.app.press_step(step, pitch);
@@ -604,6 +610,14 @@ impl Shell {
         };
         let Some(f) = self.app.focus else {
             let d = self.app.active;
+            if self.app.page == pages::Page::Apart {
+                match key {
+                    Key::Named(NamedKey::Space) => self.app.act(Act::Apart(self.app.apart_space())),
+                    _ if letter == "z" => self.app.act(Act::Apart(Apart::Undo)),
+                    _ => {}
+                }
+                return;
+            }
             if d == 4 {
                 let step = self.app.walk.step;
                 match key {

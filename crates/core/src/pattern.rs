@@ -457,8 +457,20 @@ impl Pattern {
 
     /// The real sound of it, out of the track it was heard on.
     pub fn sound(&self, track: &Clip) -> Option<Clip> {
+        self.cut(track, 0.0)
+    }
+
+    /// The same from a file, without reading all of it.
+    pub fn sound_in(&self, track: &Path) -> Result<Clip, Fault> {
+        let gone = || Fault::deck("That place isn't in the track any more");
+        let (from, to) = *self.places.first().ok_or_else(gone)?;
+        self.cut(&Clip::part(track, from, to)?, from.max(0.0)).ok_or_else(gone)
+    }
+
+    /// `track` begins at `start`.
+    fn cut(&self, track: &Clip, start: f32) -> Option<Clip> {
         let (from, to) = *self.places.first()?;
-        let at = |t: f32| (t.max(0.0) * RATE as f32) as usize;
+        let at = |t: f32| ((t - start).max(0.0) * RATE as f32) as usize;
         let end = at(to).min(track.frames.len());
         if at(from) + RATE as usize / 20 > end {
             return None;

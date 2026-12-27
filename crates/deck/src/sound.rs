@@ -18,6 +18,8 @@ pub struct Player {
     lost: Arc<AtomicBool>,
     /// What is playing, and where it ends. It can be changed as it plays.
     tape: Arc<Mutex<(Arc<Clip>, usize)>>,
+    /// Round and round, until it is stopped.
+    round: Arc<AtomicBool>,
     /// The sound card runs at the desk's own rate.
     direct: bool,
     /// The version before this one. Letting go of a whole song takes long enough to be heard, so it
@@ -53,6 +55,8 @@ impl Player {
             (Arc::new(Clip { frames }), 0, n)
         };
         let (pos, lost) = (Arc::new(AtomicUsize::new(from)), Arc::new(AtomicBool::new(false)));
+        let round = Arc::new(AtomicBool::new(false));
+        let again = round.clone();
         let tape = Arc::new(Mutex::new((part, last)));
         let (p, l, t) = (pos.clone(), lost.clone(), tape.clone());
         let mut now = (Arc::new(Clip::default()), 0);
@@ -67,6 +71,9 @@ impl Player {
                 }
                 let (part, last) = &now;
                 for o in out.chunks_mut(ch) {
+                    if first + i >= *last && again.load(Relaxed) {
+                        i = 0;
+                    }
                     let f = part.frames[..*last].get(first + i).copied().unwrap_or_default();
                     o.fill(0.0);
                     if ch == 1 {
@@ -83,7 +90,13 @@ impl Player {
         );
         let stream = stream.map_err(|e| bad(&e))?;
         stream.play().map_err(|e| bad(&e))?;
-        Ok(Player { deck, end, pos, lost, tape, direct: rate == RATE, old: None, seen: (from, Instant::now()), _stream: stream })
+        Ok(Player { deck, end, pos, lost, tape, round, direct: rate == RATE, old: None, seen: (from, Instant::now()), _stream: stream })
+    }
+
+    /// The same, but over and over from where it began.
+    pub fn around(self) -> Player {
+        self.round.store(true, Relaxed);
+        self
     }
 
     /// Go on in the same place in another version of the sound. False if it has to be started again.
@@ -108,17 +121,25 @@ impl Player {
         !self.done() && self.seen.1.elapsed() > Duration::from_millis(400)
     }
 
+    /// What is playing, if it can be used again as it is.
+    pub fn clip(&self) -> Option<Arc<Clip>> {
+        self.tape.lock().ok().filter(|_| self.direct).map(|t| t.0.clone())
+    }
+
     /// Start again from where it stopped.
     pub fn again(&self) -> Result<Player, Fault> {
         let clip = if self.direct { self.tape.lock().map(|t| t.0.clone()).ok() } else { None };
-        Player::start(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, self.at(), self.end)
+        let round = self.round.load(Relaxed);
+        let from = if round { 0 } else { self.at() };
+        let p = Player::start(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, self.end)?;
+        Ok(if round { p.around() } else { p })
     }
 
     pub fn at(&self) -> usize {
         self.pos.load(Relaxed).min(self.end)
     }
     pub fn done(&self) -> bool {
-        self.at() >= self.end || self.lost.load(Relaxed)
+        self.at() >= self.end && !self.round.load(Relaxed) || self.lost.load(Relaxed)
     }
 }
 
@@ -331,6 +352,16 @@ mod tests {
         assert!(p.at() > 0 && !p.done());
         std::thread::sleep(Duration::from_millis(900));
         assert!(p.done());
+
+        // Round and round: it comes back to the beginning and doesn't end.
+        let p = Player::start(0, &Arc::new(quiet.clone()), 0, quiet.frames.len()).unwrap().around();
+        let mut seen = vec![];
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(50));
+            seen.push(p.at());
+        }
+        assert!(!p.done() && seen.windows(2).filter(|w| w[1] < w[0]).count() >= 2, "{seen:?}");
+        drop(p);
 
         // A longer version put in while it plays goes on from the same place, to its own end.
         let mut p = Player::start(0, &Arc::new(quiet.clone()), 0, quiet.frames.len()).unwrap();

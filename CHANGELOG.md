@@ -4,6 +4,26 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-27
+
+PLAY on TAKE APART took up to 20 seconds, played two bars and stopped. Now it starts at once and you can see where you are.
+
+### Added
+
+- THE WHOLE SONG, on TAKE APART: a picture of the song with marks where the picked pattern is played. PLAY THE SONG plays it, a click in the picture goes there, and the patterns that are heard light up in the list.
+- SPACE plays and stops on TAKE APART.
+
+### Changed
+
+- A pattern goes round until you press STOP.
+- The top line says when a sound is being fetched, and what is playing.
+
+### Fixed
+
+- PLAY converted the whole track to play two bars of it. Now only that place is read: a sixth of a second instead of 12 or more.
+- Any sound at 44100 Hz loads about seven times as fast.
+- A song picked with MY OWN FILE goes on the shelf for other people's songs when the file itself says it is by somebody else.
+
 ## [0.14.0] - 2026-12-27
 
 The right instruments still sounded like a demo keyboard. Now they go through what instruments go through, and held notes are held.

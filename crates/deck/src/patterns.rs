@@ -36,6 +36,8 @@ pub fn open(from: &Path, mine: bool, stop: &AtomicBool, say: impl Fn(&str, f32))
     let known = music::whose(&all, &place, &full);
     let title = known.map_or_else(|| from.file_stem().unwrap_or_default().to_string_lossy().into_owned(), |t| format!("{} - {}", t.artist, t.title));
     let other = (!mine && !known.is_some_and(|t| place.is_mine(&t.artist))).then(|| known.map_or("somebody".into(), |t| t.artist.clone()));
+    // A bought song can be picked as a file of one's own too. The file itself says by whom it is.
+    let other = other.or_else(|| Clip::artist(from).filter(|a| !place.mine.is_empty() && !place.is_mine(a)));
     let (tx, rx) = mpsc::channel();
     let order = ear::Order { clip: Clip::load(from)?, title, parts: split(), split: true };
     let _work = ear::start(order, move |s| {

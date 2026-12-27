@@ -102,6 +102,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Tape(_) => here(
             "KEEP PITCH: only the speed changes. LIKE A TAPE: slower is also lower and faster is higher, as on a tape or a record. Press to change.",
         ),
+        Act::Strip => here("The whole song. The marks are where the picked pattern was heard. Click anywhere to play the song from there."),
         Act::Grid => here(
             "Each square is a step, each row a drum or a note. Click one for a note, again for louder, softer, and gone. The bright line is where it is playing.",
         ),
