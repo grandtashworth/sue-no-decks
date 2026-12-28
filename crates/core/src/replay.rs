@@ -480,6 +480,28 @@ pub fn remix(
     )
 }
 
+/// Some of the parts of a song on other instruments, for a song that goes on playing meanwhile. They
+/// come back as one sound, as loud as these parts are in the song, with who plays what and whom to thank.
+pub fn chair(
+    song: &Song,
+    stems: &BTreeMap<String, PathBuf>,
+    parts: &[usize],
+    root: &Path,
+    music: &str,
+    how: (&str, &str),
+    turn: usize,
+) -> Result<(Clip, Vec<String>, Vec<String>), Fault> {
+    let few = Song { parts: parts.iter().filter_map(|i| song.parts.get(*i).cloned()).collect(), ..song.clone() };
+    let stems = stems.iter().filter(|s| few.parts.iter().any(|p| p.name.eq_ignore_ascii_case(s.0))).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let r = perform(&Sheet { style: how.0.into(), effects: how.1.into(), ..sheet(&few, stems, music, turn) }, lines(&few), root, true, |_| {})?;
+    if r.tracks.is_empty() {
+        let why = r.players.iter().find_map(|p| p.with.as_ref().err()).copied().unwrap_or("it has no notes");
+        return Err(Fault::deck(format!("Nobody here can play that: {why}")));
+    }
+    let who = r.players.iter().filter_map(|p| Some(format!("{}: {}", p.name, p.with.as_ref().ok()?.split('/').nth(1)?))).collect();
+    Ok((mix(r.tracks.iter().map(|t| &t.1)), who, r.credits))
+}
+
 pub(crate) fn voice(name: &str) -> bool {
     ["voc", "voice", "choir", "shout"].iter().any(|k| name.to_lowercase().contains(k))
 }

@@ -7,6 +7,7 @@ use decks_core::{
     live::{self, Levels, Live},
     pedals::Rig,
     song,
+    tracks::Mix,
 };
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -113,11 +114,59 @@ impl Pipe {
     }
 }
 
-type Tape = Arc<Mutex<(Arc<Clip>, usize)>>;
+/// What can be played: a sound, or tracks that are added up as they are heard.
+#[derive(Clone)]
+pub enum Sound {
+    Clip(Arc<Clip>),
+    Mix(Arc<Mix>),
+}
+
+impl Sound {
+    fn len(&self) -> usize {
+        match self {
+            Sound::Clip(c) => c.frames.len(),
+            Sound::Mix(m) => m.end,
+        }
+    }
+
+    fn frame(&self, i: usize) -> Frame {
+        match self {
+            Sound::Clip(c) => c.frames.get(i).copied().unwrap_or_default(),
+            Sound::Mix(m) => m.frame(i),
+        }
+    }
+
+    fn same(&self, o: &Sound) -> bool {
+        match (self, o) {
+            (Sound::Clip(a), Sound::Clip(b)) => Arc::ptr_eq(a, b),
+            (Sound::Mix(a), Sound::Mix(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    fn stretch(&self, from: usize, to: usize) -> Vec<Frame> {
+        match self {
+            Sound::Clip(c) => c.frames[from.min(c.frames.len())..to.min(c.frames.len())].to_vec(),
+            Sound::Mix(m) => m.stretch(from, to),
+        }
+    }
+
+    /// Enough of it to measure how loud it is.
+    fn some(&self, near: usize) -> Vec<Frame> {
+        match self {
+            Sound::Clip(c) => live::some(&c.frames, 5.0),
+            Sound::Mix(m) => m.stretch(near, near + RATE as usize * 5),
+        }
+    }
+}
+
+type Tape = Arc<Mutex<(Sound, usize)>>;
 
 /// What the sound card's own thread does. It never waits and never lets go of a sound.
 struct Head {
-    now: (Arc<Clip>, usize),
+    now: (Sound, usize),
+    /// Tracks as they were before a change, and how many more frames of them are heard.
+    was: Option<(Sound, usize)>,
     tape: Tape,
     round: Arc<AtomicBool>,
     pipe: Arc<Pipe>,
@@ -140,9 +189,13 @@ impl Head {
     fn fill(&mut self, out: &mut [f32]) {
         // If it is being changed this moment, the old one does once more.
         if let Ok(t) = self.tape.try_lock() {
+            if let (Sound::Mix(_), Sound::Mix(_), false) = (&self.now.0, &t.0, self.now.0.same(&t.0)) {
+                self.was = Some((self.now.0.clone(), FADE));
+            }
             self.now.clone_from(&t);
         }
         let (part, last) = &self.now;
+        let before = &mut self.was;
         let (w, first, round) = (&self.pipe, self.first, self.round.load(Relaxed));
         let many = out.len() / self.ch;
         // The first time it often takes far more than ever after.
@@ -155,12 +208,22 @@ impl Head {
             let at = if round { at % long } else { at.min(long) };
             w.start.store(first + at + 1, Release);
         }
-        let bare = |i: &mut usize| {
+        let mut bare = |i: &mut usize| {
             if first + *i >= *last && round {
                 *i = 0;
             }
             *i += 1;
-            part.frames[..*last].get(first + *i - 1).copied().unwrap_or_default()
+            let k = first + *i - 1;
+            let f = if k < *last { part.frame(k) } else { Frame::default() };
+            // One moment of both, so that a track that is switched off doesn't click.
+            match before {
+                Some((b, n)) if *n > 0 => {
+                    *n -= 1;
+                    let (b, t) = (if k < *last { b.frame(k) } else { Frame::default() }, *n as f32 / FADE as f32);
+                    std::array::from_fn(|c| f[c] * (1.0 - t) + b[c] * t)
+                }
+                _ => f,
+            }
         };
         // From one to the other, once there is enough in the pipe that it won't run dry at once.
         let mut mix = None;
@@ -207,12 +270,12 @@ fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
     let (mut want, (mut clip, mut last)) = (now(), sound());
     let mut parts = want.parts.clone();
     // What goes through the pedals.
-    let main = |parts: &Option<[Arc<Clip>; 2]>, all: &Arc<Clip>| parts.as_ref().map_or(all.clone(), |p| p[0].clone());
+    let main = |parts: &Option<[Arc<Clip>; 2]>, all: &Sound| parts.as_ref().map_or(all.clone(), |p| Sound::Clip(p[0].clone()));
     let mut it = main(&parts, &clip);
     // A short look is enough to begin with. A better one is taken while it plays.
     let near = pipe.start.load(Acquire).saturating_sub(1).max(first);
-    let from = near.min(it.frames.len());
-    let some = live::some(&it.frames[from..(from + RATE as usize * 20).min(it.frames.len())], 1.5);
+    let from = near.min(it.len());
+    let some = live::some(&it.stretch(from, from + RATE as usize * if matches!(it, Sound::Mix(_)) { 2 } else { 20 }), 1.5);
     let mut live = Live::new(&Levels::of(some, &want.rig, want.gap), &want.rig, want.gap);
     let mut set = want.clone();
     let (send, news) = std::sync::mpsc::channel::<Levels>();
@@ -238,7 +301,7 @@ fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
         }
         want = now();
         let new = sound();
-        if !Arc::ptr_eq(&new.0, &clip) || new.1 != last {
+        if !new.0.same(&clip) || new.1 != last {
             (clip, last) = new;
             look = true;
         }
@@ -248,7 +311,7 @@ fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
             parts = want.parts.clone();
         }
         let other = main(&parts, &clip);
-        look |= !Arc::ptr_eq(&other, &it);
+        look |= !other.same(&it);
         it = other;
         if (set.rig != want.rig || set.gap != want.gap) && want.on && live.settled() {
             live.set(&want.rig, want.gap);
@@ -260,9 +323,9 @@ fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
         }
         if look && !looking {
             (look, looking) = (false, true);
-            let (send, it, rig, gap) = (send.clone(), it.clone(), set.rig.clone(), set.gap);
+            let (send, it, rig, gap, near) = (send.clone(), it.clone(), set.rig.clone(), set.gap, at);
             std::thread::spawn(move || {
-                let _ = send.send(Levels::of(live::some(&it.frames, 5.0), &rig, gap));
+                let _ = send.send(Levels::of(it.some(near), &rig, gap));
             });
         }
         for i in 0..PIECE {
@@ -271,8 +334,9 @@ fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
             }
             places[i] = at;
             let here = at < last;
-            let get = |c: &Clip| c.frames.get(at).copied().filter(|_| here).unwrap_or_default();
-            (wet[i], dry[i]) = (get(&it), get(&clip));
+            let get = |c: &Sound| if here { c.frame(at) } else { Frame::default() };
+            dry[i] = get(&clip);
+            wet[i] = if it.same(&clip) { dry[i] } else { get(&it) };
             at += usize::from(here);
         }
         live.run(&mut wet);
@@ -299,7 +363,7 @@ pub struct Player {
     direct: bool,
     /// The version before this one. Letting go of a whole song takes long enough to be heard, so it
     /// must never be the sound card's thread that does it.
-    old: Option<Arc<Clip>>,
+    old: Option<Sound>,
     /// Where it was when last looked at, and since when.
     seen: (usize, Instant),
     /// Where and when it began.
@@ -312,6 +376,15 @@ pub struct Player {
 
 impl Player {
     pub fn start(deck: usize, clip: &Arc<Clip>, from: usize, end: usize) -> Result<Player, Fault> {
+        Player::begin(deck, &Sound::Clip(clip.clone()), from, end)
+    }
+
+    /// The same for tracks.
+    pub fn mix(deck: usize, mix: &Arc<Mix>, from: usize, end: usize) -> Result<Player, Fault> {
+        Player::begin(deck, &Sound::Mix(mix.clone()), from, end)
+    }
+
+    fn begin(deck: usize, clip: &Sound, from: usize, end: usize) -> Result<Player, Fault> {
         let device = cpal::default_host().default_output_device().ok_or_else(|| Fault::deck("No speakers or headphones found"))?;
         let bad = |e: &dyn std::fmt::Display| Fault::deck(format!("Can't play: {e}"));
         let config = device.default_output_config().map_err(|e| bad(&e))?;
@@ -328,11 +401,11 @@ impl Player {
         let (rate, ch) = (config.sample_rate().0, usize::from(config.channels()));
         // At the desk's own rate nothing is copied, so playing starts at once from anywhere.
         let (part, first, last) = if rate == RATE {
-            (clip.clone(), from, end.min(clip.frames.len()))
+            (clip.clone(), from, end.min(clip.len()))
         } else {
-            let frames = decks_core::audio::resample(&clip.slice(from..end).frames, f64::from(RATE) / f64::from(rate));
+            let frames = decks_core::audio::resample(&clip.stretch(from, end), f64::from(RATE) / f64::from(rate));
             let n = frames.len();
-            (Arc::new(Clip { frames }), 0, n)
+            (Sound::Clip(Arc::new(Clip { frames })), 0, n)
         };
         let (pos, lost) = (Arc::new(AtomicUsize::new(from)), Arc::new(AtomicBool::new(false)));
         let round = Arc::new(AtomicBool::new(false));
@@ -340,7 +413,8 @@ impl Player {
         let pipe = Pipe::new();
         let stream = {
             let mut head = Head {
-                now: (Arc::new(Clip::default()), 0),
+                now: (Sound::Clip(Arc::default()), 0),
+                was: None,
                 tape: tape.clone(),
                 round: round.clone(),
                 pipe: pipe.clone(),
@@ -415,10 +489,19 @@ impl Player {
 
     /// Go on in the same place in another version of the sound. False if it has to be started again.
     pub fn swap(&mut self, clip: &Arc<Clip>) -> bool {
+        self.change(Sound::Clip(clip.clone()), clip.frames.len())
+    }
+
+    /// The same for tracks, up to `end`.
+    pub fn remix(&mut self, mix: &Arc<Mix>, end: usize) -> bool {
+        self.change(Sound::Mix(mix.clone()), end.min(mix.end))
+    }
+
+    fn change(&mut self, to: Sound, end: usize) -> bool {
         let Ok(mut t) = self.tape.lock() else { return false };
         if self.direct {
-            self.end = clip.frames.len();
-            let was = std::mem::replace(&mut *t, (clip.clone(), self.end));
+            self.end = end;
+            let was = std::mem::replace(&mut *t, (to, end));
             drop(t);
             self.old = Some(was.0);
         }
@@ -437,17 +520,12 @@ impl Player {
         !self.done() && self.seen.1.elapsed() > Duration::from_millis(long)
     }
 
-    /// What is playing, if it can be used again as it is.
-    pub fn clip(&self) -> Option<Arc<Clip>> {
-        self.tape.lock().ok().filter(|_| self.direct).map(|t| t.0.clone())
-    }
-
     /// Start again from where it stopped.
     pub fn again(&self) -> Result<Player, Fault> {
         let clip = if self.direct { self.tape.lock().map(|t| t.0.clone()).ok() } else { None };
         let round = self.round.load(Relaxed);
-        let from = if round { 0 } else { self.at() };
-        let p = Player::start(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, self.end)?;
+        let from = if round { self.first } else { self.at() };
+        let p = Player::begin(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, self.end)?;
         let mut p = if round { p.around() } else { p };
         if let Some(t) = self.board() {
             p.through(t);
@@ -635,9 +713,10 @@ mod tests {
         let end = clip.frames.len();
         for held in [false, true] {
             let (tape, pipe, round, pos) =
-                (Arc::new(Mutex::new((clip.clone(), end))), Pipe::new(), Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+                (Arc::new(Mutex::new((Sound::Clip(clip.clone()), end))), Pipe::new(), Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
             let mut head = Head {
-                now: (Arc::new(Clip::default()), 0),
+                now: (Sound::Clip(Arc::default()), 0),
+                was: None,
                 tape: tape.clone(),
                 round: round.clone(),
                 pipe: pipe.clone(),

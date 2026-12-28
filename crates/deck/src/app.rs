@@ -47,6 +47,9 @@ pub enum Event {
     /// New sounds for pads, and the speed of the song they came from.
     Pads(Result<(Option<f32>, Vec<New>), Fault>),
     Apart(ApartNews),
+    Tracks(crate::tracks::TracksNews),
+    /// Sounds to put on the tracks.
+    Clips(Vec<PathBuf>),
     Stomp(StompNews),
     /// A version of a player was read, to be heard from here.
     Cast(PathBuf, usize, Result<Clip, Fault>),
@@ -54,10 +57,15 @@ pub enum Event {
     Fault(Fault),
 }
 
+/// The version the voice rack made, the sound before, and where in it.
+type Treated = (u64, Arc<Clip>, std::ops::Range<usize>);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
     /// A song to take apart.
     Apart,
+    /// Sounds for the tracks, many at once.
+    Clips,
     Audio(usize),
     Folder,
     /// Where Claude works.
@@ -133,6 +141,10 @@ pub enum Act {
     Make(Make),
     /// Taking a song apart, and the grid of a pattern.
     Apart(Apart),
+    /// The song on tracks.
+    Tracks(crate::tracks::Tk),
+    /// Whatever is heard stops, wherever it came from.
+    Hush,
     /// Pedals, and the stage.
     Stomp(Stomp),
     Stage,
@@ -349,6 +361,9 @@ pub struct App {
     pub focus: Option<Field>,
     pub bench: Bench,
     pub apart: Taken,
+    pub tracks: crate::tracks::Tracks,
+    /// What the voice rack worked on last, on each deck: the version it made, the sound before, and where.
+    treated: [Option<Treated>; 2],
     pub stomps: Stomps,
     pub casting: Casting,
     pub talking: crate::talk::Talking,
@@ -470,6 +485,8 @@ impl App {
             talking: Default::default(),
             steps: STAGES.map(|s| s.1[0]),
             apart: Taken::default(),
+            tracks: Default::default(),
+            treated: Default::default(),
             decks: Default::default(),
             active: 0,
             voice: Voice::default(),
@@ -645,6 +662,7 @@ impl App {
             }
         }
         self.save();
+        self.save_table();
         if let Some(s) = self.socket.take() {
             let _ = std::fs::remove_file(s);
         }
@@ -657,7 +675,14 @@ impl App {
             if let Some(k) = self.decks.get_mut(p.deck) {
                 // Back to where it can be heard again.
                 let cut = k.selection();
-                k.at = if !cut.is_empty() && p.end == cut.end { cut.start } else { 0 };
+                // On the mix the line stays at the end: that is where the next piece goes.
+                k.at = if !cut.is_empty() && p.end == cut.end {
+                    cut.start
+                } else if p.deck == 1 {
+                    p.end
+                } else {
+                    0
+                };
             }
             match p.deck {
                 2 => self.track.iter_mut().for_each(|t| t.at = 0),
@@ -691,6 +716,7 @@ impl App {
             self.fault(Fault::deck("The microphone stopped by itself"));
         }
         self.make_speed();
+        self.tick_table();
         if self.changed.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
             self.save();
         }
@@ -714,7 +740,7 @@ impl App {
         }
         let wait = if self.moving() {
             crate::FRAME
-        } else if self.changed.is_some() {
+        } else if self.changed.is_some() || self.tracks.unsaved() {
             Duration::from_secs(1)
         } else if self.ear.is_some() {
             Duration::from_secs(2)
@@ -724,6 +750,25 @@ impl App {
             Duration::from_secs(10)
         };
         shown.filter(|s| *s > Duration::ZERO).map_or(wait, |s| wait.min(s))
+    }
+
+    pub fn sounding(&self) -> bool {
+        self.player.is_some() || self.bench.finger.is_some()
+    }
+
+    /// Stop what is heard, and go on from there next time.
+    fn hush(&mut self) {
+        self.bench.finger = None;
+        self.table_stays();
+        let Some(at) = self.player.as_ref().map(|p| (p.deck, p.at())) else { return };
+        match at.0 {
+            d @ (0 | 1) => self.decks[d].at = at.1,
+            2 => self.track.iter_mut().for_each(|t| t.at = at.1),
+            SONG => self.bench.at = self.beat(),
+            crate::apart::WHOLE => self.apart.song_at = self.song_line().0,
+            _ => {}
+        }
+        self.player = None;
     }
 
     /// Something is heard or recorded, so the picture has to keep up.
@@ -785,6 +830,8 @@ impl App {
             }
             Act::Make(m) => self.make(m),
             Act::Apart(a) => self.apart(a),
+            Act::Tracks(a) => self.table(a),
+            Act::Hush => self.hush(),
             Act::Stomp(a) => self.stomp(a),
             Act::SpeedStep(d, up) => {
                 let now = (self.speed(d) * 100.0).round();
@@ -812,6 +859,7 @@ impl App {
                     self.begin();
                 }
             }
+            Act::SignIn if self.wire == Wire::On => self.say(Origin::Deck, Level::Good, "You are signed in to Suno"),
             Act::SignIn => {
                 let Some(jobs) = self.jobs.clone() else { return };
                 self.wire = Wire::Waiting;
@@ -840,11 +888,17 @@ impl App {
                     self.tags.retain(|t| words::split(t).2 != word);
                 } else {
                     self.tags.push(word.into());
+                    if word == "no vocals" {
+                        self.sing = Sing::Nobody;
+                    }
                 }
                 self.edited();
             }
             Act::Deck(d, op) => {
-                self.active = d;
+                // What goes into the mix comes from the other one, and work goes on there.
+                if !matches!(op, Op::Splice | Op::Lay) || self.page == Page::Whole {
+                    self.active = d;
+                }
                 if let Err(f) = self.operate(d, op) {
                     self.fault(f);
                 }
@@ -1013,7 +1067,8 @@ impl App {
 
     /// The deck last worked on, or A while the song player has the keys.
     pub fn on(&self) -> usize {
-        if self.active < 2 { self.active } else { 0 }
+        // Only deck A is on that page.
+        if self.active < 2 && self.page != Page::Notes { self.active } else { 0 }
     }
 
     pub fn file(&self) -> Option<&File> {
@@ -1143,6 +1198,12 @@ impl App {
             self.player = None;
             if next.1 {
                 self.play_song();
+            } else {
+                self.say(
+                    Origin::Deck,
+                    Level::Info,
+                    "That one isn't on this computer, so it stopped. OPEN ON SUNO plays it free, DOWNLOAD brings it here",
+                );
             }
         }
     }
@@ -1249,7 +1310,7 @@ impl App {
         }
         let tool = self.tool.and_then(|i| self.tools.get(i)).cloned().ok_or_else(|| Fault::deck("Pick something on the Suno board first"))?;
         if !tool.read_only && !self.armed {
-            return Err(Fault::deck(format!("Safety is on. {} changes or may cost something: a person has to press ARM first", tool.name)));
+            return Err(Fault::deck(format!("Safety is on. {} changes or may cost something: a person has to unlock it first", tool.name)));
         }
         for (i, name) in ["@file-a", "@file-b"].iter().enumerate() {
             if self.patch.text.contains(name) && self.decks[i].path.is_none() && !self.decks[i].clip.is_empty() {
@@ -1284,6 +1345,7 @@ impl App {
         if let Pick::Save(d) = what {
             let name = match self.decks.get(d) {
                 Some(k) => k.name.clone(),
+                None if d == crate::apart::WHOLE && self.tracks.table.song.is_some() => format!("{} my version", self.tracks.table.title),
                 None if self.title.text.trim().is_empty() => "my song".into(),
                 None => self.title.text.trim().into(),
             };
@@ -1298,6 +1360,10 @@ impl App {
             let folder = matches!(what, Pick::Folder | Pick::Talk);
             let save = matches!(what, Pick::Save(_));
             let mut z = Command::new("zenity");
+            let many = what == Pick::Clips;
+            if many {
+                z.args(["--multiple", "--separator=\n"]);
+            }
             z.args(["--file-selection", "--title=Sue-No-Decks"]).arg(format!("--filename={}", from.display()));
             if save {
                 z.args(["--save", "--confirm-overwrite", "--title=Save as .wav, .mp3 or .flac"]);
@@ -1315,10 +1381,19 @@ impl App {
                 "--getopenfilename"
             })
             .arg(&from);
+            if many {
+                k.args(["--multiple", "--separate-output"]);
+            }
             let out = z.output().or_else(|_| k.output());
             match out {
                 Ok(o) => {
                     let path = String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string();
+                    if many {
+                        let all: Vec<PathBuf> = path.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+                        return if o.status.success() && !all.is_empty() {
+                            post(Event::Clips(all))
+                        };
+                    }
                     post(Event::Picked(what, (o.status.success() && !path.is_empty()).then(|| path.into())));
                 }
                 Err(_) => post(Event::Fault(Fault::deck("No file window here: install zenity, or drop the file on the deck"))),
@@ -1336,15 +1411,23 @@ impl App {
         }
         let (clip, version) = match self.decks.get(d) {
             Some(k) => (k.clip.clone(), k.version),
+            None if d == crate::apart::WHOLE => (Arc::default(), 0),
             None => (self.mix(), 0),
         };
         // A song the desk played itself, with other people's sounds.
-        let song = (d == SONG).then(|| self.bench.song.clone());
+        let mut thanks = if d == SONG { self.bench.song.credits() } else { vec![] };
+        let tracks = (d == crate::apart::WHOLE).then(|| self.tracks.mix());
+        if tracks.is_some() {
+            thanks = self.tracks.table.thanks();
+            if let Some(o) = self.apart.open.as_ref().filter(|o| Some(&o.dir) == self.tracks.table.song.as_ref()).and_then(|o| o.other.clone()) {
+                self.say(Origin::Deck, Level::Warn, format!("The song is by {o}. For yourself only: don't publish it or send it to Suno"));
+            }
+        }
         let post = self.post.clone();
         self.deck_says(format!("Saving {}", path.display()));
         std::thread::spawn(move || {
+            let clip = tracks.map_or(clip, |t| Arc::new(t.render()));
             let done = if matches!(end.as_str(), "mp3" | "flac") { convert(&clip, &path) } else { clip.save(&path) };
-            let thanks = song.map_or(vec![], |s| s.credits());
             if done.is_ok() && !thanks.is_empty() {
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 let to = files::free(path.parent().unwrap_or(Path::new("/")), &stem, " credits.txt");
@@ -1422,7 +1505,11 @@ impl App {
         let playing = self.player.as_ref().is_some_and(|p| p.deck == d);
         // Marking and keeping go on while the tape runs. Everything else stops it where it is.
         let goes_on = matches!(op, Op::In | Op::Out | Op::Keep | Op::ToPad | Op::All | Op::Save) && self.recorder.is_none();
+        // Another deck or song isn't meant, unless this one is to be heard or recorded now.
+        let stops = playing && op != Op::Load || matches!(op, Op::Play | Op::PlayCut | Op::Rec);
+        let on = playing && matches!(op, Op::FadeIn | Op::FadeOut | Op::Level | Op::Reverse | Op::Undo);
         if !goes_on
+            && stops
             && let Some(p) = self.player.take()
             && let Some(k) = self.decks.get_mut(p.deck)
         {
@@ -1442,7 +1529,7 @@ impl App {
             return Err(Fault::deck(format!("Deck {} is empty", ["A", "B"][d])));
         }
         if sel.is_empty() && matches!(op, Op::Trim | Op::Cut | Op::Keep | Op::ToPad | Op::PlayCut) {
-            return Err(Fault::deck("Mark a cut first: drag across the wave, or press CUT IN and CUT OUT as it plays"));
+            return Err(Fault::deck("Mark a cut first: drag across the wave, or press CUT STARTS and CUT ENDS as it plays"));
         }
         let mut clip = |f: &dyn Fn(&mut Clip)| {
             let mut c = Clip::clone(&now);
@@ -1542,7 +1629,12 @@ impl App {
             Op::Level => clip(&|c| c.normalise(span.clone())),
             Op::Reverse => clip(&|c| c.reverse(span.clone())),
             Op::Voice => {
-                let (post, voice, v, mut c) = (self.post.clone(), self.voice, self.decks[d].version, Clip::clone(&now));
+                // Always from the sound as it was before the rack, so that turning a knob and pressing
+                // again doesn't add up.
+                let v = self.decks[d].version;
+                let base = self.treated[d].take().filter(|t| t.0 == v && t.2 == span).map_or(now.clone(), |t| t.1);
+                self.treated[d] = Some((v, base.clone(), span.clone()));
+                let (post, voice, mut c) = (self.post.clone(), self.voice, Clip::clone(&base));
                 self.deck_says(format!("Voice rack is working on deck {}", ["A", "B"][d]));
                 std::thread::spawn(move || {
                     c.voice(span, &voice);
@@ -1553,6 +1645,9 @@ impl App {
         if !matches!(op, Op::Load | Op::Rec | Op::Play | Op::PlayCut | Op::In | Op::Out | Op::Keep | Op::ToPad | Op::Save | Op::All | Op::Voice) {
             self.edited();
         }
+        if on && !self.decks[d].clip.is_empty() {
+            self.roll(d, false)?;
+        }
         Ok(())
     }
 
@@ -1562,10 +1657,16 @@ impl App {
         match e {
             Event::Fault(f) => self.fault(f),
             Event::Apart(n) => self.apart_news(n),
+            Event::Tracks(n) => self.tracks_news(n),
+            Event::Clips(all) => {
+                let at = self.snapped(self.song_line().0, false);
+                self.add_sounds(all, at, crate::tracks::Onto::Own);
+            }
             Event::Stomp(n) => self.stomp_news(n),
             Event::Talk(n) => self.talk_news(n),
             Event::Cast(file, at, clip) => self.cast_news(file, at, clip),
             Event::Picked(_, None) => {}
+            Event::Picked(Pick::Clips, Some(_)) => {}
             Event::Picked(Pick::Apart, Some(p)) => self.take_apart(p, true),
             Event::Picked(Pick::Audio(d), Some(p)) => self.load(d, p),
             Event::Picked(Pick::Save(d), Some(p)) => self.save_as(d, p),
@@ -1617,7 +1718,13 @@ impl App {
             Event::Voiced(d, v, clip) => {
                 if self.decks[d].version == v {
                     self.decks[d].change(clip);
-                    self.say(Origin::Deck, Level::Good, "Voice rack done. UNDO brings the old sound back");
+                    let now = self.decks[d].version;
+                    self.treated[d].iter_mut().for_each(|t| t.0 = now);
+                    self.say(
+                        Origin::Deck,
+                        Level::Good,
+                        "Voice rack done. Turn a knob and press again: it starts from the sound as it was. UNDO brings the old sound back",
+                    );
                     self.edited();
                 } else {
                     self.fault(Fault::deck("The deck changed while the voice rack worked, so its result was dropped"));

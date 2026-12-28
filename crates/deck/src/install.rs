@@ -128,6 +128,7 @@ fn fill(app: &mut App) {
     app.decks[0].mark = (6 * RATE as usize, 11 * RATE as usize);
     app.decks[0].at = 9 * RATE as usize;
     app.apart.demo();
+    app.tracks.demo();
     app.stomps.demo();
     let rigs = [
         (0, "THE LONG HUG 4 6 > HOT PLATE 3 3"),

@@ -85,6 +85,11 @@ pub enum Look {
     Talk(Box<crate::talk_desk::Row>),
     Grid(Box<crate::apart_desk::Grid>),
     Strip(Box<crate::apart_desk::Strip>),
+    /// A track of the song with what is on it.
+    Track(Box<crate::tracks_desk::Row>),
+    Times(crate::tracks_desk::Times),
+    /// How loud a track is, and that in numbers.
+    Level(u32, String),
     Stompbox(Box<crate::stomp_desk::Stompbox>),
     /// A pedal on the shelf, and whether there is no room for it.
     Shelf(usize, bool),
@@ -193,6 +198,7 @@ pub struct Desk {
     /// How the sound on each deck looks. Working it out goes through the whole sound.
     pub peaks: RefCell<[(u64, usize, Vec<f32>); 2]>,
     /// Each line of the song without the moving line on it, and what it was drawn from.
+    pub tracks_kept: RefCell<std::collections::HashMap<usize, (crate::tracks_desk::Row, Pixmap)>>,
     pub rows: RefCell<[Option<(crate::bench_desk::Row, Pixmap)>; decks_core::song::LANES.len()]>,
 }
 
@@ -203,7 +209,15 @@ impl Desk {
     pub fn new(w: u32, h: u32, page: Page) -> Desk {
         let (wide, high) = if page == Page::Whole { (WIDE, HIGH) } else { (PAGE_WIDE, PAGE_HIGH) };
         let scale = (w as f32 / wide).min(h as f32 / high);
-        Desk { page, w: w as f32 / scale, h: h as f32 / scale, scale, peaks: RefCell::default(), rows: RefCell::default() }
+        Desk {
+            page,
+            w: w as f32 / scale,
+            h: h as f32 / scale,
+            scale,
+            peaks: RefCell::default(),
+            rows: RefCell::default(),
+            tracks_kept: RefCell::default(),
+        }
     }
 
     /// Sound on this computer, words for Suno, and Suno itself.
@@ -286,7 +300,11 @@ impl Desk {
             out.push(key(at.inset(2.0), Act::Step(i), name, i == now, if i == 5 { Tone::Amber } else { Tone::Green }, false));
         }
         let note = if whole_ {
-            Rect::new(8.0, 119.0, self.w - 16.0, 32.0)
+            let mut at = Rect::new(8.0, 119.0, self.w - 16.0, 32.0);
+            if app.sounding() {
+                out.push(key(at.right(180.0).inset(1.0), Act::Hush, "STOP THE SOUND", false, Tone::Red, false));
+            }
+            at
         } else {
             self.pages_of(app, now, Rect::new(8.0, 110.0, self.w - 16.0, 31.0), &mut out);
             let at = Rect::new(8.0, 142.0, self.w - 16.0, 36.0);
@@ -323,6 +341,9 @@ impl Desk {
         if (1..=3).contains(&now) {
             let to = STAGES[now + 1].0;
             out.push(key(r.right(230.0f32.min(r.w * 0.2)).inset(2.0), Act::Step(now + 1), &format!("ON TO {to} >"), false, Tone::Green, false));
+        }
+        if app.sounding() {
+            out.push(key(r.right(170.0f32.min(r.w * 0.16)).inset(2.0), Act::Hush, "STOP THE SOUND", false, Tone::Red, false));
         }
         let pages = STAGES[now].1;
         if pages.len() > 1 {
@@ -380,7 +401,7 @@ impl Desk {
             }
             Page::Apart => {
                 let mut left = all.left(w * 0.54);
-                let song = left.bottom(h * 0.215);
+                let song = left.bottom(h * 0.235);
                 let songs = left.left(w * 0.30);
                 let found = left;
                 let remix = all.bottom(h * 0.215);
@@ -388,10 +409,11 @@ impl Desk {
                     (songs, "1  PICK A SONG"),
                     (found, "2  PICK A PATTERN"),
                     (all, "3  HEAR IT, CHANGE IT, USE IT"),
-                    (remix, "OR REMIX THE WHOLE SONG"),
+                    (remix, "WHO PLAYS IT: THIS PATTERN, OR EVERYBODY"),
                     (song, "THE WHOLE SONG"),
                 ]
             }
+            Page::Tracks => vec![(all.left(w * 0.20), "1  PICK SOUNDS"), (all, "2  THE SONG, AND ALL YOU PUT WITH IT")],
             Page::Players => {
                 let who = all.left(w * 0.27);
                 let hear = all.left(w * 0.43);
@@ -500,7 +522,7 @@ impl Desk {
                 let how = song.map(|s| hear(app, s));
                 let web = how == Some("1 DL");
                 let need = "Suno only gives the sound to other programs after a download. Press KEEP IT HERE first.";
-                let playing = app.player.as_ref().is_some_and(|p| p.deck == 2);
+                let playing = app.player.as_ref().is_some_and(|p| p.deck == 2) && app.track.as_ref().map(|t| &t.id) == app.song.as_ref();
                 let get = if web && app.locked.is_some() && app.locked == app.song {
                     "Press again to use one of your plan's downloads."
                 } else if web {
@@ -512,9 +534,15 @@ impl Desk {
                 };
                 let cards = [
                     (
-                        if web { Act::SongOpen } else { Act::SongPlay },
+                        if web && !playing { Act::SongOpen } else { Act::SongPlay },
                         if playing { "PAUSE" } else { "LISTEN" },
-                        if web { "Opens it on Suno's site, where it plays free." } else { "Plays it here." },
+                        if playing {
+                            "Stops here, and goes on from here next time."
+                        } else if web {
+                            "Opens it on Suno's site, where it plays free."
+                        } else {
+                            "Plays it here."
+                        },
                         false,
                     ),
                     (Act::Take(Page::Change), "CHANGE IT", "Another style, longer, or mixed with another song.", false),
@@ -561,7 +589,7 @@ impl Desk {
                     on(0, "KEEP CUT", Op::Keep),
                     on(1, "LAY OVER MIX", Op::Lay),
                     on(0, "CUT TO A PAD", Op::ToPad),
-                    ("TO THE PADS", Act::Page(Page::Build)),
+                    ("GO TO THE PADS", Act::Page(Page::Build)),
                 ];
                 Self::deck(app, 0, at(1), &a, 6, out);
                 let b = [
@@ -571,9 +599,9 @@ impl Desk {
                     on(1, "FADE OUT", Op::FadeOut),
                     on(1, "SAVE AS..", Op::Save),
                     on(1, "ERASE CUT", Op::Cut),
-                    on(1, "LEVEL", Op::Level),
+                    on(1, "MAKE IT LOUD", Op::Level),
                     on(1, "REVERSE", Op::Reverse),
-                    on(1, "START AGAIN", Op::Eject),
+                    on(1, "EMPTY THE MIX", Op::Eject),
                     ("SEND TO SUNO", Act::Send(1)),
                 ];
                 Self::deck(app, 1, at(2), &b, 5, out);
@@ -591,6 +619,7 @@ impl Desk {
                 Self::score(app, at(2), out);
             }
             Page::Players => self.players(app, fonts, [at(0), at(1), at(2)], out),
+            Page::Tracks => self.tracks(app, [at(0), at(1)], out),
             Page::Apart => self.apart(app, fonts, [at(0), at(1), at(2), at(3), at(4)], out),
             Page::Pedals => self.pedals(app, [at(0), at(1), at(2), at(3)], out),
             Page::Voice => {
@@ -654,7 +683,7 @@ impl Desk {
                     words(row, cut(&v, room), Face::Text, 14.0, ink::TEXT);
                 }
                 let why_text = if app.page == Page::Voice {
-                    "Suno's page opens in your browser. There you make the voice and show that it is yours.".into()
+                    "Suno's page opens in your browser, and there you make the voice. Your recording isn't sent along: SAVE AS first, to use it there.".into()
                 } else {
                     p.why.clone()
                 };
@@ -993,10 +1022,15 @@ impl Desk {
         let of = mic.map_or(String::new(), |m| format!(" OF {}", m.channels));
         out.push(key(input.cell(1, 1, 2).inset(2.0), Act::Channel, &(ch + &of), false, Tone::Green, mic.is_none()));
         let side = r.right(132.0);
-        for (i, (label, act)) in
-            [("APPLY TO A", Act::Deck(0, Op::Voice)), ("APPLY TO B", Act::Deck(1, Op::Voice)), ("RESET", Act::Rest)].into_iter().enumerate()
-        {
-            out.push(key(side.cell(i, 1, 3).inset(2.0), act, label, false, Tone::Green, false));
+        let mut keys = vec![("APPLY TO A", Act::Deck(0, Op::Voice)), ("APPLY TO B", Act::Deck(1, Op::Voice)), ("RESET KNOBS", Act::Rest)];
+        if app.page != Page::Whole {
+            // Deck B isn't on that page.
+            keys.remove(1);
+            keys[0].0 = "APPLY";
+        }
+        let n = keys.len();
+        for (i, (label, act)) in keys.into_iter().enumerate() {
+            out.push(key(side.cell(i, 1, n).inset(2.0), act, label, false, Tone::Green, false));
         }
         let mut voice = app.voice;
         for (i, k) in KNOBS.iter().enumerate() {
@@ -1073,7 +1107,11 @@ impl Desk {
             (Act::SongStep(false), "NEXT", "", false, Tone::Green, false),
             (Act::SongOpen, "OPEN ON SUNO", "", web, Tone::Green, none),
             (Act::SongGet, get, tag, app.locked.is_some(), Tone::Amber, none || how == Some("HERE")),
-            (Act::SongDeck(0), "TO DECK A", "", false, Tone::Green, none || web),
+            if app.page == Page::Whole {
+                (Act::SongDeck(0), "TO DECK A", "", false, Tone::Green, none || web)
+            } else {
+                (Act::Take(Page::Cut), "CUT IT UP", "", false, Tone::Green, none || web)
+            },
         ];
         let widths = [0.10, 0.11, 0.10, 0.10, 0.18, 0.21, 0.20];
         let mut row = keys;
@@ -1392,7 +1430,7 @@ impl Desk {
                 let cw = p.fonts.advance(Face::Text, 13.0 * self.scale) / self.scale;
                 let facts_w = p.fonts.width(Face::Mono, 12.0, 0.0, facts);
                 let tone = if *hear == "1 DL" { ink::AMBER } else { ink::BRIGHT };
-                p.text(r.x + 8.0, base, Face::Bold, 12.5, 0.0, tone, if *playing { "PLAY" } else { hear });
+                p.text(r.x + 8.0, base, Face::Bold, 12.5, 0.0, tone, if *playing { "NOW" } else { hear });
                 let left = if hear.is_empty() && !*playing { 8.0 } else { 54.0 };
                 let room = ((r.w - left - 8.0 - facts_w - 20.0) / cw) as usize;
                 p.text(r.x + left, base, Face::Text, 13.0, 0.0, ink::TEXT, &cut(title, room));
@@ -1403,6 +1441,9 @@ impl Desk {
             Look::Pad(t) => self.draw_pad(p, r, t),
             Look::Lane { name, quiet, level } => self.draw_lane(p, r, name, *quiet, *level),
             Look::Row(w) => self.draw_row(app, p, r, w),
+            Look::Track(t) => self.draw_track(w.act, p, r, t),
+            Look::Times(t) => self.draw_times(p, r, t),
+            Look::Level(at, text) => self.draw_level(p, r, *at, text),
             Look::Grid(g) => self.draw_grid(p, r, g),
             Look::Strip(s) => self.draw_strip(p, r, s),
             Look::Stompbox(s) => self.draw_stompbox(p, r, s),
@@ -1744,8 +1785,8 @@ fn whole(d: usize) -> [(&'static str, Act); 20] {
     let k = |name, op| (name, Act::Deck(d, op));
     [
         k("PLAY", Op::Play),
-        k("CUT IN", Op::In),
-        k("CUT OUT", Op::Out),
+        k("CUT STARTS", Op::In),
+        k("CUT ENDS", Op::Out),
         k("PLAY CUT", Op::PlayCut),
         k("KEEP CUT", Op::Keep),
         k(["INSERT B", "INSERT A"][d], Op::Splice),
@@ -1759,11 +1800,21 @@ fn whole(d: usize) -> [(&'static str, Act); 20] {
         k("ERASE CUT", Op::Cut),
         k("FADE IN", Op::FadeIn),
         k("FADE OUT", Op::FadeOut),
-        k("LEVEL", Op::Level),
+        k("MAKE LOUD", Op::Level),
         k("REVERSE", Op::Reverse),
         k("EJECT", Op::Eject),
         ("TO SUNO", Act::Send(d)),
     ]
+}
+
+/// What to say when a dark key is pressed: it does nothing. Those that know better why say it themselves.
+pub fn dark(app: &App, w: &Widget) -> Option<String> {
+    let Look::Key { label, dead: true, .. } = &w.look else { return None };
+    if matches!(w.act, Act::Fire | Act::Documented(_) | Act::Make(_)) {
+        return None;
+    }
+    let what = explain(app, w.act).map_or(String::new(), |n| n.text);
+    Some(format!("{label} has nothing to work on now. What it is for: {what}"))
 }
 
 pub fn key(at: Rect, act: Act, label: &str, lit: bool, tone: Tone, dead: bool) -> Widget {
@@ -1891,8 +1942,7 @@ pub fn speed_line(app: &App, d: usize, mut r: Rect, out: &mut Vec<Widget>) {
     out.push(key(r.left(46.0).inset(2.0), Act::SpeedStep(d, false), "-", false, Tone::Green, dead));
     out.push(key(r.right(46.0).inset(2.0), Act::SpeedStep(d, true), "+", false, Tone::Green, dead));
     if let Some(k) = app.decks.get(d) {
-        let name = if k.pace.tape { "LIKE A TAPE" } else { "KEEP PITCH" };
-        out.push(key(r.right(112.0).inset(2.0), Act::Tape(d), name, k.pace.tape, Tone::Green, false));
+        out.push(key(r.right(112.0).inset(2.0), Act::Tape(d), "KEEP PITCH", !k.pace.tape, Tone::Green, false));
     }
     let v = app.speed(d);
     let mut value = format!("{:.0} %", v * 100.0);
@@ -1977,8 +2027,10 @@ mod tests {
             for i in 0..4 {
                 app.turn(page);
                 app.apart = Default::default();
+                app.tracks = Default::default();
                 if i > 0 {
                     app.apart.demo();
+                    app.tracks.demo();
                     app.casting.demo();
                 }
                 app.talking = Default::default();
@@ -2099,5 +2151,19 @@ mod tests {
                 was = Some(v);
             });
         }
+    }
+
+    #[test]
+    fn a_dark_key_does_nothing_and_says_so() {
+        let mut a = App::new("/nonexistent".into(), std::sync::Arc::new(|_| {}));
+        let at = Rect::new(0.0, 0.0, 90.0, 40.0);
+        let k = |act, dead| key(at, act, "UNDO", false, Tone::Green, dead);
+        let act = Act::Deck(0, Op::Undo);
+        assert!(dark(&a, &k(act, true)).unwrap().starts_with("UNDO has nothing"));
+        assert!(dark(&a, &k(act, false)).is_none());
+        // This one refuses by itself, and says what is missing.
+        assert!(dark(&a, &k(Act::Fire, true)).is_none());
+        a.press(Act::Fire);
+        assert!(!a.firing);
     }
 }

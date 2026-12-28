@@ -61,9 +61,12 @@ impl Desk {
         let mut side = r.right(250.0);
         side.left(12.0);
         let own = b.held.is_some_and(|s| s >= KIT.len() && b.song.pad(s).is_some());
+        let plain = b.song.music.is_empty();
         let mut set = |mut row: Rect, down, up, name, value: String| {
-            out.push(key(row.left(38.0).inset(2.0), Act::Make(down), "<", false, Tone::Green, false));
-            out.push(key(row.right(38.0).inset(2.0), Act::Make(up), ">", false, Tone::Green, false));
+            // The desk's own plain sounds have no players who could do it another way.
+            let dead = plain && matches!(down, Make::Style(_) | Make::Effects(_) | Make::Weird(_));
+            out.push(key(row.left(38.0).inset(2.0), Act::Make(down), "<", false, Tone::Green, dead));
+            out.push(key(row.right(38.0).inset(2.0), Act::Make(up), ">", false, Tone::Green, dead));
             out.push(Widget { at: row.inset(2.0), act: Act::Nothing, look: Look::Readout { name, value, tone: Tone::Green } });
         };
         let music = if b.song.music.is_empty() { "PLAIN".into() } else { b.song.music.clone() };
@@ -83,14 +86,14 @@ impl Desk {
             (
                 Make::Mine,
                 if b.song.mine {
-                    "ALL SOUNDS"
+                    "FROM: ALL PACKS"
                 } else if b.song.own {
-                    "MY SAMPLES"
+                    "FROM: MY SONGS"
                 } else {
-                    "FREE SOUNDS"
+                    "FROM: FREE PACKS"
                 },
-                !b.song.mine,
-                false,
+                !b.song.mine && !plain,
+                plain,
             ),
         ];
         for (i, (m, name, lit, dead)) in keys.into_iter().enumerate() {
@@ -126,7 +129,7 @@ impl Desk {
             (Make::Copy, "COPY BLOCK", false, !picked),
             (Make::Remove, "REMOVE BLOCK", false, !picked),
             (Make::Undo, "UNDO", false, false),
-            (Make::Again, "START AGAIN", false, none),
+            (Make::Again, "CLEAR THE SONG", false, none),
             (Make::ToDeck, "TO CUT + REMIX", false, none),
             (Make::Save, "SAVE SONG AS..", false, none),
         ];

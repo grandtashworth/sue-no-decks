@@ -50,6 +50,16 @@ pub enum Apart {
     Tab,
     Sheet,
     Remix,
+    /// Five seconds back and on, and the place of the pattern again and again.
+    Back,
+    On,
+    Round,
+    /// What is tried stays in the song.
+    Stay,
+    /// Everybody on other instruments, while the song goes on.
+    All,
+    /// To the page with all tracks.
+    Table,
     /// The song note by note as text, the time it is in, and the song played from it.
     Script,
     Time,
@@ -78,8 +88,6 @@ pub enum ApartNews {
     Script(Result<(PathBuf, String), Fault>),
     /// The picture of the song in this folder: how loud it is all along, and how long it takes.
     Picture(PathBuf, Result<(Vec<f32>, f32), Fault>),
-    /// The song itself, to be played.
-    Whole(PathBuf, Result<Clip, Fault>),
 }
 
 pub struct Job {
@@ -94,6 +102,10 @@ pub struct Taken {
     pub search: crate::editor::Editor,
     all: Arc<Vec<Track>>,
     asked: bool,
+    /// There is no list of the person's music to search.
+    pub nolist: bool,
+    /// What the sound that is being made is for.
+    wish: Option<To>,
     /// Made up for a picture, so the real shelves stay out of it.
     fixed: bool,
     /// What the search found, in the collection.
@@ -106,7 +118,8 @@ pub struct Taken {
     pub picked: Option<usize>,
     /// The picked one, with the changes made to it.
     pub now: Option<Pattern>,
-    undo: Vec<Pattern>,
+    /// What it was, and whether other instruments played it.
+    undo: Vec<(Pattern, bool)>,
     pub other: bool,
     pub turn: usize,
     pub music: usize,
@@ -121,8 +134,6 @@ pub struct Taken {
     pub picture: Option<(Arc<Vec<f32>>, f32)>,
     /// Where the whole song goes on, in seconds.
     pub song_at: f32,
-    /// It is being read, to be played.
-    pub reading: bool,
     /// Counts up with every change, so a sound made for an older one is let go.
     version: u64,
     sound: Option<(u64, Arc<Clip>)>,
@@ -186,6 +197,16 @@ impl Taken {
         !self.undo.is_empty()
     }
 
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The song's own again, or what was kept in its place.
+    pub fn back_to_song(&mut self) {
+        self.other = false;
+        self.touch();
+    }
+
     fn touch(&mut self) {
         self.version += 1;
         self.sound = None;
@@ -225,12 +246,19 @@ impl App {
         if a.now.is_some() {
             return (
                 3,
-                if a.reading {
-                    "Getting the song..".into()
+                if self.table_waits() {
+                    format!("Reading the song's own tracks.. {} to go. It plays by itself.", self.tracks.reading())
+                } else if self.tracks.trying {
+                    "Playing your version. The song goes on, and it comes in by itself..".into()
+                } else if let (Some(t), true) = (&self.tracks.trial, self.hears(WHOLE)) {
+                    format!(
+                        "You hear your {} in the song. AS IN THE SONG compares. KEEP IT leaves it there. Not near it? Press ROUND + ROUND.",
+                        t.name
+                    )
                 } else if a.making {
                     if a.other { "Playing it on other instruments. It starts by itself..".into() } else { "Getting it out of the song..".into() }
                 } else if self.hears(WHOLE) {
-                    "The whole song is playing. The patterns that are heard light up. Click anywhere in the picture to go there.".into()
+                    "The song is playing. Change the pattern, or try other instruments: it is heard in the song within a moment.".into()
                 } else if self.hears(TAPE) {
                     format!(
                         "{} goes round until you press STOP. Pick another, or PLAY THE SONG to hear all of it.",
@@ -286,18 +314,20 @@ impl App {
         });
     }
 
-    fn open_song(&mut self, s: Shelved) {
+    pub fn open_song(&mut self, s: Shelved) {
+        self.keep_change();
         let a = &mut self.apart;
         a.patterns = mine::patterns(&s.dir);
         (a.open, a.scroll.1) = (Some(s), 0);
         a.other = false;
         a.show(0);
-        (a.picture, a.song_at, a.reading) = (None, 0.0, false);
+        (a.picture, a.song_at) = (None, 0.0);
         self.player.take_if(|p| p.deck == TAPE || p.deck == WHOLE);
         if self.apart.fixed {
             return;
         }
         let (post, dir) = (self.post.clone(), self.apart.open.as_ref().map(|o| o.dir.clone()).unwrap_or_default());
+        self.lay_table(Some(&dir));
         std::thread::spawn(move || {
             let r = whole(&dir).map(|c| {
                 let step = c.frames.len().div_ceil(STROKES).max(1);
@@ -313,34 +343,19 @@ impl App {
         self.player.as_ref().is_some_and(|p| p.deck == deck)
     }
 
-    /// Play the whole song from here, in seconds.
+    /// Play the whole song from here, in seconds. Its tracks are added up as they are heard, so what is
+    /// tried meanwhile can take the place of what the song has.
     pub fn play_whole(&mut self, from: f32) {
-        self.apart.song_at = from.max(0.0);
         let Some(dir) = self.apart.open.as_ref().map(|o| o.dir.clone()) else { return };
-        if self.recorder.is_some() {
-            return self.fault(Fault::deck("Recording. Press STOP REC first"));
+        if self.tracks.table.song.as_ref() != Some(&dir) {
+            self.lay_table(Some(&dir));
         }
-        if let Some(clip) = self.player.as_ref().filter(|p| p.deck == WHOLE).and_then(Player::clip) {
-            return self.roll_song(&clip);
+        self.apart.song_at = from.max(0.0);
+        if self.tracks.round.is_some_and(|r| from < r.0 || from >= r.1) {
+            self.tracks.round = None;
         }
-        self.player = None;
-        if !std::mem::replace(&mut self.apart.reading, true) {
-            let post = self.post.clone();
-            std::thread::spawn(move || {
-                let r = whole(&dir);
-                post(Event::Apart(ApartNews::Whole(dir, r)));
-            });
-        }
-    }
-
-    fn roll_song(&mut self, clip: &Arc<Clip>) {
-        let from = ((self.apart.song_at * RATE as f32) as usize).min(clip.frames.len().saturating_sub(RATE as usize / 10));
-        self.player = None;
-        match Player::start(WHOLE, clip, from, clip.frames.len()) {
-            Ok(p) => self.player = Some(p),
-            Err(f) => self.fault(f),
-        }
-        self.wire();
+        self.roll_table();
+        self.try_it();
     }
 
     /// Where in the song it is now, in seconds, and whether that is being heard.
@@ -375,7 +390,7 @@ impl App {
                 }
             }
             // Nobody has to have a collection.
-            ApartNews::List(Err(_)) => {}
+            ApartNews::List(Err(_)) => self.apart.nolist = true,
             ApartNews::Step(s, d) => {
                 if let Some(j) = &mut self.apart.job {
                     (j.step, j.done) = (s, d);
@@ -400,6 +415,7 @@ impl App {
             }
             ApartNews::Sound(v, to, r) => {
                 self.apart.making = false;
+                let to = self.apart.wish.take().unwrap_or(to);
                 match r {
                     Err(f) => self.fault(f),
                     Ok(_) if v != self.apart.version => {
@@ -408,7 +424,10 @@ impl App {
                     }
                     Ok(c) => {
                         self.apart.sound = Some((v, c.into()));
-                        self.sound_of_it(to);
+                        // Nobody wants to hear it on another page by now.
+                        if to != To::Ear || matches!(self.page, Page::Apart | Page::Pedals) {
+                            self.sound_of_it(to);
+                        }
                     }
                 }
             }
@@ -418,16 +437,6 @@ impl App {
                         Ok((all, long)) => self.apart.picture = Some((all.into(), long)),
                         Err(f) => self.fault(f),
                     }
-                }
-            }
-            ApartNews::Whole(dir, r) => {
-                // Another song was opened, or something else is wanted by now.
-                if !std::mem::take(&mut self.apart.reading) || self.apart.open.as_ref().is_none_or(|o| o.dir != dir) {
-                    return;
-                }
-                match r {
-                    Ok(c) => self.roll_song(&c.into()),
-                    Err(f) => self.fault(f),
                 }
             }
             ApartNews::Script(r) => {
@@ -448,9 +457,12 @@ impl App {
                 match r {
                     Err(f) => self.fault(f),
                     Ok((file, who)) => {
-                        self.say(Origin::Deck, Level::Good, format!("Ready, on deck B. {who}"));
+                        self.say(
+                            Origin::Deck,
+                            Level::Good,
+                            format!("The new song is ready, on deck B of CUT + REMIX, and as {}. {who}", file.display()),
+                        );
                         self.load(1, file);
-                        self.turn(Page::Cut);
                     }
                 }
             }
@@ -479,13 +491,14 @@ impl App {
         let was = now.clone();
         f(now);
         if *now != was {
-            a.undo.push(was);
+            a.undo.push((was, a.other));
             a.touch();
             // What the song played isn't this any more.
             a.other = true;
             if self.player.take_if(|p| p.deck == TAPE).is_some() {
                 self.sound_of_it(To::Ear);
             }
+            self.try_it();
         }
     }
 
@@ -509,6 +522,7 @@ impl App {
             }
             return;
         }
+        self.apart.wish = Some(to);
         if std::mem::replace(&mut self.apart.making, true) {
             return;
         }
@@ -663,6 +677,7 @@ impl App {
             if app.player.take_if(|p| p.deck == TAPE).is_some() {
                 app.sound_of_it(To::Ear);
             }
+            app.try_it();
         };
         match a {
             Apart::Row(i) => {
@@ -676,7 +691,7 @@ impl App {
             Apart::File => self.pick(Pick::Apart),
             Apart::Take => {
                 let Some(t) = self.apart.row.filter(|_| self.apart.searching()).and_then(|i| self.apart.found.get(i)).cloned() else {
-                    return self.fault(Fault::deck("Search for a song and pick it first, or press A FILE.."));
+                    return self.fault(Fault::deck("Search for a song and pick it first, or press MY OWN FILE.."));
                 };
                 let place = self.config.music.clone().unwrap_or_default();
                 self.take_apart(place.folder.join(&t.file), false);
@@ -689,15 +704,23 @@ impl App {
                 if self.hears(WHOLE) {
                     self.apart.song_at = self.song_line().0;
                     self.player = None;
-                } else if !std::mem::take(&mut self.apart.reading) {
+                } else if self.table_waits() {
+                    self.table_stays();
+                } else {
                     self.play_whole(self.apart.song_at);
                 }
             }
             Apart::Pick(i) => {
+                if self.apart.picked == Some(i) {
+                    return;
+                }
                 let playing = self.player.take_if(|p| p.deck == TAPE).is_some();
+                // A new one was put before it.
+                let i = i + usize::from(self.keep_change().is_some_and(|k| k <= i));
                 self.apart.show(i);
                 // Another pattern of the song: its own sound first.
                 self.apart.other = false;
+                self.try_it();
                 if playing {
                     self.sound_of_it(To::Ear);
                 }
@@ -737,8 +760,9 @@ impl App {
             }
             Apart::Move(up) => self.change_pattern(|p| *p = p.clone().moved(if up { 1 } else { -1 })),
             Apart::Undo => {
-                if let Some(p) = self.apart.undo.pop() {
+                if let Some((p, other)) = self.apart.undo.pop() {
                     let bpm = self.apart.now.as_ref().map_or(p.bpm, |n| n.bpm);
+                    self.apart.other = other;
                     self.apart.now = Some(Pattern { bpm, ..p });
                     again(self);
                 }
@@ -751,6 +775,23 @@ impl App {
             Apart::Tab => self.open_as("gp5"),
             Apart::Sheet => self.open_as("musicxml"),
             Apart::Remix => self.remix(),
+            Apart::Back => self.play_near(-5.0),
+            Apart::On => self.play_near(5.0),
+            Apart::Round => {
+                if self.tracks.round.is_some() {
+                    return self.table_round(None);
+                }
+                let line = self.song_line().0;
+                let Some(p) = &self.apart.now else { return };
+                // The one that is heard, or else the next one.
+                let all = || p.places.iter().filter(|x| x.1 > line);
+                let Some((from, to)) = all().min_by(|a, b| a.0.total_cmp(&b.0)).or(p.places.first()).copied() else { return };
+                self.tracks.round = Some((from, to));
+                self.play_whole(from);
+            }
+            Apart::Stay => self.keep_trial(),
+            Apart::All => self.swap_all(),
+            Apart::Table => self.turn(Page::Tracks),
             Apart::Script => self.script(false),
             Apart::Time => self.apart.time = (self.apart.time + 1) % TIMES.len(),
             Apart::Again => self.script(true),
@@ -759,7 +800,7 @@ impl App {
 
     /// What the space bar does here: stop what plays, else play the pattern.
     pub fn apart_space(&self) -> Apart {
-        if self.hears(WHOLE) || self.apart.reading { Apart::Song } else { Apart::Play }
+        if self.hears(WHOLE) || self.table_waits() { Apart::Song } else { Apart::Play }
     }
 
     /// Leave the song where it is, to go on from there.
@@ -768,7 +809,22 @@ impl App {
             self.apart.song_at = self.song_line().0;
             self.player = None;
         }
-        self.apart.reading = false;
+        self.table_stays();
+    }
+
+    fn play_near(&mut self, by: f32) {
+        let (at, runs) = (self.song_line().0 + by, self.hears(WHOLE));
+        if runs { self.play_whole(at) } else { self.apart.song_at = at.max(0.0) }
+    }
+
+    /// A changed pattern is put beside the first one before anything else is shown, so no work is
+    /// lost. Says where it was put.
+    fn keep_change(&mut self) -> Option<usize> {
+        if self.apart.fixed || !self.apart.new_notes() {
+            return None;
+        }
+        self.saved()?;
+        self.apart.picked
     }
 
     /// Which step is sounding.
@@ -822,26 +878,33 @@ pub fn about(app: &App, a: Apart) -> String {
         Apart::File => "Pick a recording of your own from anywhere on this computer: MP3, FLAC, WAV and others.",
         Apart::Take => "Splits the song into its instruments, writes down what they play, and looks for beats, fills and riffs. Can take four times as long as the song.",
         Apart::Stop => "Stops the work. What is on your shelves stays.",
-        Apart::Pick(_) => "Shows this pattern as a grid. Double-click plays it.",
+        Apart::Pick(_) => "Shows this pattern as a grid. Double-click plays it. If you changed the one before, that is saved first.",
         Apart::Play => "Plays the pattern round and round, until you press STOP. SPACE does the same.",
-        Apart::Song => "Plays the whole song, with everybody in it, from the line in the picture. The patterns that are heard light up in the list.",
-        Apart::Real(true) => "The way it sounds in the song itself.",
-        Apart::Real(false) => "Plays the same notes on instruments from your sound library.",
-        Apart::Another => "Plays it on the next instruments that suit it. Each press gives others. It counts for the remix too.",
-        Apart::Music(_) => "Which kind of music the instruments should suit, for this pattern and for the remix.",
+        Apart::Song => "Plays the whole song from the line in the picture. What you change in the pattern is heard in it a moment later. SPACE stops it.",
+        Apart::Real(true) => "The way the song itself plays it. Press the two in turn to compare, also while the song plays.",
+        Apart::Real(false) => "Plays the same notes on instruments from your sound library, by itself or in the song while that plays.",
+        Apart::Another => "Plays it on the next instruments that suit it. Each press gives others.",
+        Apart::Music(_) => "Which kind of music the instruments should suit: of this pattern at once, and of all the others when you press SWAP ALL.",
         Apart::Style(_) => "How the notes are played: how they flow into each other, swing, slide, shake and ring. The notes stay the same. AS THE MUSIC follows the kind of music. STRAIGHT is a machine.",
         Apart::Effects(_) => "What the instruments go through: pedals, amplifier, echo, room. AS THE MUSIC gives each instrument what it usually has in that kind of music. DRY is the bare recording.",
         Apart::Move(_) => "Moves all the notes one step on the piano, up or down. Drums stay as they are.",
-        Apart::Deck => "Puts it on deck A as you hear it now, to cut it, change it and save it as a sample.",
+        Apart::Deck => "Puts it on deck A as you hear it now and goes there, to cut it, change it and save it as a sample.",
         Apart::Undo => "Takes back the last change to the pattern.",
         Apart::Pad => "Puts it on a pad of BUILD A SONG, as you hear it now, ready to use in a new song.",
-        Apart::Save => "Saves your version beside the first one, with tab, sheet music and MIDI.",
+        Apart::Save => "Saves your version beside the first one, with tab, sheet music and MIDI. KEEP IT IN THE SONG puts it in the song.",
         Apart::Tab => "Opens the pattern as guitar tab, in TuxGuitar if you have it. Saves your changes first.",
         Apart::Sheet => "Opens the pattern as sheet music, in MuseScore if you have it. Saves your changes first.",
-        Apart::Remix => "Plays the whole song again with every instrument swapped for one from your library. The voice stays. It goes on deck B and in your project's remixes folder.",
+        Apart::Back => "Five seconds back in the song.",
+        Apart::On => "Five seconds on in the song.",
+        Apart::Round if app.tracks.round.is_some() => "Stops going round, and plays on.",
+        Apart::Round => "Plays only the place in the song where this pattern is, with everybody, round and round. Good for trying things.",
+        Apart::Stay => "Leaves what you try in the song, everywhere this pattern is played. It gets a track of its own on ALL TRACKS, where you can take it out again.",
+        Apart::All => "Every instrument but the voice is played by others, one after another, while the song goes on. Each needs a few seconds, a guitar up to half a minute.",
+        Apart::Table => "Shows the song with all its instruments on tracks. There you put as many clips with it as you like, and save it.",
+        Apart::Remix => "Makes a new sound file with every instrument swapped, and judges who goes with whom. Takes some minutes. It takes the place of what is on deck B, and is kept in your project's remixes folder.",
         Apart::Script => "Opens the whole song as text: every note of every player, with its length and loudness. Change it and save it, then press REGENERATE.",
         Apart::Time => "The beat of the script: 4/4, 6/8 and others. Each has a script of its own. In 6/8 and 12/8 the voice stays. Where bars get longer or shorter it can't.",
-        Apart::Again => "Plays the song as its script has it now. Notes you didn't touch are played as they were. It goes on deck B and in your project's remixes folder.",
+        Apart::Again => "Makes a sound file of the song as its script has it now. Takes some minutes. Notes you didn't touch are played as they were. It takes the place of what is on deck B, and is kept in your project's remixes folder.",
     }
     .into()
 }
@@ -873,12 +936,12 @@ mod tests {
         a.press_step(3, 36);
         a.apart(Apart::Undo);
         assert!(!a.apart.changed());
-        (a.apart.reading, a.apart.song_at) = (true, 7.0);
-        assert_eq!((a.apart_space(), a.song_line()), (Apart::Song, (7.0, false)));
-        a.apart(Apart::Song);
-        assert!(!a.apart.reading, "pressed again, it isn't wanted any more");
+        a.apart.song_at = 7.0;
+        assert_eq!(a.song_line(), (7.0, false));
+        a.press_step(3, 36);
         a.apart(Apart::Pick(0));
         assert_eq!(a.apart.shown().unwrap().hits.len(), 4, "the first one is as it was");
+        assert!(dir.join("patterns/DRUMS FILL 1 MINE 2.txt").is_file(), "a change nobody saved isn't lost when another is picked");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -914,6 +977,7 @@ mod tests {
             }
             from.elapsed().as_secs_f32()
         };
+        a.page = Page::Apart;
         a.open_song(Shelved { title: "L".into(), dir: dir.clone(), other: None });
         a.apart(Apart::Play);
         let took = wait(&mut a, TAPE);

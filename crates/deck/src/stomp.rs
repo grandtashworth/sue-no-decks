@@ -18,7 +18,7 @@ use std::sync::Arc;
 pub const RIG: usize = 2002;
 /// What can go through the pedals. From `OWN` on they are the players of BUILD A SONG.
 pub const FROM: [&str; OWN + PLAYERS.len()] =
-    ["DECK A", "DECK B", "MY SONGS", "TAKEN APART", "PATTERN", PLAYERS[0], PLAYERS[1], PLAYERS[2], PLAYERS[3], PLAYERS[4]];
+    ["DECK A", "DECK B", "SUNO SONG", "TAKEN APART", "PATTERN", PLAYERS[0], PLAYERS[1], PLAYERS[2], PLAYERS[3], PLAYERS[4]];
 /// The song that plays in MY SONGS, and the one that is open in TAKE APART.
 const SUNG: usize = 2;
 const APART: usize = 3;
@@ -83,6 +83,7 @@ pub enum Of {
 /// What a thread starts from.
 enum Raw {
     Clip(Arc<Clip>),
+    Mix(Arc<decks_core::tracks::Mix>),
     Pattern(Box<(decks_core::pattern::Pattern, &'static str, &'static str, usize)>),
 }
 
@@ -344,7 +345,7 @@ impl App {
     fn play_from(&mut self) {
         let from = self.stomps.from;
         self.stomps.wanted = false;
-        if self.running() && from >= OWN {
+        if self.running() {
             // Stops it: the same key does both.
             return self.make(Make::Play);
         }
@@ -428,6 +429,7 @@ impl App {
             }
             let made = match raw {
                 Raw::Clip(c) => Ok(c),
+                Raw::Mix(m) => Ok(Arc::new(m.render())),
                 Raw::Pattern(w) => w.0.play(&shelf::folder(), w.1, (w.2, replay::NO_AMP), w.3).map(|c| Arc::new(level(c.0))),
             };
             post(Event::Stomp(StompNews::Sound(made.map(|c| (of, c)))));
@@ -525,10 +527,17 @@ impl App {
         let all = match from {
             0 | 1 if !pad => Some(self.decks[from].clip.clone()).filter(|c| !c.is_empty()),
             SUNG => self.track.as_ref().map(|t| t.clip.clone()),
-            APART => self.player.as_ref().filter(|p| p.deck == WHOLE).and_then(Player::clip),
+            APART => None,
             _ => None,
         };
-        let raw = match all.map_or_else(|| self.raw().map(|r| r.1), |c| Ok(Raw::Clip(c))) {
+        let song =
+            (from == APART && self.apart.open.is_some() && self.tracks.reading() == 0 && !self.tracks.reels.is_empty()).then(|| self.tracks.mix());
+        if !pad && self.with_band() && from >= OWN {
+            // Everybody plays, so everybody goes. Their pedals are in the sound already.
+            let c = self.mix();
+            return self.hear(Event::Loaded(1, Ok((Clip::clone(&c), "THE SONG WITH PEDALS.wav".into()))));
+        }
+        let raw = match song.map(|m| Ok(Raw::Mix(m.into()))).unwrap_or_else(|| all.map_or_else(|| self.raw().map(|r| r.1), |c| Ok(Raw::Clip(c)))) {
             Ok(r) => r,
             Err(_) if from == APART => return self.fault(Fault::deck("Press PLAY first, so the song is read")),
             Err(f) => return self.fault(f),
@@ -548,6 +557,7 @@ impl App {
         std::thread::spawn(move || {
             let made = match raw {
                 Raw::Clip(c) => Ok(c),
+                Raw::Mix(m) => Ok(Arc::new(m.render())),
                 Raw::Pattern(w) => w.0.play(&shelf::folder(), w.1, (w.2, replay::NO_AMP), w.3).map(|c| Arc::new(level(c.0))),
             };
             let made = made.map(|c| {
@@ -571,6 +581,10 @@ impl App {
         let mut b = self.board();
         match a {
             Stomp::From(i) => {
+                if i < OWN && self.running() {
+                    // What is picked and what is heard are never two things.
+                    self.make(Make::Play);
+                }
                 let was = self.plays_rig();
                 self.stomps.from = i.min(FROM.len() - 1);
                 (self.stomps.hear, self.stomps.said) = (Hear::With, String::new());
@@ -834,9 +848,9 @@ pub fn about(app: &App, a: Stomp) -> String {
     let b = app.board();
     let name = |i: usize| b.get(i).map_or("", |p| p.model.name);
     match a {
-        Stomp::From(i @ (0 | 1)) => format!("What is on {} goes through the pedals: the cut, or all of it from the line.", FROM[i]),
+        Stomp::From(i @ (0 | 1)) => format!("What is on {} goes through the pedals: the cut, or all of it from the line. These pedals are only heard on this page: TO DECK keeps them.", FROM[i]),
         Stomp::From(SUNG) => "The song you play in MY SONGS goes through the pedals. Nothing is changed in your library.".into(),
-        Stomp::From(APART) => "The whole song that is open in TAKE APART goes through the pedals.".into(),
+        Stomp::From(APART) => "The whole song that is open in TAKE APART goes through the pedals. They are only heard on this page: TO DECK keeps them.".into(),
         Stomp::From(PATTERN) => "The pattern picked in TAKE APART, played on an instrument from your library.".into(),
         Stomp::From(i) => {
             let r = app.bench.song.rig(i - OWN);
@@ -863,7 +877,7 @@ pub fn about(app: &App, a: Stomp) -> String {
         Stomp::Left(i) => format!("Moves {} one place earlier. The order matters: an echo before a distortion is a mess, after it a hall.", name(i)),
         Stomp::Right(i) => format!("Moves {} one place later.", name(i)),
         Stomp::Off(i) => format!("Takes {} off the board.", name(i)),
-        Stomp::Deck => "Puts all of it on the other deck with the pedals on it, to cut or save. Pedals are only heard on this page until you do.".into(),
+        Stomp::Deck => "Puts what you hear here on the other deck of CUT + REMIX with the pedals on it, to cut or save. It takes the place of what is there; UNDO there brings that back.".into(),
         Stomp::Pad => "Puts it on a pad of BUILD A SONG as you hear it now.".into(),
     }
 }

@@ -98,19 +98,32 @@ impl Desk {
         let part = |t: f32| if long > 0.0 { (t / long).clamp(0.0, 1.0) } else { 0.0 };
         let (at, heard) = app.song_line();
         let run = app.player.as_ref().is_some_and(|p| p.deck == WHOLE);
-        let mut side = r.left(172.0);
-        r.left(4.0);
+        let row = r.top(40.0);
+        r.top(3.0);
         let label = if run {
             "STOP"
-        } else if a.reading {
+        } else if app.table_waits() {
             "ONE MOMENT.."
         } else {
             "PLAY THE SONG"
         };
-        out.push(key(side.top(44.0).inset(2.0), Act::Apart(Apart::Song), label, run, Tone::Green, a.open.is_none()));
+        let (none, round) = (a.open.is_none(), app.tracks.round.is_some());
+        let keys = [
+            (Apart::Song, label, run, none),
+            (Apart::Back, "< 5 SECONDS", false, none),
+            (Apart::On, "5 SECONDS >", false, none),
+            (Apart::Round, "ROUND + ROUND", round, none || a.shown().is_none()),
+            (Apart::Stay, "KEEP IT IN THE SONG", app.tracks.trial.is_some(), app.tracks.trial.is_none()),
+            (Apart::Table, "ALL TRACKS..", false, none),
+        ];
+        for (i, (act, label, lit, dead)) in keys.into_iter().enumerate() {
+            out.push(key(row.cell(i, 6, 1).inset(2.0), Act::Apart(act), label, lit, Tone::Green, dead));
+        }
+        let mut side = r.left(118.0);
+        r.left(4.0);
         let time = if long > 0.0 { format!("{} OF {}", clock(at), clock(long)) } else { "-".into() };
         out.push(Widget {
-            at: side.top(44.0).inset(2.0),
+            at: side.top(44.0f32.min(side.h)).inset(2.0),
             act: Act::Nothing,
             look: Look::Readout { name: "WHERE IT IS", value: time, tone: Tone::Green },
         });
@@ -121,9 +134,13 @@ impl Desk {
         } else {
             ""
         };
-        if r.h > 70.0 {
+        if r.h > 52.0 {
             let words_ = match a.shown() {
-                Some(p) if long > 0.0 => format!("The marks are where {} is played. Click to play the song from there.", p.name),
+                Some(p) if app.tracks.trying => format!("Playing your {}. The song goes on..", p.name),
+                Some(p) if app.tracks.trial.is_some() => format!("Your {} is in the song now, at every mark.", p.name),
+                Some(p) if long > 0.0 => {
+                    format!("The marks are where {} is played. Click to play from there. What you try is heard in the song.", p.name)
+                }
                 _ => String::new(),
             };
             out.push(words(r.bottom(20.0), words_));
@@ -195,7 +212,7 @@ impl Desk {
                     if i > 0 {
                         ""
                     } else if a.searching() {
-                        "No song has all those words."
+                        if a.nolist { "No list of your music here. Take MY OWN FILE.." } else { "No song has all those words." }
                     } else {
                         "Nothing yet. Search, or take MY OWN FILE.."
                     },
@@ -211,7 +228,7 @@ impl Desk {
         let dead = a.open.is_none() || a.job.is_some();
         let time = crate::apart::TIMES[a.time];
         let row = r.bottom(38.0);
-        out.push(key(row.cell(0, 2, 1).inset(2.0), Act::Apart(Apart::Time), &format!("TIME: {}/{}", time.0, time.1), false, Tone::Green, dead));
+        out.push(key(row.cell(0, 2, 1).inset(2.0), Act::Apart(Apart::Time), &format!("SCRIPT IN {}/{}", time.0, time.1), false, Tone::Green, dead));
         out.push(key(row.cell(1, 2, 1).inset(2.0), Act::Apart(Apart::Again), "REGENERATE", false, Tone::Green, dead));
         out.push(key(r.bottom(38.0).inset(2.0), Act::Apart(Apart::Script), "OPEN THE SCRIPT", false, Tone::Green, dead));
         out.push(words(r.bottom(40.0), "Or change the whole song, note by note: open its script, save it, regenerate."));
@@ -256,7 +273,7 @@ impl Desk {
             (Apart::Move(false), "NOTES DOWN", p.kind == Kind::Drums),
             (Apart::Move(true), "NOTES UP", p.kind == Kind::Drums),
             (Apart::Undo, "UNDO", !a.can_undo()),
-            (Apart::Deck, "TO DECK A", false),
+            (Apart::Deck, "TO CUT + REMIX", false),
         ];
         for (i, (act, label, dead)) in change.into_iter().enumerate() {
             put(row.cell(i, 4, 1), act, label, false, dead);
@@ -303,9 +320,10 @@ impl Desk {
         set(row, Apart::Style(false), Apart::Style(true), "PLAYED LIKE", any(a.style, "AS THE MUSIC"));
         let mut row = r.top(44.0);
         set(row.left(row.w * 0.5), Apart::Effects(false), Apart::Effects(true), "EFFECTS", any(a.effects, "AS THE MUSIC"));
-        out.push(key(row.inset(2.0), Act::Apart(Apart::Remix), "SWAP EVERY INSTRUMENT", false, Tone::Green, dead));
+        out.push(key(row.cell(0, 2, 1).inset(2.0), Act::Apart(Apart::All), "SWAP ALL, LIVE", false, Tone::Green, dead));
+        out.push(key(row.cell(1, 2, 1).inset(2.0), Act::Apart(Apart::Remix), "MAKE A FILE", false, Tone::Green, dead));
         if r.h > 20.0 {
-            out.push(words(r, "The same song, played by others. The voice stays. It comes on deck B when it is ready."));
+            out.push(words(r, "< and > change the picked pattern at once. SWAP ALL does the rest, while the song plays."));
         }
     }
 

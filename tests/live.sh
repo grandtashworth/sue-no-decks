@@ -18,7 +18,7 @@ page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) cli
 # A page is two keys away: its stage of the work, then the page.
 go() { case $1 in
   songs) page 292 92; page 123 125;; guide) page 292 92; page 353 125;; make) page 292 92; page 583 125;; build) page 292 92; page 813 125;;
-  apart) page 585 92; page 123 125;; notes) page 585 92; page 353 125;; players) page 877 92; page 123 125;; pedals) page 877 92; page 353 125;;
+  apart) page 585 92; page 123 125;; tracks) page 585 92; page 353 125;; notes) page 585 92; page 583 125;; players) page 877 92; page 123 125;; pedals) page 877 92; page 353 125;;
   cut) page 1170 92; page 143 125;; change) page 1170 92; page 412 125;; voice) page 1170 92; page 681 125;; whole) page 1523 92;; esac; }
 say() {
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |

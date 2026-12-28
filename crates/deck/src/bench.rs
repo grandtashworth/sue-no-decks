@@ -146,7 +146,7 @@ impl App {
     /// Hear a pad, over the song if it is running. The same pad again stops it.
     pub fn tap(&mut self, slot: usize) {
         if self.bench.song.pad(slot).is_none() {
-            return self.make(Make::Chop);
+            return self.make(Make::Sound);
         }
         self.bench.held = Some(slot);
         let same = self.bench.finger.take().is_some_and(|p| p.deck == PADS + slot);
@@ -310,6 +310,13 @@ impl App {
     /// A change that every sound is made again for. The line is kept in beats, so it stays at the
     /// same place in the song.
     fn retune(&mut self, change: impl FnOnce(&mut Song)) {
+        let mut next = self.bench.song.clone();
+        change(&mut next);
+        if next.bpm == self.bench.song.bpm {
+            // The old sounds go on until the new ones are there.
+            return self.change_song(|s| *s = next);
+        }
+        let change = |s: &mut Song| *s = next;
         let running = self.pause();
         self.change_song(change);
         self.bench.wanted |= running;
@@ -351,12 +358,18 @@ impl App {
         let now = self.tags.iter().find_map(|t| mood::named(&words::split(t).2)).map_or("", |m| m.name);
         if now != self.bench.felt {
             self.bench.felt = now;
-            self.set_mood(now);
+            // A song somebody laid out keeps its sound, whatever Suno is told.
+            if self.bench.song.blocks.is_empty() {
+                self.set_mood(now);
+            }
         }
     }
 
     pub fn make(&mut self, m: Make) {
         let picked = self.bench.picked.filter(|i| *i < self.bench.song.blocks.len());
+        if self.bench.song.music.is_empty() && matches!(m, Make::Style(_) | Make::Effects(_) | Make::Weird(_) | Make::Mine) {
+            return self.fault(Fault::deck("PLAIN has only the desk's own sounds. Pick a KIND OF MUSIC first"));
+        }
         match m {
             Make::Play => {
                 if !self.pause() {

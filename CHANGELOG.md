@@ -4,6 +4,36 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
+### Added
+
+- **ALL TRACKS**, a page with the whole song on a time line: every instrument of the song on a track of its own, and below them as many clips of yours as you like. Pick forty sounds and add them in one go, each on its own track or one after another. Drag them, make them longer so they go round, cut them, copy them, fit them to the beat of the song, and drop files from anywhere. MUTE, SOLO and a level for every track. It is kept with the song, and SAVE SONG AS makes a file of what you hear.
+- **What you try is heard in the song while it plays.** On TAKE APART, PLAY THE SONG and then change a note, pick other instruments or another way of playing: within a moment it is in the song, at every place where that pattern is. AS IN THE SONG compares, KEEP IT IN THE SONG leaves it there.
+- Five seconds back and on, and ROUND + ROUND for the place you are working on.
+- SWAP ALL, LIVE gives every instrument to others one after another, while the song goes on.
+- STOP THE SOUND is on every page while something is heard. ESC does the same.
+
+### Changed
+
+- Labels that said something else than the key does: START AGAIN is CLEAR THE SONG or EMPTY THE MIX, LEVEL is MAKE IT LOUD, KEEP PITCH is lit when the pitch is kept, CUT IN and CUT OUT are CUT STARTS and CUT ENDS everywhere, TO DECK A says where it goes, and many explanations now say what happens when nothing is marked or what is replaced.
+- A finished remix no longer pulls you to another page. It says where it is.
+- Settings that can't do anything with the PLAIN sounds of BUILD A SONG are dark until a kind of music is picked. A change to them no longer silences a song that plays.
+- A feeling picked for Suno leaves a song you laid out alone.
+- An empty pad asks for a sound. CHOP A SONG is its own key.
+
+### Fixed
+
+- START BLANK could bring an old song back over a new one.
+- STOP on PEDALS could start something else while the band played on. TO DECK B with everybody playing gives the whole song, not one pad.
+- PAUSE on MY SONGS could open the browser or start another song.
+- APPLY on the voice rack adds up no more: it always starts from the sound as it was before.
+- Picking another pattern threw away changes to the one before. They are saved beside it now, and UNDO also brings the song's own sound back.
+- After the mix had played to its end, the next piece went in front of it.
+- GET THE NOTES could write down the deck that isn't on that page, and keys for the decks worked on pages without one.
+- An edit on one deck stopped the other.
+- A dark key could still do something. Now it only says why it is dark.
+
 ## [0.24.0] - 2026-12-28
 
 ### Added

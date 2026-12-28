@@ -89,15 +89,17 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Guide::Fix(..) => "Suno gets this spelling, so it sings the right sound. Your own words don't change.".into(),
             Guide::FixOff(_) => "Suno gets the word as you wrote it.".into(),
             Guide::Blank if app.can_unblank() => "Brings back everything as it was before START BLANK.".into(),
-            Guide::Blank => "Clears the layers and the words, to begin again. The same key brings them back.".into(),
+            Guide::Blank => "Clears the layers and the words, to begin again. While it is empty, the same key brings them back.".into(),
             Guide::Claude => "Copies a request to paste to Claude. With the plugin it can write the words straight into this song.".into(),
         }),
         Act::Take(Page::Build) => here("Finds this song's beat, cuts it into pieces of two bars and puts up to 8 of them on pads."),
         Act::Pad(i) => match app.bench.song.pad(i) {
             Some(_) => here("Press to hear it, press again to stop. Drag it down to put it in the song. The letter on it works too."),
-            None => here("An empty pad. Press it to pick a song, which is cut on the beat and put on your pads."),
+            None => here("An empty pad. Press it to put a sound on it. CHOP A SONG fills several at once."),
         },
         Act::Apart(a) => here(crate::apart::about(app, a)),
+        Act::Tracks(a) => here(crate::tracks::about(app, a)),
+        Act::Hush => here("Stops whatever is heard, from any page. It goes on from the same place next time."),
         Act::Stomp(a) => here(crate::stomp::about(app, a)),
         Act::Stage => here(
             "Where the player stands. Drag down to bring them to the front, up to send them to the back of the room, sideways for left and right. Click another to pick them. Double-click puts one back.",
@@ -107,9 +109,9 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             if d == crate::pace::PATTERN { "this pattern" } else { ["deck A", "deck B"][d] }
         )),
         Act::SpeedStep(_, up) => here(if up { "One hundredth faster." } else { "One hundredth slower." }),
-        Act::Tape(_) => here(
-            "KEEP PITCH: only the speed changes. LIKE A TAPE: slower is also lower and faster is higher, as on a tape or a record. Press to change.",
-        ),
+        Act::Tape(_) => {
+            here("Lit: only the speed changes, never the pitch. Off: slower is also lower and faster is higher, as on a tape or a record.")
+        }
         Act::Strip => here("The whole song. The marks are where the picked pattern was heard. Click anywhere to play the song from there."),
         Act::Grid => here(
             "Each square is a step, each row a drum or a note. Click one for a note, again for louder, softer, and gone. The bright line is where it is playing.",
@@ -122,7 +124,9 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Make(m) => here(match m {
             Make::Play => "Plays the song from the line, or pauses it. You can go on changing it while it plays. The space bar does the same.",
             Make::Start => "Plays the song from the beginning.",
-            Make::Surprise => "Lays out a whole song from your pads and plays it. Each press gives another one. UNDO brings back the last.",
+            Make::Surprise => {
+                "Lays out a whole song from your pads and plays it. It takes the place of the song below. Each press gives another one. UNDO brings back the last."
+            }
             Make::Music(_) => {
                 "What the first eight pads play. The beats, speeds and chords come from what real songs of each kind do. Drums from your own packs are used if there are any."
             }
@@ -142,15 +146,19 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
                 "FREE SOUNDS: packs whose licence is known. MY SAMPLES: out of your own songs first. ALL SOUNDS: private packs too, only for songs you keep to yourself."
             }
             Make::Add => "Puts the pad you pressed last into the song at the line. ENTER does the same.",
-            Make::Copy => "Puts another one of the picked block right after it. CTRL+D does the same.",
+            Make::Copy => "Puts another one of the picked block right after it, in the place of what is there. CTRL+D does the same.",
             Make::Remove => "Takes the picked block out of the song. DELETE does the same.",
             Make::Undo => "Takes back the last change to the song. CTRL+Z does the same.",
-            Make::Slower | Make::Faster => "The speed of the song. The pads follow it and keep their pitch.",
+            Make::Slower | Make::Faster => {
+                "The speed of the song. Beats and loops follow it and keep their pitch. A sound that isn't a whole number of beats stays as it is."
+            }
             Make::Again => "Takes every block away. The pads stay, and UNDO brings the song back.",
             Make::ToDeck => "Puts the finished song on deck B, for cutting, fading or sending to Suno.",
             Make::Save => "Asks for a name and place. End the name in .wav, .mp3 or .flac. CTRL+S does the same.",
             Make::Chop => "Pick a song. Its beat is found, and up to 8 pieces of two bars go on your pads. The song itself stays as it is.",
-            Make::Sound => "Pick a sound and put it on a pad as it is. Dropping a file here does the same.",
+            Make::Sound => {
+                "Pick a sound and put it on a pad. If it is nearly a whole number of beats, it is fitted to them. Dropping a file here does the same."
+            }
             Make::Empty => "Takes the sound off the pad you pressed last, and its blocks out of the song. The file stays.",
         }),
         Act::Take(_) => here("Puts this song on deck A, ready to be written down as notes."),
@@ -176,7 +184,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         }),
         Act::Section(i) => here(format!("Puts a [{}] mark into the script where the cursor is.", board::SECTIONS[i])),
         Act::Tag(b, i) => here(format!(
-            "A shortcut: adds or removes the word \"{}\" in what Suno is told. It isn't a Suno setting, and it changes nothing on your decks.",
+            "A shortcut: adds or removes the word \"{}\" in what Suno is told. It isn't a Suno setting. A feeling also sets the MOOD in BUILD A SONG, as long as no song is laid out there.",
             board::BANKS[b].words[i]
         )),
         Act::Wave(d) => here(format!(
@@ -215,23 +223,29 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Op::Eject => "Empties this deck. UNDO brings it back.".into(),
             Op::Trim => "Drops everything but the cut from this deck. The file it came from is never changed.".into(),
             Op::Cut => "Removes the cut from this deck and joins the ends without a click.".into(),
-            Op::Splice => format!("Puts deck {}'s cut, or all of it, in here at the line. What comes after moves along.", ab(1 - d)),
-            Op::FadeIn => "Fades in over the selected part.".into(),
-            Op::FadeOut => "Fades out over the selected part.".into(),
-            Op::Level => "Brings the loudest point up to just under full.".into(),
-            Op::Reverse => "Turns the selected part backwards.".into(),
-            Op::Voice => format!("Runs the rack's settings over deck {}'s selected part, or all of it.", ab(d)),
+            Op::Splice => format!("Puts deck {}'s cut, or all of it, into this one at its white line. What comes after moves along.", ab(1 - d)),
+            Op::FadeIn => "Fades in over the marked cut. With nothing marked: over all of it, from beginning to end.".into(),
+            Op::FadeOut => "Fades out over the marked cut. With nothing marked: over all of it, from beginning to end.".into(),
+            Op::Level => "Makes the marked cut, or all of it, as loud as it can be: its loudest point comes just under full.".into(),
+            Op::Reverse => "Turns the marked cut, or all of it, backwards.".into(),
+            Op::Voice => format!(
+                "Puts deck {}'s marked cut, or all of it, through the knobs above. Press again after turning one: it starts from the sound as it was before.",
+                ab(d)
+            ),
         }),
-        Act::Knob(i) => here(match KNOBS[i].name {
-            "LOW CUT" => "Removes rumble below this pitch. Drag up or down; double-click for off.",
-            "GATE" => "Closes the gaps between phrases, so room noise goes. Drag up or down.",
-            "WARMTH" => "More or less body, around 220 Hz.",
-            "PRESENCE" => "More or less bite and clearness, around 3.5 kHz.",
-            "SQUEEZE" => "Evens out loud and quiet.",
-            "PITCH" => "Moves the voice up or down in semitones. The length stays the same.",
-            _ => "Louder or quieter.",
-        }),
-        Act::Rest => here("Puts every knob back to doing nothing."),
+        Act::Knob(i) => here(format!(
+            "{} Heard after APPLY.",
+            match KNOBS[i].name {
+                "LOW CUT" => "Removes rumble below this pitch. Drag up or down; double-click for off.",
+                "GATE" => "Closes the gaps between phrases, so room noise goes. Drag up or down.",
+                "WARMTH" => "More or less body, around 220 Hz.",
+                "PRESENCE" => "More or less bite and clearness, around 3.5 kHz.",
+                "SQUEEZE" => "Evens out loud and quiet.",
+                "PITCH" => "Moves the voice up or down in semitones. The length stays the same.",
+                _ => "Louder or quieter.",
+            }
+        )),
+        Act::Rest => here("Puts every knob back to doing nothing. The sound on the decks stays as it is: UNDO there takes the rack off."),
         Act::Mic => here("Which input REC MIC listens to. Press for the next one."),
         Act::Channel => here("Which channel of that input. Press for the next one."),
         Act::Send(d) => online(
@@ -320,7 +334,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Fire => match app.tool.and_then(|i| app.tools.get(i)) {
             Some(t) => {
                 let p = price::of(t, &app.costs, &app.ledger);
-                let go = if p.kind == Cost::Free || app.armed { "Sends this to Suno now." } else { "Press ARM first." };
+                let go = if p.kind == Cost::Free || app.armed { "Sends this to Suno now." } else { "Unlock it first." };
                 online(&p.tag, format!("{go} {}", p.why))
             }
             None => online("NOTHING YET", "Pick something on the Suno board first."),

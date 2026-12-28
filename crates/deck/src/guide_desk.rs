@@ -178,7 +178,7 @@ impl Desk {
                 let ask = r.bottom(38.0);
                 r.bottom(4.0);
                 out.push(self.text(r, Field::Part, &app.part, app.focus == Some(Field::Part), "Click here and write this part.", fonts));
-                out.push(key(ask.cell(0, 2, 1).inset(2.0), Act::Guide(Guide::Claude), "GET CLAUDE TO HELP", false, Tone::Green, false));
+                out.push(key(ask.cell(0, 2, 1).inset(2.0), Act::Guide(Guide::Claude), "COPY A REQUEST FOR CLAUDE", false, Tone::Green, false));
                 out.push(key(ask.cell(1, 2, 1).inset(2.0), Act::Page(Page::Make), "SEE ALL THE WORDS AT ONCE", false, Tone::Green, false));
             }
             TRICKY => {
@@ -253,7 +253,7 @@ impl Desk {
                 .replace("ANOTHER TO", "MORE TO");
             out.push(key(mid, Act::Guide(Guide::More), &label, false, Tone::Green, !more));
         } else if s < LAST && !app.style_text().is_empty() {
-            out.push(key(mid, Act::Guide(Guide::Step(LAST)), "THAT'S ENOUGH, MAKE IT NOW", false, Tone::Amber, false));
+            out.push(key(mid, Act::Guide(Guide::Step(LAST)), "THAT'S ENOUGH, ON TO MAKE IT", false, Tone::Amber, false));
         }
     }
 

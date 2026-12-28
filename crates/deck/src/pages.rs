@@ -14,6 +14,7 @@ pub enum Page {
     Make,
     Build,
     Apart,
+    Tracks,
     Notes,
     Players,
     Pedals,
@@ -24,13 +25,14 @@ pub enum Page {
     Claude,
 }
 
-pub const PAGES: [(Page, &str); 14] = [
+pub const PAGES: [(Page, &str); 15] = [
     (Page::Start, "START"),
     (Page::Songs, "MY SONGS"),
     (Page::Guide, "STEP BY STEP"),
     (Page::Make, "MAKE A SONG"),
     (Page::Build, "BUILD A SONG"),
     (Page::Apart, "TAKE APART"),
+    (Page::Tracks, "ALL TRACKS"),
     (Page::Notes, "GET THE NOTES"),
     (Page::Players, "PLAYERS"),
     (Page::Pedals, "PEDALS"),
@@ -49,11 +51,11 @@ pub const STAGES: [(&str, &[Page], &str); 7] = [
         &[Page::Songs, Page::Guide, Page::Make, Page::Build],
         "Where it begins: a song you have, one that Suno makes, or one you build yourself.",
     ),
-    ("2  GET ITS NOTES", &[Page::Apart, Page::Notes], "Takes the song apart: who plays what, note by note."),
+    ("2  GET ITS NOTES", &[Page::Apart, Page::Tracks, Page::Notes], "Takes the song apart: who plays what, note by note."),
     (
         "3  THE PLAYERS",
         &[Page::Players, Page::Pedals],
-        "Who plays it, and how: one instrument at a time, until you say it is right. Then their pedals.",
+        "You judge the instruments of this desk, one at a time. A song gets them when you swap its instruments in 2.",
     ),
     ("4  FINISH IT", &[Page::Cut, Page::Change, Page::Voice], "Cut, mix, sing, and let Suno change it if you want."),
     ("WHOLE DESK", &[Page::Whole], "The decks and all of Suno's own tools at once."),
@@ -65,12 +67,13 @@ pub fn stage(p: Page) -> usize {
 }
 
 /// The start page: what each job is, in plain words, and what it costs.
-pub const CARDS: [(Page, &str, &str); 11] = [
+pub const CARDS: [(Page, &str, &str); 12] = [
     (Page::Songs, "Everything in your Suno account, to look through and listen to.", "FREE"),
     (Page::Guide, "New here? One easy question at a time, and at the end you have a song.", "ABOUT 10 CREDITS"),
     (Page::Make, "Say what it should sound like and Suno makes it.", "ABOUT 10 CREDITS"),
     (Page::Build, "Play sounds on pads and put the pieces together on the beat.", "FREE"),
     (Page::Apart, "Take riffs and beats out of a song, change them, or swap every instrument.", "FREE"),
+    (Page::Tracks, "Your song on tracks, with as many clips of your own beside it as you like.", "FREE"),
     (Page::Notes, "Guitar tab, sheet music and MIDI, every instrument on its own.", "FREE"),
     (Page::Players, "One instrument at a time: hear it beside a real one, and say when it is right.", "FREE"),
     (Page::Pedals, "Pedals and amplifiers for each player, and who stands near or far.", "FREE"),
@@ -126,6 +129,9 @@ impl App {
         }
         if page == Page::Apart {
             self.open_shelves();
+        }
+        if page == Page::Tracks {
+            self.open_table();
         }
         if page == Page::Players {
             self.open_cast();
@@ -288,16 +294,19 @@ impl App {
             }
             Page::Guide => self.guide_next(),
             Page::Apart => self.apart_next(),
+            Page::Tracks => self.tracks_next(),
             Page::Players => self.cast_next(),
             Page::Pedals => self.stomp_next(),
             Page::Make | Page::Change | Page::Voice => {
                 if self.page == Page::Voice && empty(0) {
-                    return say(1, "Press REC MIC and sing or talk for half a minute.");
+                    return say(1, "Press REC MIC and sing or talk for half a minute. Or go straight to 3: Suno's page can record you too.");
                 }
                 match self.recipe() {
                     Some(Err((n, need))) => (n, need),
                     _ if self.armed => say(3, "Unlocked for one go. Press the second key to send it, or the first to lock it again."),
-                    _ if self.page == Page::Voice => say(2, "Turn the knobs and press APPLY until it sounds right. Then go on to 3."),
+                    _ if self.page == Page::Voice => {
+                        say(2, "Turn the knobs and press APPLY. Each time it starts from the sound as it was. Then go on to 3.")
+                    }
                     _ if self.busy() => {
                         (if self.page == Page::Make { 4 } else { 1 }, "Suno is making it. In a minute or two it is at the top of the list.".into())
                     }

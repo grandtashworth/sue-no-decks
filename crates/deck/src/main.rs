@@ -25,6 +25,8 @@ mod stomp_desk;
 mod suno;
 mod talk;
 mod talk_desk;
+mod tracks;
+mod tracks_desk;
 
 use apart::Apart;
 use app::{Act, App, Event, Field, KNOBS, Op, Post};
@@ -42,6 +44,7 @@ use std::time::{Duration, Instant};
 use stomp::Stomp;
 use talk::Talk;
 use tiny_skia::Pixmap;
+use tracks::Tk;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -187,6 +190,15 @@ enum Drag {
     Block(usize, f32, bool),
     /// Which box and dial, where the mouse went down, and where the dial was.
     Dial(usize, usize, f32, f32),
+    /// A clip on a track: which, how far into it the hand is, whether it holds the edge, where the
+    /// mouse went down, and the table before, until it has moved.
+    Clip(usize, f32, bool, (f32, f32), Option<Box<decks_core::tracks::Table>>),
+    /// Picked sounds on their way to the tracks.
+    Sounds((f32, f32), bool),
+    /// How loud a track is.
+    Level(usize, Rect),
+    /// A stretch to hear again and again, from here.
+    Round(Rect, f32, f32),
     /// The stage, where the mouse went down, and whether it is still there.
     Stage(Rect, (f32, f32), bool),
     /// Text in the talk with Claude is being marked.
@@ -403,6 +415,22 @@ impl Shell {
         if let (Drag::Follow, Some((at, _)), Some(run)) = (&was, self.square(), &self.app.talking.run) {
             run.mouse(0, at, false);
         }
+        if let Drag::Sounds(from, had) = was {
+            let moved = (self.mouse.0 - from.0).abs() + (self.mouse.1 - from.1).abs() > 8.0;
+            match self.under().map(|w| (w.act, w.at)) {
+                Some((Act::Tracks(a @ (Tk::Row(_) | Tk::Times)), at)) if moved => {
+                    let t = self.app.snapped(Desk::time_at(&self.app, at, self.mouse.0), self.keys.shift_key());
+                    let on = match a {
+                        Tk::Row(i) if self.app.tracks.table.tracks[i].stem.is_none() => tracks::Onto::Track(i),
+                        _ => tracks::Onto::Own,
+                    };
+                    self.app.add_chosen(t, on);
+                }
+                // A click on one that was picked lets it go.
+                Some((act @ Act::Tracks(Tk::Clip(_)), _)) if had && !moved => self.app.press(act),
+                _ => {}
+            }
+        }
         if let Some(g) = self.app.bench.ghost.take() {
             match was {
                 Drag::Pad(..) => self.app.drop_block(g, None),
@@ -426,6 +454,10 @@ impl Shell {
         let near = |p: (f32, f32)| (p.0 - self.mouse.0).abs() < 5.0 && (p.1 - self.mouse.1).abs() < 5.0;
         let twice = self.clicked.is_some_and(|(t, a, p)| a == w.act && near(p) && now - t < Duration::from_millis(350));
         self.clicked = Some((now, w.act, self.mouse));
+        if let Some(why) = desk::dark(&self.app, &w) {
+            self.app.focus = None;
+            return self.app.say(decks_core::console::Origin::Deck, decks_core::console::Level::Info, why);
+        }
         // First the key goes down, then it does what it says. Some of that takes a moment.
         if desk::moves(&w.look) {
             self.down = Some((w.at, now, true));
@@ -520,8 +552,45 @@ impl Shell {
                     self.drag = Drag::Stage(w.at, self.mouse, true);
                 }
             }
-            Act::Apart(Apart::Row(_)) if twice => self.app.act(Act::Apart(Apart::Take)),
+            Act::Apart(Apart::Row(_)) if twice && self.app.apart.searching() => self.app.act(Act::Apart(Apart::Take)),
             Act::Apart(Apart::Pick(_)) if twice => self.app.act(Act::Apart(Apart::Play)),
+            Act::Tracks(Tk::Level(i)) => {
+                if twice {
+                    self.app.change_table(|t| t.tracks[i].level = 0.0);
+                } else {
+                    let before = self.app.tracks.table.clone();
+                    self.app.keep_undo(before);
+                    self.drag = Drag::Level(i, w.at);
+                    self.app.set_level(i, (self.mouse.0 - w.at.x) / w.at.w);
+                }
+            }
+            Act::Tracks(Tk::Times) => {
+                let t = Desk::time_at(&self.app, w.at, self.mouse.0);
+                self.app.go_table(t);
+                self.drag = Drag::Round(w.at, self.mouse.0, t);
+            }
+            Act::Tracks(Tk::Row(i)) => {
+                let t = Desk::time_at(&self.app, w.at, self.mouse.0);
+                let edge = 12.0 / w.at.w * self.app.tracks.shown().1;
+                self.app.tracks.track = Some(i);
+                self.app.tracks.piece = None;
+                match self.app.tracks.under(i, t, edge) {
+                    Some((k, edge)) => {
+                        self.app.tracks.piece = Some(k);
+                        let grab = t - self.app.tracks.table.pieces[k].at;
+                        self.drag = Drag::Clip(k, grab, edge, self.mouse, Some(Box::new(self.app.tracks.table.clone())));
+                    }
+                    None => self.app.go_table(t),
+                }
+            }
+            Act::Tracks(Tk::Clip(i)) => {
+                // Dragging takes all that are picked along, and this one.
+                let had = self.app.tracks.chosen.contains(&i);
+                if !had {
+                    self.app.press(w.act);
+                }
+                self.drag = Drag::Sounds(self.mouse, had);
+            }
             Act::Pad(i) => {
                 self.app.tap(i);
                 if self.app.bench.song.pad(i).is_some() {
@@ -642,6 +711,16 @@ impl Shell {
                         Some(_) => CursorIcon::Grab,
                         None => CursorIcon::Crosshair,
                     },
+                    Some(Act::Tracks(Tk::Level(_))) => CursorIcon::EwResize,
+                    Some(Act::Tracks(Tk::Row(i))) => {
+                        let at = self.under().map_or(Rect::default(), |w| w.at);
+                        let edge = 12.0 / at.w.max(1.0) * self.app.tracks.shown().1;
+                        match self.app.tracks.under(i, Desk::time_at(&self.app, at, self.mouse.0), edge) {
+                            Some((_, true)) => CursorIcon::EwResize,
+                            Some(_) => CursorIcon::Grab,
+                            None => CursorIcon::Crosshair,
+                        }
+                    }
                     Some(Act::Stomp(Stomp::Dial(..))) => CursorIcon::NsResize,
                     Some(Act::Stage) => CursorIcon::Grab,
                     Some(Act::Stomp(Stomp::Box(_)) | Act::Console) | None => CursorIcon::Default,
@@ -689,6 +768,51 @@ impl Shell {
                     return;
                 }
                 self.app.bench.ghost = new;
+            }
+            Drag::Clip(i, grab, edge, from, ref mut before) => {
+                if before.is_some() && (self.mouse.0 - from.0).abs() + (self.mouse.1 - from.1).abs() < 5.0 {
+                    return;
+                }
+                let before = before.take();
+                let rows = self.view.iter().flat_map(|v| &v.shown).filter_map(|w| match w.act {
+                    Act::Tracks(Tk::Row(i)) => Some((i, w.at)),
+                    _ => None,
+                });
+                let off = |r: &Rect| (self.mouse.1 - r.y - r.h / 2.0).abs();
+                let Some((track, at)) = rows.min_by(|a, b| off(&a.1).total_cmp(&off(&b.1))) else { return };
+                let (t, free) = (Desk::time_at(&self.app, at, self.mouse.0), self.keys.shift_key());
+                if let Some(b) = before {
+                    self.app.keep_undo(*b);
+                }
+                let to = self.app.snapped(if edge { t } else { t - grab }, free);
+                let own = self.app.tracks.table.tracks[track].stem.is_none();
+                let Some(p) = self.app.tracks.table.pieces.get_mut(i) else { return };
+                let was = p.clone();
+                if edge {
+                    p.long = (to - p.at).max(0.05);
+                } else {
+                    p.at = to;
+                    // The song's own tracks are its own.
+                    p.track = if own { track } else { p.track };
+                }
+                if *p == was {
+                    return;
+                }
+                self.app.tracks.track = Some(p.track);
+                self.app.table_moved();
+            }
+            Drag::Sounds(..) => return,
+            Drag::Level(i, at) => self.app.set_level(i, (self.mouse.0 - at.x) / at.w),
+            Drag::Round(at, x, from) => {
+                if (self.mouse.0 - x).abs() < 6.0 {
+                    return;
+                }
+                let free = self.keys.shift_key();
+                let t = Desk::time_at(&self.app, at, self.mouse.0);
+                let (a, b) = (self.app.snapped(from.min(t), free), self.app.snapped(from.max(t), free));
+                if self.app.tracks.round != Some((a, b)) {
+                    self.app.table_round(Some((a, b)));
+                }
             }
             Drag::Dial(i, k, y, start) => {
                 let fine = if self.keys.shift_key() { 80.0 } else { 16.0 };
@@ -760,6 +884,23 @@ impl Shell {
                 let most = self.app.apart.patterns.len().saturating_sub(1);
                 self.app.apart.scroll.1 = step(self.app.apart.scroll.1, lines * 3.0).min(most);
             }
+            Act::Tracks(Tk::Clip(_)) => {
+                let most = self.app.tracks.shelf.len().saturating_sub(1);
+                self.app.tracks.back = step(self.app.tracks.back, lines * 3.0).min(most);
+            }
+            Act::Tracks(Tk::Times) => self.app.press(Act::Tracks(Tk::Zoom(lines > 0.0))),
+            Act::Tracks(Tk::Row(_) | Tk::Track(_) | Tk::Quiet(_) | Tk::Solo(_) | Tk::Level(_)) => {
+                if self.keys.shift_key() || self.keys.control_key() {
+                    if self.keys.control_key() {
+                        self.app.press(Act::Tracks(Tk::Zoom(lines > 0.0)));
+                    } else if let Some((from, long)) = self.app.tracks.view {
+                        self.app.tracks.view = Some(((from - lines.signum() * long / 8.0).max(0.0), long));
+                    }
+                } else {
+                    let most = self.app.tracks.table.tracks.len().saturating_sub(1);
+                    self.app.tracks.scroll = step(self.app.tracks.scroll, lines).min(most);
+                }
+            }
             Act::Song(_) => {
                 let most = self.app.songs().len().saturating_sub(1);
                 self.app.song_scroll = step(self.app.song_scroll, lines * 3.0).min(most);
@@ -811,6 +952,9 @@ impl Shell {
         };
         let Some(f) = self.app.focus else {
             let d = self.app.active;
+            if let Key::Named(NamedKey::Escape) = key {
+                return self.app.act(Act::Hush);
+            }
             if self.app.page == pages::Page::Pedals {
                 match key {
                     Key::Named(NamedKey::Space) => self.app.press(Act::Stomp(Stomp::Play)),
@@ -825,8 +969,24 @@ impl Shell {
                 }
                 return;
             }
+            if self.app.page == pages::Page::Tracks {
+                let a = match (key, letter.as_str()) {
+                    (Key::Named(NamedKey::Space), _) => Tk::Play,
+                    (Key::Named(NamedKey::Home), _) => Tk::Start,
+                    (Key::Named(NamedKey::ArrowLeft), _) => Tk::Back,
+                    (Key::Named(NamedKey::ArrowRight), _) => Tk::On,
+                    (Key::Named(NamedKey::Delete | NamedKey::Backspace), _) => Tk::Remove,
+                    (_, "z") => Tk::Undo,
+                    (_, "d") => Tk::Copy,
+                    (_, "s") => Tk::Save,
+                    _ => return,
+                };
+                return self.app.press(Act::Tracks(a));
+            }
             if self.app.page == pages::Page::Apart {
                 match key {
+                    Key::Named(NamedKey::ArrowLeft) => self.app.press(Act::Apart(Apart::Back)),
+                    Key::Named(NamedKey::ArrowRight) => self.app.press(Act::Apart(Apart::On)),
                     Key::Named(NamedKey::Space) => self.app.press(Act::Apart(self.app.apart_space())),
                     _ if letter == "z" => self.app.press(Act::Apart(Apart::Undo)),
                     _ => {}
@@ -878,6 +1038,11 @@ impl Shell {
                 };
                 return self.app.make(make);
             }
+            // Keys for the decks only where a deck can be seen.
+            if !matches!(self.app.page, pages::Page::Cut | pages::Page::Notes | pages::Page::Voice | pages::Page::Whole) {
+                return;
+            }
+            let d = if self.app.page == pages::Page::Cut || self.app.page == pages::Page::Whole { d } else { 0 };
             match (key, letter.as_str()) {
                 (Key::Named(NamedKey::Space), _) => self.app.press(Act::Deck(d, Op::Play)),
                 (Key::Named(NamedKey::Delete), _) => self.app.press(Act::Deck(d, Op::Cut)),
@@ -1100,6 +1265,13 @@ impl ApplicationHandler<Event> for Shell {
                 };
                 if let (pages::Page::Claude, Some(run)) = (self.app.page, &self.app.talking.run) {
                     run.paste(&format!("'{}' ", p.display()));
+                } else if self.app.project.is_some() && self.app.page == pages::Page::Tracks {
+                    let (at, on) = match self.under().map(|w| (w.act, w.at)) {
+                        Some((Act::Tracks(Tk::Row(_) | Tk::Times), r)) => (Desk::time_at(&self.app, r, self.mouse.0), tracks::Onto::Own),
+                        _ => (self.app.song_line().0, tracks::Onto::Own),
+                    };
+                    let at = self.app.snapped(at, self.keys.shift_key());
+                    self.app.add_sounds(vec![p], at, on);
                 } else if self.app.project.is_some() && self.app.page == pages::Page::Apart {
                     self.app.take_apart(p, true);
                 } else if self.app.project.is_some() && self.app.page == pages::Page::Build {

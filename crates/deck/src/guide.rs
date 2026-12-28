@@ -65,7 +65,7 @@ pub struct Walk {
     /// The layer being worked on.
     pub layer: Option<usize>,
     pub part: usize,
-    kept: Option<Kept>,
+    kept: Vec<Kept>,
 }
 
 impl App {
@@ -189,7 +189,12 @@ impl App {
 
     pub fn guide(&mut self, g: Guide) {
         match g {
-            Guide::Step(i) => self.step_to(i),
+            Guide::Step(i) => {
+                if self.page != crate::pages::Page::Guide {
+                    self.turn(crate::pages::Page::Guide);
+                }
+                self.step_to(i);
+            }
             Guide::Back => self.step_to(self.walk.step.saturating_sub(1)),
             Guide::Next => {
                 // Nothing to spell when the words aren't here.
@@ -339,6 +344,8 @@ impl App {
                 }
             }
             Guide::Blank => {
+                // The key brings the last one back only while there is nothing here to lose.
+                let back = self.can_unblank();
                 let now = Kept {
                     tags: std::mem::take(&mut self.tags),
                     style: std::mem::take(&mut self.style.text),
@@ -348,12 +355,12 @@ impl App {
                     title: std::mem::take(&mut self.title.text),
                     sing: std::mem::replace(&mut self.sing, Sing::Suno),
                 };
-                if let Some(k) = self.walk.kept.take() {
+                if let Some(k) = if back { self.walk.kept.pop() } else { None } {
                     (self.tags, self.avoid, self.respell, self.sing) = (k.tags, k.avoid, k.respell, k.sing);
                     (self.style, self.script, self.title) = (Editor::line(&k.style), Editor::page(&k.script), Editor::line(&k.title));
                 } else {
                     (self.style, self.script, self.title) = (Editor::line(""), Editor::page(""), Editor::line(""));
-                    self.walk.kept = Some(now);
+                    self.walk.kept.push(now);
                 }
                 self.edited();
                 self.step_to(0);
@@ -374,7 +381,7 @@ impl App {
 
     /// Nothing is worth keeping, or it has just been put away.
     pub fn can_unblank(&self) -> bool {
-        self.walk.kept.is_some() && self.nothing_yet()
+        !self.walk.kept.is_empty() && self.nothing_yet()
     }
 
     pub fn nothing_yet(&self) -> bool {
@@ -514,5 +521,17 @@ mod tests {
         assert_eq!(a.tricky().len(), 2);
         a.guide(Guide::FixOff(0));
         assert_eq!(a.respell.len(), 1);
+    }
+
+    #[test]
+    fn a_new_song_is_never_thrown_away_for_an_old_one() {
+        let mut a = App::new("/nonexistent".into(), std::sync::Arc::new(|_| {}));
+        a.script.set("the first");
+        a.guide(Guide::Blank);
+        a.script.set("the second");
+        a.guide(Guide::Blank);
+        assert_eq!(a.script.text, "", "it clears, as it says");
+        a.guide(Guide::Blank);
+        assert_eq!(a.script.text, "the second");
     }
 }

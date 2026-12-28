@@ -38,6 +38,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 |  | **MAKE A SONG** | say what it should sound like, let Suno write the words or write your own, make it, listen | about 10 credits |
 |  | **BUILD A SONG** | play sounds on pads, chop up your own songs, and put the pieces together on the beat | free |
 | 2 GET ITS NOTES | **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
+| | **ALL TRACKS** | the whole song on a time line, each instrument on its own track, and as many clips of yours with it as you like | free |
 |  | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
 | 3 THE PLAYERS | **PLAYERS** | one instrument at a time: hear each version beside a real one, say what is wrong, and approve it when it is right | free |
 |  | **PEDALS** | see who goes through what, step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
@@ -136,6 +137,12 @@ It runs on your processor, at low priority, and takes a while: on a busy four-co
 ![Taking a song apart](docs/apart.jpg)
 
 A recording is a set of patterns, each with its place in time. TAKE APART splits a song, writes down what is played, and looks for what comes back: beats, riffs, tunes, and the fills in between. Each one has its own sound out of the song, its notes, and the places where it is played.
+
+### What is heard at once, and what takes a moment
+
+![The whole song on tracks](docs/tracks.jpg)
+
+The song's tracks are added up while they play, so most of what you change is in the next tenth of a second: MUTE, SOLO, levels, and clips you add, drag or cut. Notes that nobody has played yet have to be played first: a changed pattern takes about a second, a whole instrument through a whole song from a few seconds to half a minute. The song goes on meanwhile, and the new sound comes in at the same place by itself. None of it uses Suno or costs anything.
 
 The whole song is there as a script too: every note of every player as text, which you or an AI can change. OPEN THE SCRIPT, save it, press REGENERATE, and it is played that way. TIME puts it in 6/8 or another beat. How to read it: [docs/song-script.md](docs/song-script.md).
 

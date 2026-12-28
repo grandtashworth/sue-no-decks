@@ -143,7 +143,7 @@ impl Desk {
         };
         put(last.left(w * 0.11), Stomp::Play, label, run, false);
         put(last.left(w * 0.19), Stomp::Band, "EVERYBODY", band, app.bench.song.blocks.is_empty());
-        put(last.left(w * 0.19), Stomp::Alone, &format!("ONLY {}", FROM[s.from]), !band, false);
+        put(last.left(w * 0.19), Stomp::Alone, &format!("ONLY {}", FROM[s.from]), !band && s.from >= OWN, s.from < OWN);
         last.left(w * 0.015);
         put(last.left(w * 0.13), Stomp::Hear(Hear::With), "WITH PEDALS", s.hear == Hear::With, false);
         put(last.left(w * 0.11), Stomp::Hear(Hear::Without), "WITHOUT", s.hear == Hear::Without, false);

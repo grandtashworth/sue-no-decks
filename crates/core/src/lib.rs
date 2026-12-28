@@ -32,6 +32,7 @@ pub mod rewrite;
 pub mod shelf;
 pub mod song;
 pub mod touch;
+pub mod tracks;
 pub mod words;
 
 pub use console::{Entry, Fault, Level, Origin};

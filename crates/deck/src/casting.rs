@@ -261,7 +261,9 @@ impl App {
         match m.state() {
             State::Waiting => (0, format!("{} has nothing to hear yet. One player at a time: first the one before.", m.name)),
             State::Approved => (0, format!("{} is approved and stays like this. Pick the next one on the left.", m.name)),
-            State::Again => (0, "You sent this one back. The next version comes here by itself.".into()),
+            State::Again => {
+                (0, "You sent this one back. Tell Claude, on the page CLAUDE, that it is judged. The next version then comes here.".into())
+            }
             State::Listen if hears => (3, "Go to and fro between this and the real one. Then say on the right what you think.".into()),
             State::Listen => (2, format!("Press VERSION {} and listen.", m.versions[0].number)),
         }
@@ -277,7 +279,9 @@ pub fn about(app: &App, a: Cast) -> String {
         Cast::Hear(_) => "Plays this version. Press another while it plays, and it carries on at the same place. Press again to stop.".into(),
         Cast::Play => "Plays or stops what is picked.".into(),
         Cast::Why(_) => "What is wrong with it. Press as many as you like.".into(),
-        Cast::No => "Sends this version back with what you pressed and typed. Claude reads it and makes the next one.".into(),
+        Cast::No => {
+            "Sends this version back with what you pressed and typed. Then tell Claude: it reads what you wrote and makes the next one.".into()
+        }
         Cast::Yes => "This is how it stays: nobody changes this player after this, unless you open it again.".into(),
         Cast::Open => "Takes the approval back, so new versions can be made.".into(),
     }
