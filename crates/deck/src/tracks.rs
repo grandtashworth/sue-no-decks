@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 pub const PRESSURE: &str = "How hard every note is played. AS IN THE SONG follows the hands in the recording: a string that is dug into, a cymbal that is only tapped, a hand laid on the strings. TWICE AS MUCH overdoes it. NONE plays every note alike, to hear what the difference is.";
 
+/// The same on TAKE APART and here.
+pub const HAND: &str = "What a bass or a guitar is struck with: fingers, a pick, a thumb that slaps with a finger that pulls, or a hand laid on the strings. They are different recordings, not an effect. Other instruments take no notice of it.";
+
 /// A sound by itself, played over the song. The pads have the numbers below it.
 const TASTE: usize = 3000;
 /// What is tried has no file yet.
@@ -53,6 +56,7 @@ pub enum Tk {
     Style(bool),
     Effects(bool),
     Press(bool),
+    Hand(bool),
     /// Which sounds the list shows.
     Shelf(bool),
     Clip(usize),
@@ -334,7 +338,7 @@ fn sounds_in(dir: &Path, name: &str, deep: usize, out: &mut Vec<(String, PathBuf
 /// Others play a track of the song, all of it or a stretch.
 fn learn(dir: &Path, stem: &Path, by: &By, near: Option<(f32, f32)>) -> Result<(Reel, Vec<String>, Vec<String>), Fault> {
     let raw = mine::source(dir)?;
-    let how = Way { style: &by.style, effects: &by.effects, press: &by.press };
+    let how = Way { style: &by.style, effects: &by.effects, press: &by.press, hand: &by.hand };
     let r = replay::chair(&raw.song, &raw.tracks, &parts(&raw, stem), &shelf::folder(), &by.music, how, by.turn, near)?;
     Ok((Reel::new(&r.0), r.1, r.2))
 }
@@ -881,7 +885,7 @@ impl App {
             let by = self.tracks.track.and_then(|i| self.tracks.table.tracks.get(i)).and_then(|t| t.by.clone());
             return By { turn, ..by.unwrap_or_default() };
         }
-        By { music: a.music().into(), style: a.style.into(), effects: a.effects.into(), press: a.press.into(), turn }
+        By { music: a.music().into(), style: a.style.into(), effects: a.effects.into(), press: a.press.into(), hand: a.hand.into(), turn }
     }
 
     /// Change who plays the picked track.
@@ -1020,6 +1024,7 @@ impl App {
             Tk::Style(up) => self.by(|b| b.style = touch::next(&b.style, up).into()),
             Tk::Effects(up) => self.by(|b| b.effects = fx::next(&b.effects, up).into()),
             Tk::Press(up) => self.by(|b| b.press = pressure::next(&b.press, up).into()),
+            Tk::Hand(up) => self.by(|b| b.hand = touch::next_hand(&b.hand, up).into()),
             Tk::Shelf(project) => {
                 self.tracks.project = project;
                 self.look_shelf();
@@ -1136,6 +1141,7 @@ pub fn about(app: &App, a: Tk) -> String {
         Tk::Style(_) => "How the notes of this track are played. The notes stay the same.",
         Tk::Effects(_) => "What the other instruments on this track go through: amplifier, echo, room.",
         Tk::Press(_) => PRESSURE,
+        Tk::Hand(_) => HAND,
         Tk::Shelf(false) => "Shows the drum hits, notes and loops that were taken out of this song.",
         Tk::Shelf(true) => "Shows the sounds in your project: samples, takes, parts, remixes.",
         Tk::Clip(_) => "Click to hear it and pick it. Pick as many as you like, then add them or drag them onto the tracks. Click again to let it go.",

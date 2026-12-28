@@ -166,6 +166,20 @@ def yr(p):
     return m and ("bass", f"{m[1]}/{m[2].lower()}{1 if m[2][0] in 'EFGAB' and not m[3] else 2}", 1, 1, "")
 
 
+def slap(p):
+    """The thumb, the thumb stopped at once, and the finger that pulls the string: an octave higher, as it is played."""
+    m = re.match(r"([A-Ga-g]b?)(pop)?_(long|short)\.flac$", p)
+    if not m or m[2] and m[3] == "short":
+        return None
+    n = m[1].lower()
+    return "bass", f"{'pop' if m[2] else 'stac' if m[3] == 'short' else 'slap'}/{n}{(1 if n in ('a', 'bb', 'b') else 2) + bool(m[2])}", 1, 1, ""
+
+
+# Recordings that are out of tune by themselves, measured: how many cents too high.
+CENTS = {"A_long.flac": -18, "A_short.flac": -24, "B_long.flac": -6, "B_short.flac": -8, "Bb_long.flac": -7, "Bb_short.flac": -9, "C_long.flac": 7, "D_short.flac": 13,
+         "apop_long.flac": 29, "bbpop_long.flac": 12, "bpop_long.flac": 26, "cpop_long.flac": 14, "dpop_long.flac": 15, "ebpop_long.flac": 20}
+
+
 NOTES = {"c": 0, "c#": 1, "db": 1, "d": 2, "d#": 3, "eb": 3, "e": 4, "f": 5, "f#": 6, "gb": 6, "g": 7, "g#": 8, "ab": 8, "a": 9, "a#": 10, "bb": 10, "b": 11}
 
 
@@ -268,7 +282,7 @@ SYNTHS = {"FM Piano 1": tuned("keys"), "FM Piano 2": tuned("keys"), "Old Piano":
           **{n: tuned("pads") for n in ("Pad Choir", "Pad Bowed", "Sweep Pad", "New Age", "Soundtrack", "Fifths")},
           **{n: tuned("synth") for n in ("Square", "Calliope", "Crystal", "Goblins", "Sci-Fi")}}
 RULES = {**GUITARS, **SYNTHS, "Chamber Orchestra": orchestra, "Versilian Community Library": orchestra, "Big Rusty Drums": rusty, "Swirly Drums": swirly, "Unruly Drums": unruly, "Frankensnare": franken, "Virtuosity Drums": virtuosity, "DRSKit": drskit, "MuldjordKit": muldjord,
-         "The Hat With The Phat": phat, "Gogodze Phu 2": phu, "Caveman Cosmonaut": cosmo, "Electric Bass YR": yr,
+         "The Hat With The Phat": phat, "Gogodze Phu 2": phu, "Caveman Cosmonaut": cosmo, "Electric Bass YR": yr, "BMC Slap Bass": slap,
          **{n: bass for n in ("Growlybass", "Black And Blue Basses", "Big Little Bass", "Fashionbass", "Pastabass", "Swagbass", "Meatbass", "Ergo", "Sneakybass", "Double Bass", 
                               "Lately Bass", "Synth Bass 1", "Synth Bass 2", "Synth Bass and Lead")}}
 # Kept as they came. Its sounds are numbered by key and by hand, and need a table of their own.
@@ -314,6 +328,8 @@ def make(mics, dst):
         cmd += ["-i", str(path)]
         g = MICS[mic] if len(mics) > 1 else 1
         pan = {"ohl": "pan=stereo|c0=c0|c1=0*c0,", "ohr": "pan=stereo|c0=0*c0|c1=c0,"}.get(mic if len(mics) > 1 else "", "")
+        off = CENTS.get(path.name)
+        pan += f"aresample=48000,asetrate={48000 / 2 ** (off / 1200):.2f},aresample=48000," if off else ""
         parts.append(f"[{i}:a]{pan}aformat=channel_layouts=stereo,volume={g}[m{i}]")
     ins = "".join(f"[m{i}]" for i in range(len(mics)))
     # Mixed in full numbers first, so nothing clips, and made as loud as it goes by the desk.

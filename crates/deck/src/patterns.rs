@@ -97,6 +97,12 @@ fn press(args: &[String]) -> Result<&'static str, Fault> {
     all.iter().find(|a| a.1 == n).map(|a| a.0).ok_or_else(|| Fault::deck("--pressure is 0, 0.5, 1 or 2"))
 }
 
+fn hand(args: &[String]) -> Result<&'static str, Fault> {
+    let Some(h) = value(args, "--hand") else { return Ok("") };
+    let all = touch::HANDS.iter().map(|h| h.0).filter(|h| !h.is_empty());
+    all.clone().find(|n| n.eq_ignore_ascii_case(h)).ok_or_else(|| Fault::deck(format!("--hand can be {}", all.collect::<Vec<_>>().join(", "))))
+}
+
 fn number(args: &[String], k: &str) -> Result<i32, Fault> {
     value(args, k).map_or(Ok(0), |v| v.parse().map_err(|_| Fault::deck(format!("{k} needs a number, not {v}"))))
 }
@@ -160,7 +166,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
         "pattern" => {
             let file: &Path = first
                 .ok_or_else(|| {
-                    Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME | --style ALL] [--effects NAME] [--pressure N] [--turn N]")
+                    Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME | --style ALL] [--effects NAME] [--pressure N] [--hand NAME] [--turn N]")
                 })?
                 .as_ref();
             let text = std::fs::read_to_string(file).map_err(|e| Fault::deck(format!("I can't read {}: {e}", file.display())))?;
@@ -175,7 +181,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             let (clip, by) = p.play(
                 &shelf::folder(),
                 &music,
-                Way { style: if every { "" } else { style(args)? }, effects: effects(args)?, press: press(args)? },
+                Way { style: if every { "" } else { style(args)? }, effects: effects(args)?, press: press(args)?, hand: hand(args)? },
                 turn,
             )?;
             // Next to the one it was made from, and never over it.
@@ -186,7 +192,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             // The same notes on the same instrument, in every way of playing there is.
             for s in touch::STYLES.iter().filter(|_| every) {
                 say(s.name);
-                p.play(&shelf::folder(), &music, Way { style: s.name, effects: effects(args)?, press: press(args)? }, turn)?
+                p.play(&shelf::folder(), &music, Way { style: s.name, effects: effects(args)?, press: press(args)?, hand: hand(args)? }, turn)?
                     .0
                     .save(&dir.join(format!("{} - {}.wav", files::safe_name(&p.name), s.name)))?;
             }
@@ -195,7 +201,9 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
         }
         _ => {
             let (Some(from), Some(to)) = (first, args.get(1).filter(|a| !a.starts_with("--"))) else {
-                return Err(Fault::deck("sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]"));
+                return Err(Fault::deck(
+                    "sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--hand NAME] [--turn N]",
+                ));
             };
             let (raw, other) = open(from.as_ref(), args.iter().any(|a| a == "--mine"), &on, step)?;
             let r = replay::remix(
@@ -203,7 +211,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
                 &raw.tracks,
                 &shelf::folder(),
                 &kind_of_music(args)?,
-                Way { style: style(args)?, effects: effects(args)?, press: press(args)? },
+                Way { style: style(args)?, effects: effects(args)?, press: press(args)?, hand: hand(args)? },
                 number(args, "--turn")?.max(0) as usize,
                 say,
             )?;

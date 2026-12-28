@@ -6,7 +6,8 @@ use crate::bench_desk::{MINT, PINK, SKY, VIOLET};
 use crate::desk::{Desk, Look, Tone, Widget, glass, key, speed_line};
 use crate::paint::{Face, Fonts, Painter, Rect, blend, ink};
 use crate::tracks::Tk;
-use decks_core::pattern::{Pattern, row};
+use decks_core::pattern::{Figure, Pattern, row};
+use decks_core::rudiments::{self, Job};
 use decks_score::{BAR, Kind};
 use std::sync::Arc;
 
@@ -15,12 +16,17 @@ const ROWS: usize = 20;
 /// Room for the names of the rows.
 const NAMES: f32 = 78.0;
 
+/// One stroke of a rudiment as it is drawn: when, how hard, and which hand.
+type Beat = (f32, f32, &'static str);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
     kind: Kind,
     steps: usize,
     /// The name of each row, and what is on each step: nothing, soft, normal, loud, or ringing on.
     rows: Vec<(String, Vec<u8>)>,
+    /// Rudiments: the row, and of every stroke the place in steps, how hard, and the letter of its hand.
+    figures: Vec<(usize, Vec<Beat>)>,
     at: Option<usize>,
 }
 
@@ -41,7 +47,22 @@ impl Grid {
             }
             (row(p.kind, pitch), l)
         };
-        Grid { kind: p.kind, steps: p.steps, rows: p.rows(ROWS).into_iter().map(line).collect(), at: at.filter(|a| *a < long) }
+        let rows = p.rows(ROWS);
+        let strokes = |f: &Figure| {
+            let one = |s: rudiments::Stroke| {
+                let letter = match (s.job, s.left) {
+                    (Job::Grace | Job::Buzz, _) => "",
+                    (Job::Accent, true) => "L",
+                    (Job::Accent, false) => "R",
+                    (_, true) => "l",
+                    (_, false) => "r",
+                };
+                ((f.at as f32 + s.at * p.steps as f32).rem_euclid(long as f32), s.loud, letter)
+            };
+            rudiments::ALL[f.what].strokes(p.bpm).into_iter().map(one).collect()
+        };
+        let figures = p.figures.iter().filter_map(|f| Some((rows.iter().position(|r| *r == f.pitch)?, strokes(f)))).collect();
+        Grid { kind: p.kind, steps: p.steps, rows: rows.into_iter().map(line).collect(), figures, at: at.filter(|a| *a < long) }
     }
 }
 
@@ -283,15 +304,28 @@ impl Desk {
             put(last.cell(i, 4, 1), act, label, false, dead);
         }
         let row = r.bottom(38.0);
+        let drums = p.kind == Kind::Drums;
+        let figure = a.figure.checked_sub(1).filter(|_| drums).map(|i| &rudiments::ALL[i]);
         let change = [
-            (Apart::Move(false), "NOTES DOWN", p.kind == Kind::Drums),
-            (Apart::Move(true), "NOTES UP", p.kind == Kind::Drums),
+            (if drums { Apart::Figure(false) } else { Apart::Move(false) }, "NOTES DOWN", false),
+            (if drums { Apart::Figure(true) } else { Apart::Move(true) }, "NOTES UP", false),
             (Apart::Undo, "UNDO", !a.can_undo()),
             (Apart::Deck, "TO CUT + REMIX", false),
         ];
         for (i, (act, label, dead)) in change.into_iter().enumerate() {
-            put(row.cell(i, 4, 1), act, label, false, dead);
+            let at = row.cell(i, 4, 1);
+            match act {
+                Apart::Figure(false) => put(Rect { w: 38.0, ..at }, act, "<", false, false),
+                Apart::Figure(true) => put(Rect { x: at.x + at.w - 38.0, w: 38.0, ..at }, act, ">", false, false),
+                _ => put(at, act, label, false, dead),
+            }
         }
+        if drums {
+            let at = Rect { x: row.x + 38.0, w: row.cell(1, 4, 1).x + row.cell(1, 4, 1).w - row.x - 76.0, ..row }.inset(2.0);
+            let value = figure.map_or("ONE STROKE", |f| f.name).into();
+            out.push(Widget { at, act: Act::Nothing, look: Look::Readout { name: "A CLICK PUTS DOWN", value, tone: Tone::Green } });
+        }
+        let mut put = |at: Rect, act, label: &str, lit, dead| out.push(key(at.inset(2.0), Act::Apart(act), label, lit, Tone::Green, dead));
         let mut top = r.top(42.0);
         let w = top.w;
         put(
@@ -315,7 +349,11 @@ impl Desk {
         r.bottom(4.0);
         let where_ = p.places.first().map_or(String::new(), |x| format!(", first heard clearly at {}", clock(x.0)));
         let changed = if a.changed() { " CHANGED" } else { "" };
-        out.push(words(r.bottom(22.0), format!("{}{changed}: {:.0} beats a minute{where_}", p.name, p.bpm)));
+        let about = match figure {
+            Some(f) => format!("{}: {}. Click where it begins.", f.name, f.say),
+            None => format!("{}{changed}: {:.0} beats a minute{where_}", p.name, p.bpm),
+        };
+        out.push(words(r.bottom(22.0), about));
         let look = Look::Grid(Box::new(Grid::new(p, app.step_now())));
         out.push(Widget { at: r, act: Act::Grid, look });
     }
@@ -338,17 +376,19 @@ impl Desk {
             if v.is_empty() { or } else { v }
         }
         let act = |one: fn(bool) -> Apart, all: fn(bool) -> Tk, up| if a.one { Act::Apart(one(up)) } else { Act::Tracks(all(up)) };
-        let (music, style, effects, press) =
-            if a.one { (a.music(), a.style, a.effects, a.press) } else { (&*by.music, &*by.style, &*by.effects, &*by.press) };
+        let (music, style, effects, press, hand) =
+            if a.one { (a.music(), a.style, a.effects, a.press, a.hand) } else { (&*by.music, &*by.style, &*by.effects, &*by.press, &*by.hand) };
         let m = |up| act(Apart::Music, Tk::Music, up);
         set(row.left(row.w * 0.5), m(false), m(true), "INSTRUMENTS FOR", any(music, "ANY"));
         let m = |up| act(Apart::Style, Tk::Style, up);
         set(row, m(false), m(true), "PLAYED LIKE", any(style, "AS THE MUSIC"));
         let mut row = r.top(44.0);
         let m = |up| act(Apart::Effects, Tk::Effects, up);
-        set(row.left(row.w * 0.5), m(false), m(true), "EFFECTS", any(effects, "AS THE MUSIC"));
+        set(row.left(row.w * 0.34), m(false), m(true), "EFFECTS", any(effects, "AS THE MUSIC"));
         let m = |up| act(Apart::Press, Tk::Press, up);
-        set(row, m(false), m(true), "PRESSURE", any(press, "AS IN THE SONG"));
+        set(row.left(row.w * 0.5), m(false), m(true), "PRESSURE", any(press, "AS IN THE SONG"));
+        let m = |up| act(Apart::Hand, Tk::Hand, up);
+        set(row, m(false), m(true), "STRUCK WITH", any(hand, "WHAT SUITS"));
         let row = r.top(44.0);
         out.push(key(row.cell(0, 2, 1).inset(2.0), Act::Apart(Apart::All), "SWAP ALL, LIVE", false, Tone::Green, dead));
         out.push(key(row.cell(1, 2, 1).inset(2.0), Act::Apart(Apart::Remix), "MAKE A FILE", false, Tone::Green, dead));
@@ -400,6 +440,19 @@ impl Desk {
                     0 => p.fill(Rect::new(x(i) + w / 2.0 - 0.8, y + h / 2.0 - 0.8, 1.6, 1.6), 0.0, ink::EDGE, 0.7),
                     4 => p.fill(Rect::new(x(i) - 0.7, y + h * 0.36, w, h * 0.28), 0.0, blend(c, ink::VOID, 0.45), 1.0),
                     v => p.fill(at, 2.0, blend(c, ink::VOID, [0.0, 0.55, 0.25, 0.0][usize::from(*v)]), 1.0),
+                }
+            }
+        }
+        for (n, strokes) in &g.figures {
+            let y = r.y + *n as f32 * h;
+            for (at, loud, letter) in strokes {
+                // As high as it is hard.
+                let high = (h - 2.4) * loud.clamp(0.15, 1.0);
+                let wide = if letter.is_empty() { 1.6 } else { (w * 0.42).clamp(2.4, 9.0) };
+                let left = r.x + NAMES + at * w + 0.7;
+                p.fill(Rect::new(left, y + h - 1.2 - high, wide, high).within(r), 0.0, blend(c, ink::TEXT, 0.35), 1.0);
+                if !letter.is_empty() && w > 14.0 {
+                    p.text(left + wide + 1.0, y + h - 3.0, Face::Text, (h * 0.62).min(11.0), 0.0, ink::TEXT, letter);
                 }
             }
         }

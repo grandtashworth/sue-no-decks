@@ -6782,5 +6782,19 @@
     "bytes": 4052402549
    }
   ]
+ },
+ {
+  "name": "BMC Slap Bass",
+  "credit": "bmccosar, on ccMixter",
+  "licence": "CC-BY 3.0",
+  "page": "https://ccmixter.org/files/bmccosar/13742",
+  "files": [
+   {
+    "url": "https://ccmixter.org/content/bmccosar/bmccosar_-_BMC_slap_bass_samples.zip",
+    "as": "BMC_slap_bass_samples.zip",
+    "sha256": "6b2af3543dd111b9f62b53544c4a02ae633fb775e20b42591e006a3c0d610d53",
+    "bytes": 896296
+   }
+  ]
  }
 ]

@@ -30,7 +30,7 @@ fn main() {
         let Some(was) = pressure::read(&part, &notes, &kind, false) else { continue };
         for effects in [""] {
             for press in ["NONE, A MACHINE", "", "TWICE AS MUCH"] {
-                let way = Way { style: "", effects, press };
+                let way = Way { effects, press, ..Way::default() };
                 let Ok((c, _, _)) = replay::chair(&raw.song, &raw.tracks, &[i], &shelf::folder(), "METAL", way, 0, Some((from, to))) else {
                     continue;
                 };
@@ -40,14 +40,15 @@ fn main() {
                     agree(&get(&was), &get(&now))
                 };
                 println!(
-                    "{:8} {:4} strokes, effects {:4}, pressure {:16} level {:+.2}  brightness {:+.2}  snap {:+.2}",
+                    "{:8} {:4} strokes, effects {:4}, pressure {:16} level {:+.2}  brightness {:+.2}  snap {:+.2}  dies {:+.2}",
                     p.name,
                     was.len(),
                     if effects.is_empty() { "ON" } else { effects },
                     if press.is_empty() { "AS IN THE SONG" } else { press },
                     of(|f| f.level),
                     of(|f| f.tone.unwrap_or(0.0)),
-                    of(|f| f.snap)
+                    of(|f| f.snap),
+                    of(|f| f.dies)
                 );
             }
         }

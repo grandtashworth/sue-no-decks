@@ -242,11 +242,35 @@ pub struct Way<'a> {
     pub style: &'a str,
     pub effects: &'a str,
     pub press: &'a str,
+    /// What strings are struck with, by a name from `HANDS`. Empty is whatever suits.
+    pub hand: &'a str,
+}
+
+/// What a string can be struck with, and how an instrument's description says that.
+pub const HANDS: [(&str, &str); 5] =
+    [("", ""), ("FINGERS", "played with fingers"), ("PICK", "played with a pick"), ("SLAP", "slap"), ("PALM MUTED", "palm muted")];
+
+pub fn next_hand(now: &str, up: bool) -> &'static str {
+    let n = HANDS.len();
+    let at = HANDS.iter().position(|h| h.0 == now).unwrap_or(0);
+    HANDS[(at + if up { 1 } else { n - 1 }) % n].0
+}
+
+/// What a note is played from, where somebody recorded that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Take {
+    Long,
+    /// Stopped at once: a hand on the strings, a bow that bounces.
+    Short,
+    /// Hardly a note, only the touch of it.
+    Ghost,
+    /// Pulled off the neck by a finger, so that it snaps back.
+    Pop,
 }
 
 impl<'a> From<(&'a str, &'a str)> for Way<'a> {
     fn from((style, effects): (&'a str, &'a str)) -> Way<'a> {
-        Way { style, effects, press: "" }
+        Way { style, effects, ..Way::default() }
     }
 }
 
@@ -281,6 +305,10 @@ pub struct Stroke {
     pub tied: bool,
     pub short: bool,
     pub mute: bool,
+    pub ghost: bool,
+    pub pop: bool,
+    /// How much sooner it dies than it would by itself, in dB a second: the other hand lets go of it.
+    pub dies: f32,
 }
 
 /// Luck that is the same every time: from 0 to 1.
@@ -318,13 +346,16 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
         tied: false,
         short: false,
         mute: false,
+        ghost: false,
+        pop: false,
+        dies: 0.0,
     };
     // What the hand did in the song goes with the note, whatever happens to its time.
     let felt = |t: f32| how.felt.as_ref().and_then(|f| pressure::at(f, t)).map(|f| pressure::scaled(f, how.press));
     let stroke = |n: &Note| {
         let mut s = stroke(n);
         if let Some(f) = felt(n.start) {
-            (s.loud, s.tone, s.snap, s.mute) = (f.hard, f.tone, f.snap, f.muted);
+            (s.loud, s.tone, s.snap, s.mute, s.dies) = (f.hard, f.tone, f.snap, f.muted, f.dies);
         } else if how.press == 0.0 {
             s.loud = pressure::USUAL;
         }
@@ -468,6 +499,7 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
     glue(&mut chords, hand, how);
 
     let mut out: Vec<Stroke> = Vec::with_capacity(notes.len());
+    let tops: Vec<i32> = chords.iter().map(|c| c.0[0].key).collect();
     for (i, (c, _)) in chords.into_iter().enumerate() {
         let alone = c.len() == 1;
         for (k, mut n) in c.into_iter().enumerate() {
@@ -478,6 +510,13 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
             // A hand that was heard on the strings needs no luck.
             let heard = how.felt.is_some().then_some(n.mute);
             n.mute = strings && long < 0.3 && n.key < 57 && how.mutes.or(heard).unwrap_or(luck(i, 5) < s.mute && (how.free || s.mute > 0.5));
+            // Hardly more than the touch of a finger, between the others.
+            n.ghost = n.mute && n.loud < 0.35;
+            // The song says which one snapped. Without one, it's the octave above the thumb.
+            let jump = i > 0 && n.key - tops[i - 1] >= 7;
+            n.pop = hand == Hand::Bass
+                && !n.mute
+                && if how.felt.is_some() { n.snap > 2.5 && n.tone.unwrap_or(0.0) > 2.0 || jump && n.loud > 0.7 } else { jump };
             // The short recordings of strings are muted ones.
             n.short = !n.tied && (n.mute || long < quick && !(strings && how.mutes == Some(false)));
             let depth = match hand {
@@ -629,7 +668,7 @@ pub struct Sound {
 }
 
 pub trait Sounds {
-    fn get(&mut self, key: i32, loud: f32, short: bool) -> Option<Sound>;
+    fn get(&mut self, key: i32, loud: f32, take: Take) -> Option<Sound>;
 }
 
 /// Between the frames of a recording, a curve through four of them.
@@ -732,7 +771,13 @@ pub fn play(
     let (_, both, skip) = hand.joint();
     let mut before: Option<Before> = None;
     for (i, s) in strokes.iter().enumerate() {
-        let Some(sound) = from.get(s.key, s.loud, s.short) else {
+        let take = match s {
+            Stroke { ghost: true, .. } => Take::Ghost,
+            Stroke { short: true, .. } => Take::Short,
+            Stroke { pop: true, .. } => Take::Pop,
+            _ => Take::Long,
+        };
+        let Some(sound) = from.get(s.key, s.loud, take) else {
             before = None;
             continue;
         };
@@ -833,6 +878,10 @@ pub fn play(
                 e *= settle + (start - settle) * (-(i as f32) / (0.12 * rate)).exp();
                 e *= ((i + 1) as f32 / blend as f32).min(1.0);
             }
+            // A finger that holds a string loosely lets it die early. One that lets go does it at once.
+            if s.dies > 0.0 && !sound.short {
+                e *= 10f32.powf(-(s.dies * i as f32 / rate).min(24.0) / 20.0);
+            }
             if s.mute && !sound.short {
                 e *= (-(i as f32) / (0.09 * rate)).exp();
             }
@@ -858,7 +907,7 @@ mod tests {
     /// A saw at the right pitch that starts softly and holds, with a phase of its own for each note.
     struct Tone(f32);
     impl Sounds for Tone {
-        fn get(&mut self, key: i32, _: f32, _: bool) -> Option<Sound> {
+        fn get(&mut self, key: i32, _: f32, _: Take) -> Option<Sound> {
             let wave = (0..(self.0 * RATE as f32) as usize)
                 .map(|i| {
                     let t = i as f32 / RATE as f32;
@@ -990,6 +1039,7 @@ mod tests {
             tone: Some([6.0, -6.0, 0.0, 0.0][i]),
             snap: 0.0,
             muted: i == 2,
+            dies: 0.0,
         });
         let h = How { felt: Some(felt.collect()), ..how("METAL", true) };
         let p = plan(&notes, Hand::Guitar, &How { bpm: None, ..h });
@@ -1003,5 +1053,32 @@ mod tests {
         let long = [Note { start: 0.0, end: 5.0, pitch: 60, loud: 0.8 }];
         let f = sound(&long, Hand::Organ, &how("GOSPEL", false), 1.0);
         assert!(dip(&f, 0.3, 4.9) > 0.7, "{}", dip(&f, 0.3, 4.9));
+    }
+
+    #[test]
+    fn a_thumb_slaps_and_a_finger_pulls_the_octave() {
+        let note = |i: usize, pitch, loud| Note { start: i as f32 * 0.3, end: i as f32 * 0.3 + 0.25, pitch, loud };
+        let notes = [note(0, 36, 0.7), note(1, 48, 0.7), note(2, 36, 0.7), note(3, 38, 0.7)];
+        let pops: Vec<bool> = plan(&notes, Hand::Bass, &how("FUNK", false)).iter().map(|s| s.pop).collect();
+        assert_eq!(pops, [false, true, false, false]);
+        assert!(plan(&notes, Hand::Guitar, &how("FUNK", false)).iter().all(|s| !s.pop), "only on a bass");
+        // The song says one is hardly touched, and that another is let go of early.
+        let felt: Vec<Felt> = notes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Felt {
+                at: n.start,
+                hard: if i == 2 { 0.2 } else { 0.6 },
+                level: 0.5,
+                tone: None,
+                snap: 0.0,
+                muted: i == 2,
+                dies: if i == 3 { 30.0 } else { 0.0 },
+            })
+            .collect();
+        let s = plan(&notes, Hand::Bass, &How { felt: Some(felt), ..how("FUNK", false) });
+        assert!(s[2].ghost && !s[0].ghost && !s[3].ghost);
+        assert_eq!(s[3].dies, 30.0);
+        assert_eq!(next_hand(next_hand("", true), false), "");
     }
 }

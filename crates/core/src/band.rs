@@ -217,7 +217,7 @@ struct Few<'a> {
 }
 
 impl touch::Sounds for Few<'_> {
-    fn get(&mut self, key: i32, _: f32, _: bool) -> Option<Sound> {
+    fn get(&mut self, key: i32, _: f32, _: touch::Take) -> Option<Sound> {
         let (own, c) = self.from.iter().min_by_key(|l| (l.0 - key).abs())?;
         let wave = self.ready.entry(key).or_insert_with(|| Arc::new(resample(&c.frames, 2f64.powf(f64::from(key - own) / 12.0))));
         Some(Sound { wave: wave.clone(), hard: pressure::USUAL, shakes: false, short: false })

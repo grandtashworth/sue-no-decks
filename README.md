@@ -182,6 +182,12 @@ On the stage you drag a player nearer or further away. Your own boards are kept 
 
 A song played again from its score is held against the song itself: which notes are struck and which are held, how loud each part is, how wide, how bright and in what sort of room.
 
+![A flam and a stroke of five in a drum fill](docs/rudiments.jpg)
+
+**Rudiments.** On drums, A CLICK PUTS DOWN one stroke or a set piece: a flam, a drag, open and closed fives, sevens and nines, long rolls, paradiddles, a ratamacue, 22 in all. Each stroke in it has its own hand, its own moment and its own pressure: a five creeps up on its accent, and the light notes of a flam are barely there. The grid draws every stroke as high as it is hard, with its hand beside it. How hard they fall was measured on 1,150 performances by real drummers ([Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) by Google LLC, CC BY 4.0). In a text file it is a line like `figure: OPEN FIVE on snare at step 13`.
+
+**Struck with.** A bass sounds different under two fingers, a pick, or a thumb that slaps while a finger pulls the octave. STRUCK WITH, on TAKE APART and ALL TRACKS, chooses fingers, a pick, slap or a palm on the strings, for basses and guitars. These are separate recordings, not an effect; where nobody recorded a guitar that way, the nearest is played. With WHAT SUITS, single notes that were only touched or pulled in the song still use those recordings if there are any. How well the other hand held a string is read from how early each note dies.
+
 A pattern is also a small text file, so you can change it in any editor:
 
 ```
@@ -199,8 +205,8 @@ kick     |X.....X...X.....|
 | On the command line | |
 |---|---|
 | `sue-no-decks patterns SONG [--mine]` | take a song apart. `--mine` says it is your own |
-| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed. `--style ALL` plays it in every style |
-| `sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]` | swap the instruments |
+| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--hand NAME] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed. `--style ALL` plays it in every style |
+| `sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--hand NAME] [--turn N]` | swap the instruments |
 | `sue-no-decks music update`, `sue-no-decks music WORDS` | read the index of your collection, and search it |
 
 **Whose is it?** What comes out of your own songs goes on the shelf MY SAMPLES, and is yours to use. What comes out of anybody else's is marked with their name. Practise with it, but don't publish it or send it to Suno: a riff on other instruments is still their riff. The notes are a draft by ear, as above.

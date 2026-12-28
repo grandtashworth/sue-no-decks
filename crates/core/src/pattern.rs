@@ -3,6 +3,7 @@
 //! that a person can read and change, and becomes a tab, sheet music, MIDI or sound from there.
 
 use crate::audio::{Clip, RATE};
+use crate::rudiments;
 use crate::touch::Way;
 use crate::{Fault, files, replay};
 use decks_score::{BAR, Kind, Note, Part, Song};
@@ -17,6 +18,15 @@ pub struct Hit {
     pub loud: f32,
 }
 
+/// A rudiment on a drum, from a step on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Figure {
+    pub at: usize,
+    pub pitch: u8,
+    /// Which one in `rudiments::ALL`.
+    pub what: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pattern {
     pub name: String,
@@ -26,6 +36,8 @@ pub struct Pattern {
     pub steps: usize,
     pub bars: usize,
     pub hits: Vec<Hit>,
+    /// Set pieces between them, finer than the steps are.
+    pub figures: Vec<Figure>,
     /// Where it is played, in seconds: the clearest one first.
     pub places: Vec<(f32, f32)>,
 }
@@ -258,7 +270,16 @@ fn part(song: &Song, part: &Part) -> Vec<Pattern> {
             places.swap(0, clear);
             let (from, to) = places[0];
             let bpm = if long > 1 && to > from { 60.0 * (len * BAR) as f32 / (to - from) } else { song.tempo() };
-            Pattern { name: format!("{} {what}", part.name.to_uppercase()), kind, bpm: (bpm * 10.0).round() / 10.0, steps, bars: len, hits, places }
+            Pattern {
+                name: format!("{} {what}", part.name.to_uppercase()),
+                kind,
+                bpm: (bpm * 10.0).round() / 10.0,
+                steps,
+                bars: len,
+                hits,
+                figures: vec![],
+                places,
+            }
         })
         .collect()
 }
@@ -279,6 +300,7 @@ pub fn take(song: &Song, part: &Part, from: usize, bars_: usize) -> Pattern {
         steps: song.steps(),
         bars: bars_,
         hits: sorted(hits, part.kind),
+        figures: vec![],
         places: vec![(a, b)],
     }
 }
@@ -304,6 +326,9 @@ impl Pattern {
         if !at.is_empty() {
             out += &format!("played at: {}\n", at.join(", "));
         }
+        for f in &self.figures {
+            out += &format!("figure: {} on {} at step {}\n", rudiments::ALL[f.what].name, row(self.kind, f.pitch), f.at + 1);
+        }
         out += "# X loud, x normal, o soft, - rings on, . nothing. A | after every bar.\n\n";
         for p in rows {
             let mut line = vec!['.'; self.long()];
@@ -326,7 +351,8 @@ impl Pattern {
 
     /// Text back to a pattern. What is wrong is said with its line, so it can be put right.
     pub fn read(text: &str) -> Result<Pattern, Fault> {
-        let mut p = Pattern { name: "PATTERN".into(), kind: Kind::Other, bpm: 100.0, steps: 4, bars: 0, hits: vec![], places: vec![] };
+        let mut p =
+            Pattern { name: "PATTERN".into(), kind: Kind::Other, bpm: 100.0, steps: 4, bars: 0, hits: vec![], figures: vec![], places: vec![] };
         let mut long = 0;
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
@@ -356,6 +382,19 @@ impl Pattern {
                             .filter_map(|s| s.trim().split_once('-'))
                             .filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
                             .collect();
+                    }
+                    "figure" => {
+                        let say = || {
+                            bad(format!(
+                                "\"{v}\" should be like: OPEN FIVE on snare at step 13. There are {}",
+                                rudiments::ALL.map(|r| r.name).join("; ")
+                            ))
+                        };
+                        let (what, rest) = v.rsplit_once(" on ").ok_or_else(say)?;
+                        let (drum, at) = rest.split_once(" at step ").ok_or_else(say)?;
+                        let at = at.trim().parse::<usize>().ok().and_then(|a| a.checked_sub(1)).ok_or_else(say)?;
+                        let pitch = pitch(Kind::Drums, drum.trim()).ok_or_else(say)?;
+                        p.figures.push(Figure { at, pitch, what: rudiments::named(what).ok_or_else(say)? });
                     }
                     other => return Err(bad(format!("I don't know the setting \"{other}\""))),
                 }
@@ -395,10 +434,14 @@ impl Pattern {
             }
             long = long.max(at);
         }
-        if p.hits.is_empty() {
+        if p.kind != Kind::Drums && !p.figures.is_empty() {
+            return Err(Fault::deck("Only drums have figures"));
+        }
+        if p.hits.is_empty() && p.figures.is_empty() {
             return Err(Fault::deck("There are no notes in that pattern"));
         }
-        p.bars = long.div_ceil(p.steps * BAR);
+        let last = p.figures.iter().map(|f| f.at + 1).max().unwrap_or(0);
+        p.bars = long.max(last).div_ceil(p.steps * BAR);
         p.hits = sorted(p.hits, p.kind);
         Ok(p)
     }
@@ -408,12 +451,74 @@ impl Pattern {
         let beat = 60.0 / self.bpm;
         let step = beat / self.steps as f32;
         let note = |h: &Hit| Note { start: h.at as f32 * step, end: (h.at + h.len) as f32 * step, pitch: h.pitch, loud: h.loud };
+        let mut notes: Vec<Note> = self.hits.iter().map(note).collect();
+        self.phrase(&mut notes);
+        let all = self.long() as f32 * step;
+        for f in &self.figures {
+            for s in rudiments::ALL[f.what].strokes(self.bpm) {
+                // What comes before the first beat, or lands after the last, is heard as it goes round.
+                let start = (f.at as f32 * step + s.at * beat).rem_euclid(all);
+                let start = if all - start < 1e-3 { 0.0 } else { start };
+                notes.push(Note { start, end: start + step * 0.5, pitch: f.pitch, loud: s.loud });
+            }
+        }
+        notes.sort_by(|a, b| a.start.total_cmp(&b.start));
         Song {
             title: self.name.clone(),
             artist: String::new(),
             beats: (0..=self.bars * BAR).map(|i| i as f32 * beat).collect(),
-            parts: vec![Part { name: self.name.clone(), kind: self.kind, notes: self.hits.iter().map(note).collect() }],
+            parts: vec![Part { name: self.name.clone(), kind: self.kind, notes }],
         }
+    }
+
+    /// Strokes in a row that all say the same are played hand to hand, and grow towards what follows.
+    /// Where the song or the person made them different, that stays.
+    fn phrase(&self, notes: &mut [Note]) {
+        if self.kind != Kind::Drums {
+            return;
+        }
+        for pitch in [38, 41, 45, 48] {
+            let on: Vec<usize> = (0..self.hits.len()).filter(|i| self.hits[*i].pitch == pitch).collect();
+            for run in on.chunk_by(|a, b| self.hits[*b].at == self.hits[*a].at + 1 && (self.hits[*b].loud - self.hits[*a].loud).abs() < 0.005) {
+                let n = run.len();
+                for (k, i) in run.iter().enumerate().filter(|_| n > 2) {
+                    notes[*i].loud *= (0.85 + 0.2 * k as f32 / (n - 1) as f32) * if k % 2 == 1 { 0.95 } else { 1.0 };
+                }
+            }
+        }
+    }
+
+    /// The steps a figure takes up. It may go on at the front.
+    fn spans(&self, f: &Figure) -> impl Fn(usize) -> bool + use<> {
+        let (long, at, n) = (self.long().max(1), f.at, (rudiments::ALL[f.what].beats() * self.steps as f32).ceil() as usize);
+        move |step| (step + long - at % long) % long <= n
+    }
+
+    /// The figure on a step of a drum.
+    pub fn figure(&self, at: usize, pitch: u8) -> Option<usize> {
+        self.figures.iter().position(|f| f.pitch == pitch && self.spans(f)(at))
+    }
+
+    /// Put a rudiment on a drum, in the place of what is there. On top of a figure it takes that away.
+    pub fn put(&mut self, at: usize, pitch: u8, what: usize) {
+        if at >= self.long() || self.kind != Kind::Drums || rudiments::ALL[what].beats() >= self.beats() as f32 {
+            return;
+        }
+        if let Some(i) = self.figure(at, pitch) {
+            self.figures.remove(i);
+            return;
+        }
+        let f = Figure { at, pitch, what };
+        let mine = self.spans(&f);
+        self.hits.retain(|h| h.pitch != pitch || !mine(h.at));
+        let mut others = std::mem::take(&mut self.figures);
+        others.retain(|o| {
+            let theirs = self.spans(o);
+            o.pitch != pitch || !(0..self.long()).any(|s| mine(s) && theirs(s))
+        });
+        others.push(f);
+        others.sort_by_key(|f| (f.at, f.pitch));
+        self.figures = others;
     }
 
     /// The rows to show, from the top: every drum, or the notes around the ones that are played.
@@ -440,6 +545,10 @@ impl Pattern {
     /// Press a step: nothing, normal, loud, soft, and nothing again.
     pub fn press(&mut self, at: usize, pitch: u8) {
         if at >= self.long() {
+            return;
+        }
+        if let Some(i) = self.figure(at, pitch) {
+            self.figures.remove(i);
             return;
         }
         match self.hits.iter().position(|h| h.pitch == pitch && (h.at..h.at + h.len).contains(&at)) {
@@ -597,5 +706,49 @@ mod tests {
         assert!(p.sound(&track).is_none());
         let p = Pattern { places: vec![(1.0, 3.0)], ..p };
         assert_eq!(p.sound(&track).unwrap().frames.len(), RATE as usize * 2);
+    }
+
+    #[test]
+    fn a_rudiment_is_put_on_a_drum_and_played_finer_than_the_steps() {
+        let mut p = Pattern::read("kind: drums\nbpm: 100\nsnare |....X.....xxx...|\nkick |X.......X.......|").unwrap();
+        let of = |n: &str| rudiments::named(n).unwrap();
+        p.put(12, 38, of("OPEN FIVE"));
+        assert!(p.hits.iter().all(|h| h.pitch != 38 || h.at < 12), "what was there makes way");
+        let t = p.text();
+        assert!(t.contains("figure: OPEN FIVE on snare at step 13"), "{t}");
+        assert_eq!(Pattern::read(&t).unwrap().text(), t);
+        let snare = |p: &Pattern| p.song().parts[0].notes.iter().filter(|n| n.pitch == 38).map(|n| (n.start, n.loud)).collect::<Vec<_>>();
+        let five = snare(&p).split_off(3);
+        assert_eq!(five.len(), 5);
+        assert!(five.windows(2).all(|w| (w[1].0 - w[0].0 - 0.075).abs() < 1e-4) && five[4].1 > five[3].1 + 0.2);
+        // A flam on the first beat has its light note at the end of the round.
+        p.put(0, 38, of("FLAM"));
+        let all = snare(&p);
+        assert!(all[0].0 == 0.0 && all.last().unwrap().0 > 2.36 && all.last().unwrap().1 < 0.4, "{all:?}");
+        // Again on the same place takes it away, and so does a click anywhere on it.
+        p.put(0, 38, of("FLAM"));
+        p.press(14, 38);
+        assert!(p.figures.is_empty());
+        // One that comes over the end goes on at the front, and two never sound at once.
+        p.put(14, 38, of("OPEN NINE"));
+        assert_eq!((p.figure(1, 38), p.figure(3, 38), p.figure(1, 36)), (Some(0), None, None));
+        p.put(12, 38, of("CLOSED FIVE"));
+        assert_eq!(p.figures.len(), 1);
+        for r in 0..rudiments::ALL.len() {
+            let mut p = Pattern::read("kind: drums\nbpm: 90\nkick |X...|....|").unwrap();
+            p.put(4, 38, r);
+            let s = p.song();
+            assert!(p.figures.len() == 1 && s.parts[0].notes.iter().all(|n| (0.0..5.34).contains(&n.start)));
+            assert!(!decks_score::gp5(&s).is_empty() && !decks_score::midi(&s).is_empty() && !decks_score::musicxml(&s).is_empty());
+        }
+        assert!(Pattern::read("kind: drums\nfigure: SOMETHING on snare at step 1\nkick |X...|").unwrap_err().text.contains("OPEN FIVE"));
+    }
+
+    #[test]
+    fn equal_strokes_go_hand_to_hand_and_what_was_played_stays() {
+        let loud = |t: &str| Pattern::read(t).unwrap().song().parts[0].notes.iter().map(|n| n.loud).collect::<Vec<_>>();
+        let run = loud("kind: drums\nsnare |xxxxX...|");
+        assert!(run[2] > run[0] && run[1] < run[2] && run[3] > run[1] && run[4] == 0.9, "{run:?}");
+        assert_eq!(loud("kind: drums\nsnare |XxoX....|"), [0.9, 0.6, 0.3, 0.9]);
     }
 }

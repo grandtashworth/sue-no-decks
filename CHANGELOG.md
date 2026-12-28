@@ -4,6 +4,16 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-28
+
+### Added
+
+- **Rudiments.** On TAKE APART a click in a drum pattern can put down a whole set piece: flams, drags, open and closed fives, sevens, nines, long rolls, paradiddles, ratamacues, 22 of them. Every stroke has its own hand, moment and pressure, and the grid shows them. The weights come from 1,150 performances by real drummers. Changed patterns keep them as a line of text.
+- **Struck with.** Basses and guitars can be played with FINGERS, a PICK, SLAP or PALM MUTED, on TAKE APART, on ALL TRACKS and with `--hand`. Each is another set of recordings. In a slapped line a finger pulls the octaves; in the others, notes that were hardly touched in the song become ghost notes, where somebody recorded those.
+- **The other hand.** A string that is held loosely dies early. The desk reads that from the song, note by note, and plays it.
+- A slap bass, by bmccosar on ccMixter (CC-BY 3.0). `tools/fetch.py get` and `tools/mix.py` fetch and tune it.
+- Equal quick strokes on one drum go hand to hand and grow a little towards the last.
+
 ## [0.27.0] - 2026-12-28
 
 ### Added

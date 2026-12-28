@@ -17,7 +17,7 @@ const SAYS: [&str; 9] = ["describe", "with", "loud", "bright", "rings", "rough",
 /// The song and the sheet a script starts from. The sheet is made up if nobody wrote one.
 fn base(from: &Path, music: &str) -> Result<(Raw, Sheet), Fault> {
     let mut raw = mine::raw(from)?;
-    let sheet = if from.is_dir() { replay::sheet(&raw.song, raw.tracks.clone(), music, 0) } else { replay::read(from)? };
+    let sheet = if from.is_dir() { replay::sheet(&raw.song, raw.tracks.clone(), music, 0, "") } else { replay::read(from)? };
     // The listener puts a deep line an octave wrong now and then. The script should say what is right.
     for p in raw.song.parts.iter_mut().filter(|p| p.kind != Kind::Drums) {
         let Some((_, s)) = sheet.stems.iter().find(|s| s.0.eq_ignore_ascii_case(&p.name)) else { continue };
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn only_what_was_changed_is_played_otherwise() {
         let r = raw();
-        let sheet = replay::sheet(&r.song, Default::default(), "ROCK", 0);
+        let sheet = replay::sheet(&r.song, Default::default(), "ROCK", 0, "");
         let was = write(Path::new("/nowhere"), &r, &sheet).unwrap();
         let (t, e) = notes(&was, &was, &r);
         assert!(e.is_empty());

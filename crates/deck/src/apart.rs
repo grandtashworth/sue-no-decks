@@ -5,13 +5,14 @@ use crate::bench::New;
 use crate::pages::Page;
 use crate::patterns;
 use crate::sound::Player;
-use crate::tracks::{PRESSURE, Tk};
+use crate::tracks::{HAND, PRESSURE, Tk};
 use decks_core::audio::{Clip, RATE};
 use decks_core::mine::{self, Shelved};
 use decks_core::music::{self, Track};
 use decks_core::pattern::Pattern;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, Level, Origin, files, fx, pressure, replay, rewrite, shelf, touch, touch::Way};
+use decks_core::{Fault, Level, Origin, files, fx, pressure, replay, rewrite, rudiments, shelf, touch, touch::Way};
+use decks_score::Kind;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -50,7 +51,10 @@ pub enum Apart {
     Effects(bool),
     /// How hard they play: as in the song, more, less, or like a machine.
     Press(bool),
+    Hand(bool),
     Move(bool),
+    /// What a click on a drum puts down: one stroke, or a rudiment.
+    Figure(bool),
     Undo,
     /// Onto deck A, to cut it.
     Deck,
@@ -140,6 +144,10 @@ pub struct Taken {
     pub effects: &'static str,
     /// How much of the pressure in the song is played.
     pub press: &'static str,
+    /// What strings are struck with.
+    pub hand: &'static str,
+    /// 0 is a single stroke, and then the rudiments.
+    pub figure: usize,
     pub scroll: (usize, usize),
     /// Which of `TIMES` the script is in.
     pub time: usize,
@@ -173,7 +181,9 @@ impl Taken {
 
     /// The notes themselves are others than the song played.
     pub fn new_notes(&self) -> bool {
-        self.picked.and_then(|i| self.patterns.get(i)).is_some_and(|p| self.now.as_ref().is_some_and(|n| n.hits != p.1.hits))
+        self.picked
+            .and_then(|i| self.patterns.get(i))
+            .is_some_and(|p| self.now.as_ref().is_some_and(|n| n.hits != p.1.hits || n.figures != p.1.figures))
     }
 
     pub fn speed(&self) -> f32 {
@@ -182,7 +192,7 @@ impl Taken {
     }
 
     pub fn way(&self) -> Way<'static> {
-        Way { style: self.style, effects: self.effects, press: self.press }
+        Way { style: self.style, effects: self.effects, press: self.press, hand: self.hand }
     }
 
     pub fn music(&self) -> &'static str {
@@ -199,7 +209,7 @@ impl Taken {
         (self.picture, self.song_at) = (Some((Arc::new((0..STROKES).map(wave).collect()), 214.0)), 41.6);
         let texts = [
             "name: DRUMS BEAT 1\nkind: drums\nbpm: 98\nplayed at: 12.2-14.6, 14.6-17.1, 17.1-19.5\nhat |x.o.x.o.x.o.x.o.|\nsnare |....X.......X..o|\nkick |X..x..X...X.....|",
-            "name: DRUMS FILL 1\nkind: drums\nbpm: 98\nplayed at: 41.6-44.1\ncrash |X...............|\nsnare |....X.xx........|\nhigh-tom |........X.x.....|\ntom |...........xX...|\nlow-tom |.............xXX|\nkick |X.....X...X.....|",
+            "name: DRUMS FILL 1\nkind: drums\nbpm: 98\nplayed at: 41.6-44.1\ncrash |X...............|\nsnare |....X.xx........|\nhigh-tom |........X.x.....|\ntom |...........xX...|\nlow-tom |.............xXX|\nkick |X.....X...X.....|\nfigure: OPEN FIVE on snare at step 13\nfigure: FLAM on snare at step 9",
             "name: BASS RIFF 1\nkind: bass\nbpm: 98\nplayed at: 12.2-17.1, 22.0-26.9\nG1 |......X-....x...|................|\nE1 |X--x.x....X-..x.|X--x.x..X---....|\nD1 |................|............X---|",
         ];
         self.patterns = texts.iter().filter_map(|t| Some((PathBuf::new(), Pattern::read(t).ok()?))).collect();
@@ -543,7 +553,10 @@ impl App {
     }
 
     pub fn press_step(&mut self, at: usize, pitch: u8) {
-        self.change_pattern(|p| p.press(at, pitch));
+        match self.apart.figure.checked_sub(1).filter(|_| self.apart.shown().is_some_and(|p| p.kind == Kind::Drums)) {
+            Some(what) => self.change_pattern(|p| p.put(at, pitch, what)),
+            None => self.change_pattern(|p| p.press(at, pitch)),
+        }
     }
 
     pub fn pattern_speed(&mut self, to: f32) {
@@ -846,6 +859,14 @@ impl App {
                 (self.apart.press, self.apart.other) = (pressure::next(self.apart.press, up), true);
                 again(self);
             }
+            Apart::Hand(up) => {
+                (self.apart.hand, self.apart.other) = (touch::next_hand(self.apart.hand, up), true);
+                again(self);
+            }
+            Apart::Figure(up) => {
+                let n = rudiments::ALL.len() + 1;
+                self.apart.figure = (self.apart.figure + if up { 1 } else { n - 1 }) % n;
+            }
             Apart::Move(up) => self.change_pattern(|p| *p = p.clone().moved(if up { 1 } else { -1 })),
             Apart::Undo => {
                 if let Some((p, other)) = self.apart.undo.pop() {
@@ -975,7 +996,9 @@ pub fn about(app: &App, a: Apart) -> String {
         Apart::Music(_) => "Which kind of music the instruments should suit: of this pattern at once, and of all the others when you press SWAP ALL.",
         Apart::Style(_) => "How the notes are played: how they flow into each other, swing, slide, shake and ring. The notes stay the same. AS THE MUSIC follows the kind of music. STRAIGHT is a machine.",
         Apart::Press(_) => PRESSURE,
+        Apart::Hand(_) => HAND,
         Apart::Effects(_) => "What the instruments go through: pedals, amplifier, echo, room. AS THE MUSIC gives each instrument what it usually has in that kind of music. DRY is the bare recording.",
+        Apart::Figure(_) => "What a click on a drum puts down: one stroke, or a rudiment such as a flam, a five or a paradiddle. Every stroke of it has its own hand and its own pressure. Click on one that is there to take it away.",
         Apart::Move(_) => "Moves all the notes one step on the piano, up or down. Drums stay as they are.",
         Apart::Deck => "Puts it on deck A as you hear it now and goes there, to cut it, change it and save it as a sample.",
         Apart::Undo => "Takes back the last change to the pattern.",

@@ -114,7 +114,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         }
         Act::Strip => here("The whole song. The marks are where the picked pattern was heard. Click anywhere to play the song from there."),
         Act::Grid => here(
-            "Each square is a step, each row a drum or a note. Click one for a note, again for louder, softer, and gone. The bright line is where it is playing.",
+            "Each square is a step, each row a drum or a note. Click one for a note, again for louder, softer, and gone. A rudiment shows every stroke with its hand, as high as it is hard. The bright line is where it is playing.",
         ),
         Act::Lane(_) => here("Turns this line off or on, to hear the song without it."),
         Act::Row(_) => {

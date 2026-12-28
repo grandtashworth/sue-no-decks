@@ -30,6 +30,7 @@ pub mod real;
 pub mod recipe;
 pub mod replay;
 pub mod rewrite;
+pub mod rudiments;
 pub mod shelf;
 pub mod song;
 pub mod touch;

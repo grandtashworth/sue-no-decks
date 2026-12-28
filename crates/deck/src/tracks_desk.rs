@@ -166,9 +166,10 @@ impl Desk {
             (Tk::Style, "PLAYED LIKE", or(&by.style, "AS THE MUSIC")),
             (Tk::Effects, "EFFECTS", or(&by.effects, "AS THE MUSIC")),
             (Tk::Press, "PRESSURE", or(&by.press, "AS IN THE SONG")),
+            (Tk::Hand, "STRUCK WITH", or(&by.hand, "WHAT SUITS")),
         ];
         for (n, (act, name, value)) in sets.into_iter().enumerate() {
-            let mut at = how.cell(n, 4, 1);
+            let mut at = how.cell(n, 5, 1);
             out.push(key(at.left(34.0).inset(2.0), Act::Tracks(act(false)), "<", false, Tone::Green, i.is_none()));
             out.push(key(at.right(34.0).inset(2.0), Act::Tracks(act(true)), ">", false, Tone::Green, i.is_none()));
             out.push(Widget { at: at.inset(2.0), act: Act::Nothing, look: Look::Readout { name, value, tone: Tone::Green } });

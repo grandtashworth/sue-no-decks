@@ -77,6 +77,8 @@ pub struct By {
     pub effects: String,
     /// How much of the pressure in the song is played. Empty is all of it.
     pub press: String,
+    /// What strings are struck with, by a name from `touch::HANDS`. Empty is whatever suits.
+    pub hand: String,
     pub turn: usize,
 }
 

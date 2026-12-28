@@ -21,6 +21,8 @@ pub struct Felt {
     pub snap: f32,
     /// The hand lies on the strings.
     pub muted: bool,
+    /// How much sooner it dies than usual, in dB a second. How well the other hand holds it.
+    pub dies: f32,
 }
 
 pub const USUAL: f32 = 0.6;
@@ -179,6 +181,8 @@ pub fn read(track: &[Frame], notes: &[Note], kind: &str, dirty: bool) -> Option<
             tone: band.is_none().then_some((top * 0.8).clamp(-10.0, 8.0)),
             snap: if band.is_none() && v[2].is_finite() { ((v[2] - usual[2]) * 0.5).clamp(-5.0, 5.0) } else { 0.0 },
             muted: v[3] > 9.0 && died > 5.0,
+            // Between a level at the start and one 0.1 s later. Less than 2 dB is only chance.
+            dies: if matches!(kind, "guitar" | "bass") && died > 2.0 { ((died - 2.0) * 10.0 * 0.7).min(60.0) } else { 0.0 },
         }
     });
     Some(felt.collect())
@@ -195,7 +199,7 @@ pub fn read_drum(track: &[Frame], notes: &[Note], kind: &str, noise: &[f32]) -> 
     }
     let (under, clear): (Vec<Note>, Vec<Note>) = notes.iter().partition(|n| noise.iter().any(|t| (t - n.start).abs() < 0.035));
     let mut felt = read(track, &clear, kind, false)?;
-    felt.extend(under.iter().map(|n| Felt { at: n.start, hard: USUAL, level: 0.0, tone: None, snap: 0.0, muted: false }));
+    felt.extend(under.iter().map(|n| Felt { at: n.start, hard: USUAL, level: 0.0, tone: None, snap: 0.0, muted: false, dies: 0.0 }));
     felt.sort_by(|a, b| a.at.total_cmp(&b.at));
     Some(felt)
 }
@@ -239,6 +243,7 @@ pub fn scaled(f: &Felt, by: f32) -> Felt {
         hard: self::loud((db(f.hard) - db(USUAL)) * by),
         tone: f.tone.map(|t| (t * by).clamp(-14.0, 11.0)),
         snap: (f.snap * by).clamp(-8.0, 8.0),
+        dies: f.dies * by,
         ..*f
     }
 }

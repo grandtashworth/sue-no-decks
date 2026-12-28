@@ -11,6 +11,7 @@ CC-BY and CC-BY-SA ask for the maker's name wherever the sounds are used, so put
 | [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) | Karoryfer Samples | CC0 1.0 |
 | [Black And Blue Basses](https://github.com/sfzinstruments/karoryfer.black-and-blue-basses) | Karoryfer Samples | CC0 1.0 |
 | [Black And Green Guitars](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars) | Karoryfer Samples | CC0 1.0 |
+| [BMC Slap Bass](https://ccmixter.org/files/bmccosar/13742) | bmccosar, on ccMixter | CC-BY 3.0 |
 | [Body Percussion](https://github.com/sfzinstruments/body_percussion) | sfzinstruments | CC0 1.0 |
 | [Calliope](https://github.com/freepats/synth-calliope) | FreePats project | CC0 1.0 |
 | [Caveman Cosmonaut](https://github.com/sfzinstruments/karoryfer.caveman-cosmonaut) | Karoryfer Samples | CC0 1.0 |
