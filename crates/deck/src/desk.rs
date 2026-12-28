@@ -84,6 +84,7 @@ pub enum Look {
     Stompbox(Box<crate::stomp_desk::Stompbox>),
     /// A pedal on the shelf, and whether there is no room for it.
     Shelf(usize, bool),
+    Rig(Box<crate::stomp_desk::RigCard>),
     Stage(Box<crate::stomp_desk::Stage>),
     Slide {
         name: &'static str,
@@ -347,15 +348,10 @@ impl Desk {
                 ]
             }
             Page::Pedals => {
-                let what = all.top(h * 0.195);
-                let mut low = all.bottom((h * 0.29).max(180.0));
-                let stage = low.right(w * 0.32);
-                vec![
-                    (what, "1  WHAT GOES THROUGH THEM?"),
-                    (all, "2  THE BOARD"),
-                    (low, "3  THE SHELF: PRESS ONE TO PUT IT ON"),
-                    (stage, "NEAR OR FAR"),
-                ]
+                let mut what = all.top((h * 0.24).max(152.0));
+                let low = all.bottom((h * 0.28).max(176.0));
+                let stage = what.right(w * 0.24);
+                vec![(what, "1  WHO GOES THROUGH WHAT"), (all, "2  THE BOARD"), (low, "3  THE SHELF: PRESS ONE TO PUT IT ON"), (stage, "NEAR OR FAR")]
             }
             Page::Voice => {
                 let a = all.top(h * 0.46);
@@ -1261,6 +1257,7 @@ impl Desk {
             Look::Grid(g) => self.draw_grid(p, r, g),
             Look::Strip(s) => self.draw_strip(p, r, s),
             Look::Stompbox(s) => self.draw_stompbox(p, r, s),
+            Look::Rig(c) => self.draw_rig(p, r, c),
             Look::Shelf(i, dead) => self.draw_shelf(p, r, *i, *dead),
             Look::Stage(s) => self.draw_stage(p, r, s),
             Look::Ruler { span, head, text, parts } => self.draw_ruler(p, r, *span, *head, text, parts),
@@ -1596,7 +1593,7 @@ pub fn key(at: Rect, act: Act, label: &str, lit: bool, tone: Tone, dead: bool) -
 
 /// Whether this is something that goes down when it is pressed.
 pub fn moves(l: &Look) -> bool {
-    matches!(l, Look::Key { .. } | Look::Shelf(..) | Look::Song { .. } | Look::Card { .. })
+    matches!(l, Look::Key { .. } | Look::Rig(_) | Look::Shelf(..) | Look::Song { .. } | Look::Card { .. })
 }
 
 /// A key that is held down: in the shadow of the ones around it.
@@ -1663,7 +1660,7 @@ fn key_text(fonts: &Fonts, r: Rect, label: &str, tag: &str) -> (f32, f32) {
     ((size * ((r.w - 14.0 - price) / wide).min(1.0)), price)
 }
 
-fn draw_key(p: &mut Painter, r: Rect, label: &str, tag: &str, lit: bool, tone: Tone, dead: bool) {
+pub fn draw_key(p: &mut Painter, r: Rect, label: &str, tag: &str, lit: bool, tone: Tone, dead: bool) {
     let (mid, high) = tone.ink();
     // It sits in a hole in the panel. A lit one is a lamp under milk glass.
     p.fill(r, 3.0, (12, 11, 10), 1.0);

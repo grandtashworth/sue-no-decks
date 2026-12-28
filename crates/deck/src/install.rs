@@ -125,6 +125,15 @@ fn fill(app: &mut App) {
     app.decks[0].at = 9 * RATE as usize;
     app.apart.demo();
     app.stomps.demo();
+    let rigs = [
+        (0, "THE LONG HUG 4 6 > HOT PLATE 3 3"),
+        (1, "THE LONG HUG 7 4 > (GREEN WITH ENVY 3 3) > BOTTOM FEEDER 5 6 5 5 > THE FRIDGE 7 5"),
+        (2, "GOOD VIBES ONLY 3 6 > CATHEDRAL OF DOUBT 4 6"),
+        (3, "GREEN WITH ENVY 6 5 > MARTIAL LAW 8 4 7 5 > FOUR TWELVES AND A FUNERAL 5 5 > SPACE ECCCHO 4 4 3"),
+    ];
+    for (i, b) in rigs {
+        app.bench.song.set_rig(i, decks_core::pedals::Rig { board: b.into(), ..Default::default() });
+    }
     let own = [("0:16 Cold Harbour", 8), ("0:48 Cold Harbour", 8), ("1:20 Cold Harbour", 8), ("foghorn", 4)];
     for (i, (name, beats)) in own.into_iter().enumerate() {
         app.bench.song.pads.push(decks_core::song::Pad { slot: 8 + i, name: name.into(), file: "none.wav".into(), beats, fits: true });

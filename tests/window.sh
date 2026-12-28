@@ -120,11 +120,11 @@ sleep .3; shot 9-apart
 rigs() { say deck_status | python3 -c 'import json,sys; s=json.load(sys.stdin)["players"]; sys.exit(not eval(sys.argv[1]))' "$1"; }
 # Pedals: one for the bass from the shelf, its first dial turned up, off and on, and the player sent back.
 page 1262 95; until_ok has deck_status '{}' '"page": "pedals"' || fail "PEDALS did nothing"
-page 1035 216; page 743 659; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 6 4"' || fail "a pedal from the shelf: $(say deck_status)"
-drag 763 440 763 408; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4"' || fail "a dial: $(say deck_status)"
-page 812 568; until_ok rigs 's["BASS"]["pedals"] == "(VERMIN 8 4)"' || fail "its switch: $(say deck_status)"
-xdotool key ctrl+z; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4"' || fail "CTRL+Z on PEDALS: $(say deck_status)"
-drag 1338 734 1230 698; until_ok rigs 's["BASS"]["back"] > 6 and s["BASS"]["side"] < -1' || fail "the stage: $(say deck_status)"
+page 425 217; page 1254 663; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 6 4 > THE FRIDGE 6 4"' || fail "a pedal from the shelf: $(say deck_status)"
+drag 662 463 662 430; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4 > THE FRIDGE 6 4"' || fail "a dial: $(say deck_status)"
+page 715 577; until_ok rigs 's["BASS"]["pedals"] == "(VERMIN 8 4) > THE FRIDGE 6 4"' || fail "its switch: $(say deck_status)"
+xdotool key ctrl+z; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4 > THE FRIDGE 6 4"' || fail "CTRL+Z on PEDALS: $(say deck_status)"
+drag 1402 264 1354 240; until_ok rigs 's["BASS"]["back"] > 6 and s["BASS"]["side"] < -1' || fail "the stage: $(say deck_status)"
 sleep .3; shot 10-pedals
 page 1526 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 

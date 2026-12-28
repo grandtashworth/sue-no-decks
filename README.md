@@ -36,7 +36,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
 | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
 | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
-| **PEDALS** | step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
+| **PEDALS** | see who goes through what, step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
 | **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
 | **MY VOICE** | record, clean it up, make a Suno voice | free to record |
 
@@ -144,7 +144,13 @@ EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS
 
 ![Pedals on a board](docs/pedals.png)
 
-On PEDALS each box does one thing and the sound goes through them from left to right. Step on one while something plays and you hear it at once, in the middle of a note. The same goes for its switch, its dials, the order of the boxes and where the player stands. If something plays when you open the page, it goes on and the pedals are for that: deck A or B, a song in MY SONGS, a whole song in TAKE APART, a pattern, or one player of BUILD A SONG while all the others play on. WITHOUT and THE SONG are for comparing.
+On PEDALS each box does one thing and the sound goes through them from left to right. Step on one while something plays and you hear it at once, in the middle of a note. The same goes for its switch, its dials, the order of the boxes and where the player stands. If something plays when you open the page, it goes on and the pedals are for that: deck A or B, a song in MY SONGS, a whole song in TAKE APART, a pattern, or one player of BUILD A SONG while all the others play on.
+
+The top of the page shows who goes through what: a card for every player with the boxes on their board, in their own colours, crossed out where one is switched off, and a lamp for whoever is heard now. EVERYBODY plays the whole song with everybody's pedals on, and you can go from player to player while it runs. ONLY BASS is the bass by itself. WITHOUT and AS RECORDED are for comparing.
+
+There are 47 boxes: squeezers and filters, nine kinds of distortion, five amplifiers, three loudspeakers, things that swirl, turn, chop or climb, echoes and rooms, and a few that are broken on purpose. A distortion or an amplifier brings a loudspeaker along if there is none, because without one it fizzes.
+
+**Do they sound real?** Four of the distortions, four amplifiers and the loudspeakers were measured against real ones: the same guitar went through both, and the dials inside were set until they were alike. On playing that was not used for the setting, the tone is now 1.3 dB off on average (it was 4.2) and the way it moves 1.7 dB (it was 2.7). What was not measured was made by the book.
 
 Pedals are only heard on this page. Nothing is changed in a file until you press TO DECK B or PUT IT ON A PAD. The players of BUILD A SONG keep theirs in the song.
 
@@ -252,4 +258,4 @@ Rust, no browser inside, and no graphics card: every pixel is made on the proces
 
 ## Licence
 
-GPL-3.0-only. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and B612 Mono are under the SIL Open Font License, in `assets/fonts`.
+GPL-3.0-only. The loudspeakers on PEDALS are worked out from the recordings of [Guitar-TECHS](https://zenodo.org/records/14963133) (CC BY 4.0: real amplifiers, played and recorded by its authors; changed here into what a loudspeaker does by itself). The distortions, the amplifiers and the two ends of the large loudspeaker were measured against [EGFxSet](https://zenodo.org/records/7044411) (CC BY 4.0) and captures of real amplifiers from [NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0), of which nothing is included. Some kinds of boxes were suggested by what [Guitarix](https://guitarix.org) offers; none of its code is here. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and B612 Mono are under the SIL Open Font License, in `assets/fonts`.

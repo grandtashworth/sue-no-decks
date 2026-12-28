@@ -192,7 +192,7 @@ fn still(v: f32) -> f32 {
 }
 
 /// How much one step of a simple filter takes of the new value.
-fn pole(hz: f32) -> f32 {
+pub(crate) fn pole(hz: f32) -> f32 {
     1.0 - (-TAU * hz / RATE as f32).exp()
 }
 
@@ -241,7 +241,7 @@ pub fn ride(frames: &mut [Frame], gains: &[f32], step: usize) {
 }
 
 /// A line of memory that is read a little back, between its frames too.
-struct Line(Vec<Frame>, usize);
+pub(crate) struct Line(Vec<Frame>, usize);
 
 /// Everything comes out a little later.
 struct Wait(Vec<Frame>, usize);
@@ -263,14 +263,14 @@ impl Wait {
 pub(crate) type Unit = Box<dyn FnMut(&mut [Frame]) + Send>;
 
 impl Line {
-    fn new(seconds: f32) -> Line {
+    pub(crate) fn new(seconds: f32) -> Line {
         Line(vec![[0.0; 2]; (seconds * RATE as f32) as usize + 4], 0)
     }
-    fn push(&mut self, f: Frame) {
+    pub(crate) fn push(&mut self, f: Frame) {
         self.1 = (self.1 + 1) % self.0.len();
         self.0[self.1] = f.map(still);
     }
-    fn back(&self, frames: f32, side: usize) -> f32 {
+    pub(crate) fn back(&self, frames: f32, side: usize) -> f32 {
         let (k, part) = (frames as usize, frames.fract());
         let n = self.0.len();
         let at = |k: usize| self.0[(self.1 + n * 2 - k) % n][side];

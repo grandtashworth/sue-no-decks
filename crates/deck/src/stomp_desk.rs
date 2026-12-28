@@ -2,7 +2,7 @@
 //! and the stage.
 
 use crate::app::{Act, App};
-use crate::desk::{Desk, Look, Tone, Widget, glass, key};
+use crate::desk::{Desk, Look, Tone, Widget, draw_key, glass, key};
 use crate::paint::{Face, Painter, Rect, Rgb, blend, ink};
 use crate::stomp::{FROM, Hear, OWN, PATTERN, Stomp};
 use decks_core::pedals::{MODELS, MOST, Sort};
@@ -26,7 +26,19 @@ pub struct Stage {
 
 /// Room for the three small keys over a box.
 const TOOLS: f32 = 24.0;
-const FOOT: f32 = 50.0;
+const FOOT: f32 = 42.0;
+/// How many boxes stand side by side on the shelf.
+const ACROSS: usize = 12;
+
+/// Somebody or something that can go through pedals, and what it goes through.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigCard {
+    name: &'static str,
+    /// Which box, and whether it is on.
+    boxes: Vec<(usize, bool)>,
+    lit: bool,
+    sounds: bool,
+}
 
 fn body(r: Rect) -> Rect {
     Rect::new(r.x + 8.0, r.y + TOOLS + 2.0, r.w - 16.0, r.h - TOOLS - 4.0)
@@ -35,7 +47,7 @@ fn body(r: Rect) -> Rect {
 /// Where dial `k` of `n` is. Many are sliders beside each other, the rest are round.
 fn dial(r: Rect, k: usize, n: usize) -> Rect {
     let mut b = body(r).inset(6.0);
-    b.bottom(FOOT + 44.0);
+    b.bottom(FOOT + 36.0);
     match n {
         5.. => b.cell(k, n, 1),
         4 => b.cell(k, 2, 2),
@@ -101,38 +113,47 @@ pub fn who_at(app: &App, r: Rect, at: (f32, f32)) -> Option<usize> {
 impl Desk {
     pub fn pedals(&self, app: &App, [what, board, shelf, stage]: [Rect; 4], out: &mut Vec<Widget>) {
         let s = &app.stomps;
-        let mut put = |at: Rect, a: Stomp, label: &str, lit, dead| out.push(key(at.inset(2.0), Act::Stomp(a), label, lit, Tone::Green, dead));
         let mut r = what;
-        let row = r.top(r.h / 2.0);
-        for (i, name) in FROM.into_iter().enumerate() {
-            put(row.cell(i, FROM.len(), 1), Stomp::From(i), name, s.from == i, false);
+        // The band of the song first, then everything that stands by itself.
+        let mut last = r.bottom(34.0);
+        r.bottom(2.0);
+        let mut high = r.top(r.h * 0.58);
+        let mut low = r;
+        for (row, name, all) in [(&mut high, "YOUR SONG", OWN..FROM.len()), (&mut low, "OTHERS", 0..OWN)] {
+            let at = row.left(74.0);
+            let look = Look::Words { text: name.into(), face: Face::Bold, size: 12.0, color: ink::DIM, middle: false };
+            out.push(Widget { at, act: Act::Nothing, look });
+            let n = all.len();
+            for (k, i) in all.enumerate() {
+                let rig = RigCard { name: FROM[i], boxes: app.boxes(i), lit: s.from == i, sounds: app.sounds(i) };
+                out.push(Widget { at: row.cell(k, n, 1).inset(2.0), act: Act::Stomp(Stomp::From(i)), look: Look::Rig(Box::new(rig)) });
+            }
         }
-        let w = r.w;
-        let run = app.plays_rig();
-        put(
-            r.left(w * 0.12),
-            Stomp::Play,
-            if run {
-                "STOP"
-            } else if s.making {
-                "WAIT.."
-            } else {
-                "PLAY"
-            },
-            run,
-            false,
-        );
-        put(r.left(w * 0.15), Stomp::Hear(Hear::With), "WITH PEDALS", s.hear == Hear::With, false);
-        put(r.left(w * 0.13), Stomp::Hear(Hear::Without), "WITHOUT", s.hear == Hear::Without, false);
+        let mut put = |at: Rect, a: Stomp, label: &str, lit, dead| out.push(key(at.inset(2.0), Act::Stomp(a), label, lit, Tone::Green, dead));
+        let w = last.w;
+        let band = app.with_band();
+        let run = app.plays_rig() || app.running();
+        let label = if run {
+            "STOP"
+        } else if s.making {
+            "WAIT.."
+        } else {
+            "PLAY"
+        };
+        put(last.left(w * 0.11), Stomp::Play, label, run, false);
+        put(last.left(w * 0.19), Stomp::Band, "EVERYBODY", band, app.bench.song.blocks.is_empty());
+        put(last.left(w * 0.19), Stomp::Alone, &format!("ONLY {}", FROM[s.from]), !band, false);
+        last.left(w * 0.015);
+        put(last.left(w * 0.13), Stomp::Hear(Hear::With), "WITH PEDALS", s.hear == Hear::With, false);
+        put(last.left(w * 0.11), Stomp::Hear(Hear::Without), "WITHOUT", s.hear == Hear::Without, false);
         let pattern = s.from == PATTERN;
-        put(r.left(w * 0.13), Stomp::Hear(Hear::Song), "THE SONG", s.hear == Hear::Song, !pattern);
+        put(last.left(w * 0.11), Stomp::Hear(Hear::Song), "AS RECORDED", s.hear == Hear::Song, !pattern);
         let fits = pattern && app.apart.shown().is_some_and(|p| crate::stomp::can_match(p.kind));
         let label = if s.matching.is_some() { "STOP LOOKING" } else { "MATCH THE SONG" };
-        put(r.left(w * 0.20), Stomp::Match, label, s.matching.is_some(), !fits);
-        put(r, Stomp::Band, if app.running() { "STOP THE SONG" } else { "PLAY MY WHOLE SONG" }, app.running(), app.bench.song.blocks.is_empty());
+        put(last, Stomp::Match, label, s.matching.is_some(), !fits);
 
         let mut r = board;
-        let mut top = r.top(40.0);
+        let mut top = r.top(35.0);
         let w = top.w;
         put(top.left(40.0), Stomp::Board(false), "<", false, false);
         let name = top.left(w * 0.22);
@@ -151,7 +172,7 @@ impl Desk {
         }
         let look = Look::Readout { name: "THE BOARD", value: app.board_name(), tone: Tone::Green };
         out.push(Widget { at: name.inset(2.0), act: Act::Nothing, look });
-        r.top(6.0);
+        r.top(3.0);
         let all = app.board();
         // Few boxes are larger, but never so large that one looks like another thing.
         let wide = (r.w / all.len().max(1) as f32).min(190.0).max(r.w / MOST as f32);
@@ -168,11 +189,42 @@ impl Desk {
             out.push(Widget { at: row.left(wide), act: Act::Stomp(Stomp::Box(i)), look });
         }
 
-        let rows = MODELS.len().div_ceil(8);
+        let rows = MODELS.len().div_ceil(ACROSS);
         for i in 0..MODELS.len() {
-            out.push(Widget { at: shelf.cell(i, 8, rows).inset(2.0), act: Act::Stomp(Stomp::Add(i)), look: Look::Shelf(i, count >= MOST) });
+            out.push(Widget { at: shelf.cell(i, ACROSS, rows).inset(2.0), act: Act::Stomp(Stomp::Add(i)), look: Look::Shelf(i, count >= MOST) });
         }
         out.push(Widget { at: stage, act: Act::Stage, look: Look::Stage(Box::new(Stage { all: app.on_stage() })) });
+    }
+
+    pub fn draw_rig(&self, p: &mut Painter, r: Rect, c: &RigCard) {
+        draw_key(p, r, "", "", c.lit, Tone::Green, false);
+        let ink_ = if c.lit { ink::VOID } else { ink::TEXT };
+        let mut at = Rect::new(r.x + 14.0, r.y + 4.0, r.w - 20.0, r.h - 8.0);
+        // A low card has its boxes beside its name, a high one below.
+        let mut head = if r.h > 40.0 { at.top(at.h * 0.44) } else { at.left(at.w * 0.40) };
+        let lamp = head.right(16.0);
+        p.jewel((lamp.x + 8.0, lamp.y + lamp.h / 2.0), 4.5, (120, 214, 90), c.sounds);
+        let size = 15.0f32.min(head.w / p.fonts.width(Face::Bold, 1.0, 0.0, c.name).max(0.1));
+        p.text(head.x, head.y + head.h / 2.0 + size * 0.35, Face::Bold, size, 0.0, ink_, c.name);
+        let row = at.inset(1.0);
+        if c.boxes.is_empty() {
+            p.text(row.x, row.y + row.h / 2.0 + 4.0, Face::Mono, 11.5, 0.0, if c.lit { ink::VOID } else { ink::DIM }, "no pedals");
+            return;
+        }
+        let wide = (row.w / c.boxes.len() as f32).min(74.0);
+        for (k, (i, on)) in c.boxes.iter().enumerate() {
+            let m = &MODELS[*i];
+            let b = Rect::new(row.x + k as f32 * wide, row.y, wide - 2.5, row.h);
+            p.fill(b, 3.0, ink::VOID, 1.0);
+            p.shade(b.inset(1.0), 2.5, blend(m.paint, (255, 244, 220), 0.14), blend(m.paint, ink::VOID, 0.25));
+            let room = ((b.w - 5.0) / p.fonts.width(Face::Bold, 11.0, 0.0, "0")) as usize;
+            let name: String = short(m.name).chars().take(room).collect();
+            p.label(b, Face::Bold, 11.0, 0.0, lettering(m.paint), &name);
+            if !on {
+                p.fill(b, 3.0, ink::VOID, 0.62);
+                p.line((b.x + 2.0, b.y + b.h - 3.0), (b.x + b.w - 2.0, b.y + 3.0), 1.4, ink::DIM, 0.9);
+            }
+        }
     }
 
     pub fn draw_shelf(&self, p: &mut Painter, r: Rect, i: usize, dead: bool) {
@@ -214,7 +266,7 @@ impl Desk {
         enclosure(p, b, if big { 3.0 } else { 7.0 }, m.paint, s.model as u32 * 31 + s.place as u32, 0.0);
         if m.sort == Sort::Speaker {
             // The cloth, with the cone showing through it.
-            let c = Rect::new(b.x + 8.0, b.y + 8.0, b.w - 16.0, b.h - FOOT - 50.0);
+            let c = Rect::new(b.x + 8.0, b.y + 8.0, b.w - 16.0, b.h - FOOT - 42.0);
             p.fill(c, 3.0, ink::VOID, 0.75);
             let (cx, cy, q) = (c.x + c.w / 2.0, c.y + c.h / 2.0, c.w.min(c.h) * 0.46);
             p.disc((cx, cy), q, (46, 44, 40), (16, 15, 14), 1.0);
@@ -231,7 +283,7 @@ impl Desk {
             }
         } else if m.sort == Sort::Amp {
             // A panel of old brass behind the dials.
-            let c = Rect::new(b.x + 6.0, b.y + 6.0, b.w - 12.0, b.h - FOOT - 50.0);
+            let c = Rect::new(b.x + 6.0, b.y + 6.0, b.w - 12.0, b.h - FOOT - 42.0);
             p.shade(c, 2.0, (150, 126, 78), (104, 84, 48));
             p.wear(c, s.model as u32 + 5, 26);
             p.outline(c, 2.0, 1.0, (52, 42, 24), 0.9);
@@ -255,7 +307,7 @@ impl Desk {
             }
         }
         // The name, as it was once printed on.
-        let plate = Rect::new(b.x + 5.0, b.y + b.h - FOOT - 38.0, b.w - 10.0, 34.0);
+        let plate = Rect::new(b.x + 5.0, b.y + b.h - FOOT - 34.0, b.w - 10.0, 32.0);
         let lines = two_lines(m.name, 15);
         let size = 14.5f32.min((plate.w - 2.0) / (lines.iter().map(|l| l.len()).max().unwrap_or(1) as f32 * 0.61));
         for (k, l) in lines.iter().enumerate() {
@@ -267,14 +319,14 @@ impl Desk {
         let lamp = (b.x + b.w * 0.24, y);
         p.jewel(lamp, 5.0, (206, 58, 34), s.on);
         let c = (b.x + b.w * 0.56, y);
-        p.disc((c.0 + 1.0, c.1 + 2.5), 17.0, ink::VOID, ink::VOID, 1.0);
-        p.disc(c, 16.0, (126, 122, 112), (44, 42, 38), 1.0);
+        p.disc((c.0 + 1.0, c.1 + 2.0), 15.5, ink::VOID, ink::VOID, 1.0);
+        p.disc(c, 14.5, (126, 122, 112), (44, 42, 38), 1.0);
         for i in 0..6 {
             let a = i as f32 * std::f32::consts::PI / 3.0;
-            p.line((c.0 + a.cos() * 13.0, c.1 + a.sin() * 13.0), (c.0 + a.cos() * 15.5, c.1 + a.sin() * 15.5), 1.4, (24, 23, 21), 0.7);
+            p.line((c.0 + a.cos() * 11.5, c.1 + a.sin() * 11.5), (c.0 + a.cos() * 14.0, c.1 + a.sin() * 14.0), 1.4, (24, 23, 21), 0.7);
         }
-        p.disc((c.0, c.1 + 1.0), 10.5, (22, 21, 19), (22, 21, 19), 1.0);
-        p.disc(c, 9.5, (222, 218, 206), (92, 88, 80), 1.0);
+        p.disc((c.0, c.1 + 1.0), 9.5, (22, 21, 19), (22, 21, 19), 1.0);
+        p.disc(c, 8.5, (222, 218, 206), (92, 88, 80), 1.0);
         if !s.on {
             p.fill(b, 7.0, ink::VOID, 0.32);
         }
@@ -320,6 +372,11 @@ impl Desk {
 fn lettering(c: Rgb) -> Rgb {
     let light = 0.3 * f32::from(c.0) + 0.59 * f32::from(c.1) + 0.11 * f32::from(c.2);
     if light > 112.0 { (18, 16, 13) } else { (232, 225, 205) }
+}
+
+/// The one word by which a box is known.
+fn short(name: &str) -> &str {
+    name.split(' ').max_by_key(|w| (w.len(), std::cmp::Reverse(name.find(w)))).unwrap_or(name)
 }
 
 fn two_lines(name: &str, long: usize) -> Vec<String> {

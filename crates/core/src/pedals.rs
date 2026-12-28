@@ -5,10 +5,14 @@
 //! and it can be found: `fit` stacks boxes and turns their dials until a note unfolds as it does in a
 //! song. An amplified note is a story: the pick bites, the amplifier swells up behind it, and then a
 //! thick tone stands there and won't die. `print` writes that story down as numbers.
+//!
+//! The drives, amplifiers and loudspeakers were each held against a real one: the same guitar through
+//! both, until the tone and every moment of it were alike. README says whose recordings those were.
 
 use crate::Fault;
 use crate::audio::{Biquad, Clip, Frame, RATE};
 use crate::fx::{self, Effect, Unit};
+use crate::gear;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
@@ -34,15 +38,24 @@ enum Work {
     Hush,
     Sliders,
     Cellar,
+    Seesaw,
+    Bouncers,
+    Riser,
+    Wooden,
     Green,
     Vermin,
     Muffin,
     Stockholm,
     Fuzz,
+    Blue,
+    Ranger,
+    Higher,
+    Divide,
     Twin,
     Tea,
     Martial,
     Wreck,
+    Bottom,
     Four,
     Lonely,
     Fridge,
@@ -52,14 +65,23 @@ enum Work {
     Chorus,
     Twitch,
     Myself,
+    Vibes,
+    Seasick,
+    Morse,
+    Round,
+    Floors,
     TapeEcho,
     Repay,
     Cupboard,
     Doubt,
     Spring,
+    Polite,
+    Plate,
+    Choir,
     Tape,
     Bits,
     Radio,
+    Tin,
 }
 
 /// One kind of box.
@@ -87,15 +109,24 @@ boxes! {
     Hush Shape "SHUT UP" (52, 54, 58) ["HOW SOON" 4.0] "Closes the door when nobody plays, so there is no hum and rustle between the notes.";
     Sliders Shape "SEVEN DEADLY SLIDERS" (96, 100, 104) ["100" 5.0, "200" 5.0, "400" 5.0, "800" 5.0, "1.6K" 5.0, "3.2K" 5.0, "6.4K" 5.0] "Seven parts of the tone, from thump to hiss, each up or down. 5 leaves it as it is.";
     Cellar Shape "BASEMENT DWELLER" (74, 58, 40) ["BELOW" 5.0] "Adds a voice an octave lower. For one note at a time.";
+    Seesaw Shape "SEESAW" (150, 128, 58) ["TILT" 6.0] "More of one end and less of the other: 0 is dark, 10 is bright, 5 leaves it as it is.";
+    Bouncers Shape "THE BOUNCERS" (40, 44, 52) ["LOW" 3.0, "HIGH" 3.0] "Two at the door: LOW keeps the rumble out, HIGH the hiss. The higher, the stricter.";
+    Riser Shape "SLOW RISER" (108, 96, 124) ["HOW SLOW" 5.0] "Takes the pick away: every note comes up out of nothing, like a bow.";
+    Wooden Shape "UNPLUGGED BY ACCIDENT" (156, 112, 60) ["BODY" 6.0] "Gives an electric guitar a wooden belly. Without an amplifier after it.";
     Green Drive "GREEN WITH ENVY" (54, 104, 58) ["DRIVE" 5.0, "TONE" 5.0] "Pushes the middle and lets the rest past. In front of a loud amplifier it makes it tight and angry.";
     Vermin Drive "VERMIN" (28, 28, 30) ["DISTORTION" 6.0, "FILTER" 4.0] "Hard and ragged. FILTER takes the teeth out.";
     Muffin Drive "BLUEBERRY MUFFIN" (120, 122, 126) ["SUSTAIN" 7.0, "TONE" 5.0] "A wall of wool that goes on for ever, with a hole in the middle.";
     Stockholm Drive "STOCKHOLM SYNDROME" (26, 24, 24) ["LOW" 8.0, "HIGH" 8.0, "DIST" 8.0] "The chainsaw of the north. All dials up is how it was meant.";
     Fuzz Drive "FUZZY FACE-OFF" (134, 40, 34) ["FUZZ" 7.0] "One tired transistor. Splutters when a note dies.";
+    Blue Drive "BLUE MONDAY" (44, 82, 140) ["DRIVE" 5.0, "TONE" 5.0] "Open and rough at the edges: it does what the hand does. For blues, and for rock that has slept badly.";
+    Ranger Drive "RANGER DANGER" (112, 116, 104) ["BITE" 6.0] "Only the top is pushed. In front of a British amplifier it makes a lead that cuts glass.";
+    Higher Drive "HIGHER POWER" (142, 88, 44) ["FUZZ" 6.0, "OCTAVE" 6.0] "A fuzz with a ghost an octave above it. For one note at a time, high up the neck.";
+    Divide Drive "DIVIDE AND RULE" (82, 56, 84) ["LOW" 2.0, "MIDDLE" 7.0, "HIGH" 5.0] "Lows, middle and highs are each distorted by themselves, so chords stay clear and a bass keeps its feet.";
     Twin Amp "TWIN DISAPPOINTMENT" (40, 40, 42) ["GAIN" 4.0, "BASS" 5.0, "MIDDLE" 5.0, "TREBLE" 6.0] "An American amplifier that stays clean, however much one begs.";
     Tea Amp "TEA AND VOLTS" (92, 40, 36) ["GAIN" 5.0, "BASS" 4.0, "MIDDLE" 6.0, "TREBLE" 6.0] "A small British one that chimes, and barks when it is hit.";
     Martial Amp "MARTIAL LAW" (30, 28, 24) ["GAIN" 7.0, "BASS" 5.0, "MIDDLE" 6.0, "TREBLE" 5.0] "The loud British one. Rock is what comes out when it is turned up.";
     Wreck Amp "WRECK-TIFIER" (58, 60, 62) ["GAIN" 7.0, "BASS" 6.0, "MIDDLE" 4.0, "TREBLE" 5.0] "The heavy American one: more gain than anybody needs, thick below and bright above.";
+    Bottom Amp "BOTTOM FEEDER" (34, 40, 48) ["GAIN" 4.0, "BASS" 6.0, "MIDDLE" 5.0, "TREBLE" 5.0] "A heavy valve amplifier for a bass. Turn it up and it growls.";
     Four Speaker "FOUR TWELVES AND A FUNERAL" (24, 24, 25) ["THUMP" 6.0, "MIC" 5.0] "A big closed cabinet. THUMP is the chest, MIC goes from the dull edge of the cone to its bright middle.";
     Lonely Speaker "LONELY TWELVE" (88, 72, 46) ["THUMP" 4.0, "MIC" 6.0] "One loudspeaker in a box that is open at the back. Airy, and not much below.";
     Fridge Speaker "THE FRIDGE" (44, 46, 50) ["THUMP" 6.0, "MIC" 4.0] "The cabinet for a bass. As heavy as it sounds.";
@@ -105,14 +136,30 @@ boxes! {
     Chorus Motion "CHORUS OF DISAPPROVAL" (64, 100, 128) ["SPEED" 3.0, "DEPTH" 5.0] "Several who play the same and don't quite agree.";
     Twitch Motion "NERVOUS TWITCH" (96, 98, 60) ["SPEED" 5.0, "DEPTH" 5.0] "Louder and softer, over and over.";
     Myself Motion "ME AND MYSELF" (84, 70, 92) ["WIDE" 5.0] "The same thing played twice, one on each side.";
+    Vibes Motion "GOOD VIBES ONLY" (120, 104, 72) ["SPEED" 4.0, "DEPTH" 7.0] "A lamp throbs between four cells that don't agree. Dark, wet, and a little drunk.";
+    Seasick Motion "SEASICK" (70, 120, 116) ["SPEED" 5.0, "DEPTH" 4.0] "The pitch itself goes up and down.";
+    Morse Motion "MORSE CODE" (88, 40, 46) ["STEPS" 5.0, "DEPTH" 9.0] "Chops the sound in step with the song. STEPS: from one for every beat to eight.";
+    Round Motion "MERRY-GO-ROUND" (124, 72, 46) ["SPEED" 6.0, "DEPTH" 7.0] "A loudspeaker that turns, as in an old organ. Slow for hymns, fast for sinners.";
+    Floors Motion "TWO FLOORS UP" (72, 92, 58) ["PITCH" 10.0, "MIX" 5.0] "Somebody else plays along at another height: 10 is an octave up, 0 an octave down, 5 the same.";
     TapeEcho Space "SPACE ECCCHO" (58, 84, 66) ["REPEATS" 4.0, "MIX" 4.0, "WEAR" 4.0] "An old tape echo, in time with the song. WEAR makes each one duller than the last.";
     Repay Space "DELAY REPAY" (110, 114, 118) ["TIME" 5.0, "REPEATS" 4.0, "MIX" 4.0] "Clean repeats. TIME: 5 is in time with the song, 0 a slap on the back of the neck.";
     Cupboard Space "BROOM CUPBOARD" (104, 90, 70) ["MIX" 4.0] "A small room.";
     Doubt Space "CATHEDRAL OF DOUBT" (70, 72, 84) ["MIX" 4.0, "SIZE" 5.0] "A very big one, with nobody in it.";
     Spring Space "SPROING" (120, 108, 82) ["MIX" 4.0] "Two springs in a tin. Don't kick it.";
+    Polite Space "AFTER YOU" (92, 118, 96) ["REPEATS" 5.0, "MIX" 6.0] "An echo with manners: it waits until you stop playing.";
+    Plate Space "HOT PLATE" (138, 134, 126) ["MIX" 4.0, "LENGTH" 4.0] "A sheet of steel that hangs in a cellar and rings. Bright and close, good on voices and snares.";
+    Choir Space "CHOIR PRACTICE" (128, 132, 160) ["MIX" 4.0, "SIZE" 6.0] "A hall in which everything comes back an octave higher, until angels appear.";
     Tape Wreck "WOW AND FLUTTER BY" (112, 84, 52) ["WEAR" 5.0] "A tape recorder that has seen better days.";
     Bits Wreck "BIT OF A PROBLEM" (46, 70, 78) ["CRUSH" 4.0] "Too few numbers for the sound, on purpose.";
     Radio Wreck "SHIPPING FORECAST" (86, 78, 58) ["FAR" 5.0] "Heard through a small radio, at sea.";
+    Tin Wreck "TIN MAN" (120, 126, 132) ["PITCH" 4.0, "MIX" 6.0] "Everything times a tone that has nothing to do with it: bells, robots, bad news.";
+}
+
+impl Model {
+    /// It is meant to be louder at one moment than at another, so nobody evens it out behind it.
+    pub(crate) fn own_level(&self) -> bool {
+        self.sort == Sort::Space || matches!(self.work, Work::Riser | Work::Morse)
+    }
 }
 
 /// One box on a board.
@@ -181,7 +228,7 @@ pub fn text(board: &Board) -> String {
 }
 
 /// Boards that come with the desk, for a start.
-pub const BOARDS: [(&str, &str); 10] = [
+pub const BOARDS: [(&str, &str); 14] = [
     ("ZJUHM", "SHUT UP 4 > GREEN WITH ENVY 3 6 > WRECK-TIFIER 8 7 4 6 > FOUR TWELVES AND A FUNERAL 7 5 > BROOM CUPBOARD 2"),
     ("SWEDISH SAW", "SHUT UP 5 > STOCKHOLM SYNDROME 9 9 9 > MARTIAL LAW 5 6 6 5 > FOUR TWELVES AND A FUNERAL 7 5"),
     ("STADIUM", "THE LONG HUG 4 4 > MARTIAL LAW 7 5 7 6 > FOUR TWELVES AND A FUNERAL 6 6 > DELAY REPAY 5 3 2 > CATHEDRAL OF DOUBT 3 6"),
@@ -194,6 +241,10 @@ pub const BOARDS: [(&str, &str); 10] = [
     ("SURFING ALONE", "TEA AND VOLTS 4 4 5 7 > LONELY TWELVE 4 7 > NERVOUS TWITCH 5 4 > SPROING 7"),
     ("FAT BASS", "THE LONG HUG 7 4 > GREEN WITH ENVY 3 3 > TWIN DISAPPOINTMENT 5 7 5 5 > THE FRIDGE 7 5"),
     ("FUNKY WAH", "THE LONG HUG 6 5 > WEEPING INFANT 7 > TWIN DISAPPOINTMENT 4 4 6 6 > LONELY TWELVE 4 6"),
+    ("BLUES AT FOUR", "BLUE MONDAY 5 5 > TEA AND VOLTS 5 5 6 6 > LONELY TWELVE 4 6 > SPROING 3"),
+    ("BASS THAT GROWLS", "THE LONG HUG 6 4 > DIVIDE AND RULE 1 6 4 > BOTTOM FEEDER 5 6 5 5 > THE FRIDGE 6 5"),
+    ("OLD ORGAN", "MERRY-GO-ROUND 6 8 > HOT PLATE 3 5"),
+    ("ANGELS IN THE ROOF", "SLOW RISER 6 > AFTER YOU 6 7 > CHOIR PRACTICE 6 8"),
     ("LOST AT SEA", "ELECTRIC MISTAKE 1 6 5 > SHIPPING FORECAST 5 > WOW AND FLUTTER BY 7 > CATHEDRAL OF DOUBT 7 8"),
 ];
 
@@ -326,7 +377,7 @@ fn hand_on(p: &Pedal, frames: &mut [Frame], gap: f32) -> f32 {
         return 1.0;
     }
     step(p, frames, gap);
-    if p.model.sort == Sort::Space {
+    if p.model.own_level() {
         return 1.0;
     }
     let g = LINE / loud(frames).max(1e-7);
@@ -410,16 +461,34 @@ fn bend<F: FnMut(f32) -> f32 + Clone + Send>(each: F) -> impl FnMut(&mut [Frame]
     }
 }
 
-/// How an amplifier is built: the most gain in dB, how much of the lows goes in, how lopsided its
-/// valves are, and where its three tone dials sit.
+/// How an amplifier is built. All of it was measured: each stands beside a real one, and these are the
+/// numbers with which a guitar comes out of both alike.
 struct Valves {
-    most: f32,
+    /// The gain in dB with the dial down, and how much each step adds.
+    gain: [f32; 2],
+    /// How hot the signal goes in, and how much hotter into the second valve and the power stage.
+    drive: [f32; 3],
+    /// How much of the lows goes in, and what is pushed on the way.
     tight: f32,
+    push: (f32, f32),
     lean: f32,
+    soft: f32,
+    /// Where its three tone dials sit.
     tones: [f32; 3],
-    /// What it does to the tone with all dials in the middle: where, how much, how wide.
+    /// What it does to the tone with all dials where they stand on a new one: where, how much, how wide.
     own: &'static [(f32, f32, f32)],
 }
+
+const BLUE: Valves = Valves {
+    gain: [8.2, 2.6],
+    drive: [1.26, 2.21, 1.75],
+    tight: 125.0,
+    push: (1130.0, -3.9),
+    lean: 0.009,
+    soft: 15_000.0,
+    tones: [100.0, 1000.0, 3000.0],
+    own: &[(106.0, 2.8, 0.76), (245.0, 4.3, 1.25), (693.0, 3.7, 1.11), (1557.0, 0.8, 0.86), (3126.0, -1.2, 0.8), (10_313.0, -2.3, 0.74)],
+};
 
 /// What a valve does to a wave: straight in the middle, bending towards the ends, and no further.
 /// Like `tanh`, which takes a processor five times as long.
@@ -428,27 +497,28 @@ fn valve(x: f32) -> f32 {
     x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
 }
 
-fn amp(d: &[f32], v: Valves) -> Unit {
-    let at = |i: usize| d.get(i).copied().unwrap_or(5.0);
+fn amp(p: &Pedal, v: Valves) -> Unit {
+    // How far a dial is from where it stands on a new one.
+    let off = |i: usize| p.model.dials.get(i).map_or(0.0, |new| p.dials.get(i).map_or(0.0, |d| d - new.1));
     // Treble before the valves and bass after them, or the lows turn to mud.
     let mut thin = thin(v.tight);
-    let mut first = bells(&[(v.tones[1] * 1.6, 3.0 + (at(2) - 5.0) * 0.6, 0.5)]);
-    let gain = at(0) / 10.0 * v.most;
-    let (half, lean) = (db(gain / 2.0), v.lean);
-    let (dc, soft) = (quick(35.0), quick(9000.0));
+    let mut first = bells(&[(v.push.0, v.push.1 + off(2) * 0.6, 0.5)]);
+    let half = db((v.gain[0] + p.dials.first().copied().unwrap_or(5.0) * v.gain[1]) / 2.0);
+    let ([hot, two, end], lean) = (v.drive, v.lean);
+    let (dc, soft) = (quick(35.0), quick(v.soft));
     let (mut z, mut s) = ([0f32; 2], [0f32; 2]);
     // Two valves and a power stage, each with its share.
     let mut bend = bend(move |v| {
-        let a = valve(v * half + lean) - valve(lean);
+        let a = valve(v * half * hot + lean) - valve(lean);
         z[0] += (a - z[0]) * dc;
         s[0] += (a - z[0] - s[0]) * soft;
-        let b = valve(s[0] * half * 1.4 - lean * 0.7) + valve(lean * 0.7);
+        let b = valve(s[0] * half * two - lean * 0.7) + valve(lean * 0.7);
         z[1] += (b - z[1]) * dc;
         s[1] += (b - z[1] - s[1]) * soft;
-        valve(s[1] * 1.3)
+        valve(s[1] * end)
     });
     let mut own = bells(v.own);
-    let mut tones = bells(&[(v.tones[0], (at(1) - 5.0) * 2.2, 0.7), (v.tones[1], (at(2) - 5.0) * 1.8, 0.7), (v.tones[2], (at(3) - 5.0) * 2.0, 0.6)]);
+    let mut tones = bells(&[(v.tones[0], off(1) * 2.2, 0.7), (v.tones[1], off(2) * 1.8, 0.7), (v.tones[2], off(3) * 2.0, 0.6)]);
     Box::new(move |x| {
         thin(x);
         first(x);
@@ -456,6 +526,33 @@ fn amp(d: &[f32], v: Valves) -> Unit {
         own(x);
         tones(x);
     })
+}
+
+/// A loudspeaker in its box with a microphone in front, as it was measured: what comes out when a
+/// single click goes in. A real one has dozens of narrow peaks and holes, and without them a
+/// distorted guitar fizzes like a wasp in a tin.
+fn speaker(bytes: &[u8]) -> impl FnMut(&mut [Frame]) + Send + use<> {
+    // Backwards, so that it lies along what was played.
+    let mut heard: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    heard.reverse();
+    let n = heard.len();
+    let mut old = [vec![0f32; n - 1 + BLOCK], vec![0f32; n - 1 + BLOCK]];
+    // For how many frames more the two sides are not the same.
+    let mut apart = 0;
+    move |x| {
+        for x in x.chunks_mut(BLOCK) {
+            let m = x.len();
+            for (s, old) in old.iter_mut().enumerate() {
+                old[n - 1..n - 1 + m].iter_mut().zip(&*x).for_each(|(o, f)| *o = f[s]);
+            }
+            apart = if x.iter().any(|f| (f[0] - f[1]).abs() > 1e-6) { n + m } else { apart.saturating_sub(m) };
+            for (i, f) in x.iter_mut().enumerate() {
+                f[0] = dot(&old[0][i..i + n], &heard);
+                f[1] = if apart > 0 { dot(&old[1][i..i + n], &heard) } else { f[0] };
+            }
+            old.iter_mut().for_each(|o| o.copy_within(m..m + n - 1, 0));
+        }
+    }
 }
 
 /// A whole sound through one box.
@@ -533,18 +630,57 @@ pub(crate) fn unit(p: &Pedal, gap: f32, strong: f32, start: usize) -> Unit {
                 }
             })
         }
+        Work::Seesaw => gear::tilt((d(0) - 5.0) * 1.8),
+        Work::Bouncers => {
+            let (mut a, mut b) = (thin(20.0 * 2f32.powf(k(0) * 4.6)), thin(20.0 * 2f32.powf(k(0) * 4.6)));
+            let mut dull = dull(19_000.0 * 2f32.powf(-k(1) * 4.2), 2);
+            Box::new(move |x| {
+                a(x);
+                b(x);
+                dull(x);
+            })
+        }
+        Work::Riser => gear::rise(0.03 * 2f32.powf(k(0) * 5.0), LINE),
+        Work::Wooden => {
+            // The air in the belly, the top, and the box around them.
+            let g = k(0) * 1.6;
+            let (mut thin, mut body) = (
+                thin(75.0),
+                bells(&[
+                    (102.0, 6.0 * g, 3.5),
+                    (204.0, 5.0 * g, 4.0),
+                    (390.0, 2.5 * g, 4.0),
+                    (850.0, -5.0 * g, 0.8),
+                    (3200.0, -2.0 * g, 1.0),
+                    (7500.0, 7.0 * g, 0.6),
+                ]),
+            );
+            let mut air = fx::Space::new(0.16, 0.22, 6500.0);
+            Box::new(move |x| {
+                thin(x);
+                body(x);
+                x.iter_mut().for_each(|f| {
+                    let a = air.step(*f);
+                    *f = [f[0] + a[0] * g * 0.5, f[1] + a[1] * g * 0.5];
+                });
+            })
+        }
         Work::Green => {
-            let g = db(12.0 + 28.0 * k(0));
-            let (cut, mut z) = (quick(720.0), 0f32);
+            let g = db(8.6 + 20.0 * k(0));
+            let (cut, dc, (mut z, mut w)) = (quick(729.0), quick(25.0), (0f32, 0f32));
             // Only what is above the middle is driven. The rest goes past, clean.
             let mut bend = bend(move |v| {
+                let v = v * 0.293;
                 z += (v - z) * cut;
-                v + valve((v - z) * g * 0.4) * 1.6
+                w += (v - z - w) * dc;
+                v * 1.29 + valve((v - z - w) * g) * 1.89
             });
-            let mut dull = dull(900.0 * 2f32.powf(k(1) * 3.2), 1);
+            let mut dull = dull(2370.0 * 2f32.powf((k(1) - 0.5) * 3.2), 1);
+            let mut own = bells(&[(89.0, -3.3, 0.85), (353.0, 2.8, 0.83), (768.0, 2.6, 0.75), (1233.0, 1.8, 0.82)]);
             Box::new(move |x| {
                 bend(x);
                 dull(x);
+                own(x);
             })
         }
         Work::Vermin => {
@@ -593,27 +729,33 @@ pub(crate) fn unit(p: &Pedal, gap: f32, strong: f32, start: usize) -> Unit {
             })
         }
         Work::Stockholm => {
-            let g = db(14.0 + 40.0 * k(2));
-            let mut thin = thin(60.0);
-            let (soft, dc, half) = (quick(6500.0), quick(90.0), g.sqrt());
+            let half = db(7.85 + 20.0 * k(2)) * 0.316;
+            let mut thin = thin(44.0);
+            let (soft, dc) = (quick(5030.0), quick(90.0));
             let (mut s, mut z) = ([0f32; 2], [0f32; 2]);
             let mut bend = bend(move |v| {
                 let mut v = v;
                 for i in 0..2 {
                     z[i] += (v - z[i]) * dc;
-                    s[i] += ((v - z[i] * 0.8) * half * 1.4 - s[i]) * soft;
-                    v = valve(s[i] + 0.1) - 0.0997;
+                    s[i] += (v - z[i] * 0.8 - s[i]) * soft;
+                    v = valve(s[i] * half + 0.3) - 0.2914;
                 }
                 v
             });
             // Its dials are what it is known for: one hump far below, two beside each other above.
-            let mut bells = bells(&[(87.0, 20.0 * (k(0) - 0.3), 1.2), (960.0, 17.0 * (k(1) - 0.3), 1.4), (1280.0, 17.0 * (k(1) - 0.3), 1.4)]);
-            let mut dull = dull(6500.0, 1);
+            let (low, high) = (16.0 * (k(0) - 1.0), 13.0 * (k(1) - 1.0));
+            let mut own = bells(&[
+                (93.0, 7.1 + low, 1.23),
+                (221.0, -4.5, 0.84),
+                (842.0, 4.4 + high, 0.91),
+                (1056.0, 4.6 + high, 0.96),
+                (3709.0, 1.8, 0.84),
+                (11_274.0, -3.9, 0.82),
+            ]);
             Box::new(move |x| {
                 thin(x);
                 bend(x);
-                bells(x);
-                dull(x);
+                own(x);
             })
         }
         Work::Fuzz => {
@@ -632,33 +774,156 @@ pub(crate) fn unit(p: &Pedal, gap: f32, strong: f32, start: usize) -> Unit {
                 dull(x);
             })
         }
-        Work::Twin => amp(
-            &p.dials,
-            Valves { most: 20.0, tight: 50.0, lean: 0.12, tones: [100.0, 420.0, 3000.0], own: &[(420.0, -4.0, 0.7), (3500.0, 3.0, 0.7)] },
-        ),
-        Work::Tea => amp(&p.dials, Valves { most: 34.0, tight: 90.0, lean: 0.25, tones: [120.0, 700.0, 2600.0], own: &[(2300.0, 4.0, 0.8)] }),
-        Work::Martial => amp(
-            &p.dials,
-            Valves { most: 46.0, tight: 110.0, lean: 0.2, tones: [110.0, 650.0, 2600.0], own: &[(650.0, 2.0, 0.6), (2600.0, 2.0, 0.8)] },
-        ),
-        Work::Wreck => amp(
-            &p.dials,
-            Valves { most: 60.0, tight: 130.0, lean: 0.14, tones: [95.0, 550.0, 3000.0], own: &[(120.0, 3.0, 0.8), (550.0, -3.0, 0.7)] },
-        ),
-        Work::Four | Work::Lonely | Work::Fridge => {
-            let (cut, thump, own, from): (f32, f32, &[(f32, f32, f32)], f32) = match p.model.work {
-                Work::Four => (65.0, 112.0, &[(400.0, -3.0, 0.9), (2700.0, 6.0, 1.0)], 3000.0),
-                Work::Lonely => (110.0, 150.0, &[(500.0, 1.5, 0.8), (2300.0, 5.0, 0.9)], 3600.0),
-                _ => (35.0, 75.0, &[(350.0, -2.0, 0.8), (1500.0, 2.0, 0.8)], 1900.0),
-            };
-            let (mut thin, mut own, mut deep) = (thin(cut), bells(own), bells(&[(thump, (k(0) - 0.3) * 14.0, 1.1)]));
-            // Four times: a loudspeaker falls off like a cliff.
-            let mut dull = dull(from * 2f32.powf(k(1) * 1.5), 4);
+        Work::Blue => {
+            let mut amp = amp(p, BLUE);
+            let mut tone = gear::tilt((d(1) - 5.0) * 1.4);
+            Box::new(move |x| {
+                amp(x);
+                tone(x);
+            })
+        }
+        Work::Ranger => {
+            let g = db(4.0 + 26.0 * k(0));
+            let (mut thin, dc, mut z) = (thin(1900.0), quick(30.0), 0f32);
+            let mut bend = bend(move |v| {
+                // One old transistor, that has more room below than above.
+                let y = valve(v * g + 0.35) - 0.3409;
+                z += (y - z) * dc;
+                y - z
+            });
             Box::new(move |x| {
                 thin(x);
+                bend(x);
+            })
+        }
+        Work::Higher => {
+            let (g, up) = (db(12.0 + 34.0 * k(0)), k(1));
+            let (dc, soft, mut z, mut s) = (quick(60.0), quick(5200.0), [0f32; 2], 0f32);
+            let mut bend = bend(move |v| {
+                // The wave folded in half is one an octave higher.
+                let a = v * (1.0 - up) + (v.abs() * 2.0 - z[0]) * up;
+                z[0] += (v.abs() * 2.0 - z[0]) * dc;
+                s += (valve(a * g) - s) * soft;
+                z[1] += (s - z[1]) * dc;
+                s - z[1]
+            });
+            let mut own = bells(&[(450.0, -5.0, 0.7), (2600.0, 3.0, 0.9)]);
+            Box::new(move |x| {
+                bend(x);
                 own(x);
-                deep(x);
+            })
+        }
+        Work::Divide => {
+            let g = [0, 1, 2].map(|i| db(2.0 + 40.0 * k(i)));
+            let (a, b, mut low, mut mid) = (quick(260.0), quick(1700.0), 0f32, 0f32);
+            let mut bend = bend(move |v| {
+                low += (v - low) * a;
+                mid += (v - low - mid) * b;
+                let high = v - low - mid;
+                // Each by itself, and none louder for being rougher.
+                let one = |v: f32, g: f32| valve(v * g) / g.sqrt().min(6.0) * 2.4;
+                one(low, g[0]) + one(mid, g[1]) + one(high * 1.6, g[2])
+            });
+            let mut dull = dull(7000.0, 1);
+            Box::new(move |x| {
+                bend(x);
                 dull(x);
+            })
+        }
+        Work::Twin => amp(
+            p,
+            Valves {
+                gain: [-38.0, 5.0],
+                drive: [0.151, 1.4, 1.07],
+                tight: 40.0,
+                push: (1000.0, 0.0),
+                lean: 0.29,
+                soft: 9000.0,
+                tones: [100.0, 420.0, 3000.0],
+                own: &[
+                    (74.0, -5.4, 1.2),
+                    (319.0, -11.1, 0.45),
+                    (462.0, -10.7, 0.43),
+                    (1853.0, 1.3, 0.91),
+                    (5305.0, 7.0, 0.4),
+                    (11_259.0, 14.1, 0.59),
+                ],
+            },
+        ),
+        Work::Tea => amp(
+            p,
+            Valves {
+                gain: [2.0, 3.0],
+                drive: [0.643, 0.438, 1.1],
+                tight: 76.0,
+                push: (4000.0, 4.3),
+                lean: 0.1,
+                soft: 15_000.0,
+                tones: [120.0, 700.0, 2600.0],
+                own: &[(134.0, 3.6, 0.96), (769.0, -3.4, 0.71), (2132.0, 2.0, 0.8), (3891.0, 5.1, 0.85), (5278.0, 3.9, 0.84)],
+            },
+        ),
+        Work::Martial => amp(
+            p,
+            Valves {
+                gain: [13.0, 3.0],
+                drive: [1.15, 0.313, 0.823],
+                tight: 288.0,
+                push: (1430.0, 7.47),
+                lean: 0.293,
+                soft: 5920.0,
+                tones: [110.0, 650.0, 2600.0],
+                own: &[(113.0, 5.1, 1.34), (365.0, -5.5, 0.59), (604.0, -5.7, 0.65), (1472.0, -0.5, 0.79), (3508.0, 2.6, 0.74), (8658.0, 1.8, 0.69)],
+            },
+        ),
+        // The only one without a real one beside it.
+        Work::Bottom => amp(
+            p,
+            Valves {
+                gain: [-14.0, 5.0],
+                drive: [0.5, 0.8, 0.8],
+                tight: 28.0,
+                push: (800.0, 2.0),
+                lean: 0.22,
+                soft: 7000.0,
+                tones: [70.0, 500.0, 2500.0],
+                own: &[(60.0, 2.0, 0.8), (450.0, -4.0, 0.6), (1600.0, 2.0, 0.8), (3500.0, 3.0, 0.7)],
+            },
+        ),
+        Work::Wreck => amp(
+            p,
+            Valves {
+                gain: [10.0, 5.0],
+                drive: [1.0, 1.09, 0.625],
+                tight: 340.0,
+                push: (1970.0, 7.24),
+                lean: 0.018,
+                soft: 7080.0,
+                tones: [95.0, 550.0, 3000.0],
+                own: &[
+                    (100.0, 4.6, 1.19),
+                    (351.0, -4.7, 0.63),
+                    (645.0, -5.0, 0.67),
+                    (1086.0, -3.4, 0.76),
+                    (3677.0, 0.4, 0.79),
+                    (11_519.0, 3.2, 0.72),
+                ],
+            },
+        ),
+        Work::Four | Work::Lonely | Work::Fridge => {
+            let (heard, cut, thump): (&[u8], f32, f32) = match p.model.work {
+                Work::Four => (include_bytes!("../../../assets/speakers/four.f32"), 45.0, 112.0),
+                Work::Lonely => (include_bytes!("../../../assets/speakers/lonely.f32"), 70.0, 150.0),
+                _ => (include_bytes!("../../../assets/speakers/fridge.f32"), 30.0, 75.0),
+            };
+            let off = |i: usize| d(i) - p.model.dials[i].1;
+            let (mut thin, mut speaker) = (thin(cut), speaker(heard));
+            // Towards the edge of the cone everything bright goes, in the middle there is more of it.
+            let mut dials = bells(&[(thump, off(0) * 1.4, 1.1), (4200.0, off(1) * if off(1) < 0.0 { 2.0 } else { 0.9 }, 0.5)]);
+            Box::new(move |x| {
+                thin(x);
+                speaker(x);
+                dials(x);
             })
         }
         Work::Wah => effect(Effect::Wah),
@@ -689,6 +954,19 @@ pub(crate) fn unit(p: &Pedal, gap: f32, strong: f32, start: usize) -> Unit {
                 x.iter_mut().zip(&w).for_each(|(f, w)| *f = [f[0] + w[0] * g, f[1] + w[1] * g]);
             })
         }
+        Work::Vibes => gear::vibe(0.5 * 2f32.powf(k(0) * 4.2), k(1), start),
+        Work::Seasick => gear::swim(1.2 * 2f32.powf(k(0) * 3.2), 0.05 + 1.2 * k(1) * k(1), start),
+        Work::Morse => {
+            let steps = [1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 3.0, 4.0, 4.0, 6.0, 8.0][(d(0).round() as usize).min(10)];
+            // An echo is three quarters of a beat behind.
+            gear::chop(gap / 0.75, steps, k(1), start)
+        }
+        Work::Round => gear::spin(0.6 * 2f32.powf(k(0) * 3.8), k(1), start),
+        Work::Floors => gear::shift(((d(0) - 5.0) * 2.4).round(), k(1)),
+        Work::Polite => gear::polite(gap, 0.8 * k(0), 0.9 * k(1), LINE),
+        Work::Plate => fx::Space::new(0.6 + 3.0 * k(1), 0.62, 9500.0).unit(0.6 * k(0)),
+        Work::Choir => gear::choir(1.5 + 4.0 * k(1), 0.8 + 0.7 * k(1), 0.6 * k(0)),
+        Work::Tin => gear::ring(30.0 * 2f32.powf(k(0) * 6.0), k(1), start),
         Work::Tape => effect(Effect::Tape),
         Work::Bits => effect(Effect::Crush),
         Work::Radio => effect(Effect::Radio),

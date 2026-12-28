@@ -7,6 +7,7 @@ pub mod board;
 pub mod console;
 pub mod files;
 pub mod fx;
+mod gear;
 pub mod hear;
 pub mod jury;
 pub mod kit;

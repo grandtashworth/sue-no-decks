@@ -34,9 +34,9 @@ sleep .3
 # It plays on CUT + REMIX first, and must go on without a gap when the page is turned.
 say deck_audio '{"deck":"a","action":"play"}' >/dev/null; sleep 1
 page 1262 95; sleep 1
-a=$(now); page 743 659; sleep 1.5        # VERMIN on
-b=$(now); page 812 568; sleep 1.5        # its switch: off
-c=$(now); page 812 568; sleep 1.5        # on again
+a=$(now); page 1254 663; sleep 1.5        # VERMIN on
+b=$(now); page 715 577; sleep 1.5        # its switch: off
+c=$(now); page 715 577; sleep 1.5        # on again
 d=$(now); page 866 95; sleep 1.5         # back to CUT + REMIX: bare again, and still playing
 kill $ear; ear=
 [ -z "$keep" ] || { mkdir -p "$keep"; cp "$work/heard.raw" "$keep/live.raw"; echo "$a $b $c $d" > "$keep/live.txt"; }

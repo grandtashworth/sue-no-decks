@@ -42,8 +42,10 @@ pub enum Hear {
 pub enum Stomp {
     From(usize),
     Play,
-    /// The whole built song, with everybody in it.
+    /// The whole built song, with everybody in it and all their pedals.
     Band,
+    /// Only the player that was picked.
+    Alone,
     Hear(Hear),
     Match,
     Board(bool),
@@ -90,6 +92,8 @@ pub struct Stomps {
     /// For all but the players. Theirs are in the song.
     rigs: [Rig; OWN],
     pub hear: Hear,
+    /// A player of the song is heard by themselves, and not among the others.
+    pub alone: bool,
     version: u64,
     /// One player of the song and all the others, for which player and which mix.
     parts: Option<(usize, Arc<Clip>, [Arc<Clip>; 2])>,
@@ -114,6 +118,7 @@ impl Stomps {
     pub fn demo(&mut self) {
         self.from = PATTERN;
         self.rigs[PATTERN] = Rig { board: BOARDS[3].1.into(), back: Some(2.5), side: -1.5 };
+        self.rigs[0] = Rig { board: "HOT PLATE 3 4".into(), ..Rig::default() };
     }
 
     fn boards(&self) -> Vec<(&str, &str)> {
@@ -320,10 +325,33 @@ impl App {
         0.75 * 60.0 / bpm.max(30.0)
     }
 
+    /// Whether PLAY means everybody: a player is picked, and there is a song for them to play in.
+    pub fn with_band(&self) -> bool {
+        self.stomps.from >= OWN && !self.stomps.alone && !self.bench.song.blocks.is_empty()
+    }
+
+    /// Everybody plays, each through their own pedals. If they do already, they go on.
+    fn play_band(&mut self) {
+        self.stomps.wanted = false;
+        self.player.take_if(|p| p.deck != SONG);
+        if !self.running() {
+            self.make(Make::Play);
+        }
+        self.wire();
+    }
+
     /// Start or stop what is chosen.
     fn play_from(&mut self) {
         let from = self.stomps.from;
         self.stomps.wanted = false;
+        if self.running() && from >= OWN {
+            // Stops it: the same key does both.
+            return self.make(Make::Play);
+        }
+        if self.with_band() {
+            self.stomps.hear = Hear::With;
+            return self.play_band();
+        }
         if self.plays_rig() {
             let was = self.player.take();
             let at = was.map_or(0, |p| p.at());
@@ -553,7 +581,9 @@ impl App {
                 // makes room for what was picked, if that can be played at once.
                 if was && self.playing() != Some(self.stomps.from) || self.player.as_ref().is_some_and(|p| p.deck == RIG) {
                     self.player = None;
-                    if self.stomps.from >= PATTERN && self.raw().is_ok() {
+                    if self.with_band() {
+                        self.play_band();
+                    } else if self.stomps.from >= PATTERN && self.raw().is_ok() {
                         self.sound_rig();
                     }
                 }
@@ -561,11 +591,24 @@ impl App {
             }
             Stomp::Play => self.play_from(),
             Stomp::Band => {
-                self.player.take_if(|p| p.deck != SONG);
+                if self.bench.song.blocks.is_empty() {
+                    return self.fault(Fault::deck("There is no song yet. Lay one out in BUILD A SONG, or press SURPRISE ME there"));
+                }
                 if self.stomps.from < OWN {
                     self.stomps.from = OWN;
                 }
-                self.make(Make::Play);
+                (self.stomps.alone, self.stomps.hear) = (false, Hear::With);
+                self.play_band();
+            }
+            Stomp::Alone => {
+                if self.stomps.from < OWN {
+                    return self.play_from();
+                }
+                self.stomps.alone = true;
+                self.player.take_if(|p| p.deck != RIG);
+                if self.player.is_none() {
+                    self.sound_rig();
+                }
                 self.wire();
             }
             Stomp::Hear(h) => {
@@ -620,6 +663,20 @@ impl App {
                     return self.fault(Fault::deck(format!("The board is full: {MOST} pedals. Take one off first")));
                 }
                 b.insert(place(&b, m), Pedal::new(m));
+                // What is distorted has to come out of a loudspeaker, or it fizzes. Nobody has to know that.
+                use pedals::Sort::{Amp, Drive, Speaker};
+                let bare = matches!(m.sort, Drive | Amp) && b.len() < MOST && b.iter().all(|p| p.model.sort != Speaker);
+                if bare {
+                    let want = if self.stomps.from == OWN + 1 { "THE FRIDGE" } else { "FOUR TWELVES AND A FUNERAL" };
+                    if let Some(cab) = MODELS.iter().find(|m| m.name == want) {
+                        b.insert(place(&b, cab), Pedal::new(cab));
+                        self.say(
+                            Origin::Deck,
+                            Level::Info,
+                            format!("{want} came along: without a loudspeaker {} only fizzes. X takes it off", m.name),
+                        );
+                    }
+                }
                 self.set_board(&b, true);
             }
             Stomp::Box(_) | Stomp::Dial(..) => {}
@@ -680,13 +737,25 @@ impl App {
         if s.making {
             return (2, "A moment..".into());
         }
-        if self.rig().is_idle() && !self.plays_rig() {
+        if self.rig().is_idle() && !self.plays_rig() && !self.running() {
             return (1, "Choose what goes through the pedals and press PLAY. Then step on pedals from the shelf below while it plays.".into());
         }
         if self.board().is_empty() {
             return (3, "Press a pedal on the shelf. You hear it at once. The sound goes through them from left to right.".into());
         }
         (2, "Drag a dial up or down. The switch at the bottom turns a pedal off. Drag the player on the stage nearer or further away.".into())
+    }
+
+    /// What each of those that can go through pedals goes through.
+    pub fn boxes(&self, from: usize) -> Vec<(usize, bool)> {
+        let rig = self.stomps.rigs.get(from).cloned().unwrap_or_else(|| self.bench.song.rig(from.saturating_sub(OWN)));
+        let all = pedals::read(&rig.board).and_then(Result::ok).unwrap_or_default();
+        all.iter().map(|p| (MODELS.iter().position(|m| m.name == p.model.name).unwrap_or(0), p.on)).collect()
+    }
+
+    /// Who is heard right now.
+    pub fn sounds(&self, from: usize) -> bool {
+        if self.running() { from >= OWN && (from < OWN + 4 || !self.bench.song.pads.is_empty()) } else { self.playing() == Some(from) }
     }
 
     pub fn stomp_status(&self) -> serde_json::Value {
@@ -769,9 +838,14 @@ pub fn about(app: &App, a: Stomp) -> String {
         Stomp::From(SUNG) => "The song you play in MY SONGS goes through the pedals. Nothing is changed in your library.".into(),
         Stomp::From(APART) => "The whole song that is open in TAKE APART goes through the pedals.".into(),
         Stomp::From(PATTERN) => "The pattern picked in TAKE APART, played on an instrument from your library.".into(),
-        Stomp::From(i) => format!("The pedals and the place of {} in BUILD A SONG. They stay in the song.", FROM[i]),
+        Stomp::From(i) => {
+            let r = app.bench.song.rig(i - OWN);
+            let what = if r.board.is_empty() { "no pedals".into() } else { r.board };
+            format!("{} in BUILD A SONG: {what}. They stay in the song.", FROM[i])
+        }
         Stomp::Play => "Plays it while you step on pedals and turn dials. You hear every change at once. SPACE does the same.".into(),
-        Stomp::Band => "Plays the song from BUILD A SONG, with this player's pedals live among the others.".into(),
+        Stomp::Band => "Plays the whole song from BUILD A SONG, everybody through their own pedals. Pick any player while it goes on.".into(),
+        Stomp::Alone => "Only the player you picked, over and over, to hear exactly what their pedals do.".into(),
         Stomp::Hear(Hear::With) => "With the pedals, and from where the player stands.".into(),
         Stomp::Hear(Hear::Without) => "The bare sound, to compare.".into(),
         Stomp::Hear(Hear::Song) => "How the song itself sounds here, to compare. Only for a pattern.".into(),
@@ -820,7 +894,9 @@ mod tests {
         a.stomp(Stomp::Add(at("VERMIN")));
         a.stomp(Stomp::Add(at("VERMIN")));
         let names = |a: &App| a.board().iter().map(|p| p.model.name).collect::<Vec<_>>();
-        assert_eq!(names(&a), ["VERMIN", "VERMIN", "MARTIAL LAW", "SPROING"], "in the order they work best");
+        let cab = "FOUR TWELVES AND A FUNERAL";
+        assert_eq!(names(&a), ["VERMIN", "VERMIN", "MARTIAL LAW", cab, "SPROING"], "in the order they work best, and one loudspeaker");
+        a.stomp(Stomp::Off(3));
         a.stomp(Stomp::Right(2));
         a.stomp(Stomp::Off(0));
         assert_eq!(names(&a), ["VERMIN", "SPROING", "MARTIAL LAW"]);
@@ -833,6 +909,25 @@ mod tests {
         assert_eq!(a.board()[0].dials, [6.0, 4.0], "all of one turn of a dial");
         (0..20).for_each(|_| a.stomp(Stomp::Add(0)));
         assert_eq!(a.board().len(), MOST);
+    }
+
+    #[test]
+    fn everybody_is_one_press_away_and_one_can_see_who_has_what() {
+        let mut a = app();
+        a.stomp(Stomp::From(OWN + 1));
+        a.stomp(Stomp::Add(MODELS.iter().position(|m| m.name == "VERMIN").unwrap()));
+        assert_eq!(a.rig().board, "VERMIN 6 4 > THE FRIDGE 6 4");
+        a.stomp(Stomp::Foot(0));
+        let seen: Vec<_> = a.boxes(OWN + 1).iter().map(|b| (MODELS[b.0].name, b.1)).collect();
+        assert_eq!(seen, [("VERMIN", false), ("THE FRIDGE", true)]);
+        assert!(a.boxes(OWN).is_empty() && !a.with_band(), "no song yet, so nobody to play with");
+        a.bench.song.blocks.push(decks_core::song::Block { pad: 0, lane: 0, at: 0, beats: 4 });
+        assert!(a.with_band());
+        a.stomp(Stomp::Alone);
+        assert!(!a.with_band());
+        a.stomp(Stomp::From(0));
+        a.stomp(Stomp::Band);
+        assert!(a.with_band() && a.stomps.from == OWN);
     }
 
     #[test]

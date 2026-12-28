@@ -4,6 +4,23 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
+Pedals that sound like the real thing, and a page that shows who has what.
+
+### Added
+
+- PEDALS shows who goes through what: a card for every player of your song and for every other sound, with the boxes on their board in their own colours, crossed out where one is off, and a lamp for whoever is heard.
+- EVERYBODY plays the whole song with everybody's pedals, and goes on while you walk from player to player. ONLY BASS (or whoever is picked) is that one alone.
+- 18 boxes, 47 in all: SEESAW, THE BOUNCERS, SLOW RISER, UNPLUGGED BY ACCIDENT, BLUE MONDAY, RANGER DANGER, HIGHER POWER, DIVIDE AND RULE, BOTTOM FEEDER, GOOD VIBES ONLY, SEASICK, MORSE CODE, MERRY-GO-ROUND, TWO FLOORS UP, AFTER YOU, HOT PLATE, CHOIR PRACTICE and TIN MAN. Four boards to begin with that use them.
+- A distortion or an amplifier brings a loudspeaker along when the board has none.
+
+### Changed
+
+- The amplifiers and distortions were measured against real ones and rebuilt. TWIN DISAPPOINTMENT really stays clean now, MARTIAL LAW and TEA AND VOLTS lost their boxy middle, and GREEN WITH ENVY its fizz.
+- The loudspeakers are measured ones, with all their narrow peaks and holes, instead of a few filters.
+- Boards and songs you saved with pedals sound different from before, because the pedals do.
+
 ## [0.19.1] - 2026-12-28
 
 Keys that answer.

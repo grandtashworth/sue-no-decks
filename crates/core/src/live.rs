@@ -164,7 +164,7 @@ impl Live {
         let mut gain = 1.0;
         if let What::Pedal(p) = &what
             && p.on
-            && p.model.sort != Sort::Space
+            && !p.model.own_level()
         {
             let before = pedals::loud(self.slots.get(i + 1).map_or(&self.out, |s| &s.heard).last(SHORT));
             let now = pedals::loud(&warm[warm.len() - warm.len().min(SHORT)..]);
@@ -236,7 +236,7 @@ impl Live {
 
 /// Whether the time between echoes makes a difference to this one.
 fn timed(w: &What) -> bool {
-    matches!(w, What::Pedal(p) if p.model.sort == Sort::Space)
+    matches!(w, What::Pedal(p) if p.model.own_level())
 }
 
 #[cfg(test)]
