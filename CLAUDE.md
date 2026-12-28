@@ -36,7 +36,7 @@ crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs,
               stomp.rs (the page for pedals), stomp_desk.rs (what that looks like),
               paint.rs (drawing), material.rs (what things are made of, and the light on them), editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
 sounds/       the packs, sorted. Only its README, sources and credits are in git (tools/sounds.py fills it)
-tools/        sounds.py (sort packs, write the catalogue), fetch.py (download free packs), mix.py (raw recordings to playable sounds), sheet.py (check song sheets, find the nearest sounds), metrics.py (numbers about the project)
+tools/        sounds.py (sort packs, write the catalogue), fetch.py (download free packs), mix.py (raw recordings to playable sounds), sue.py (draws Sue, the poster and the icon), sheet.py (check song sheets, find the nearest sounds), metrics.py (numbers about the project)
 plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
 ```
 
@@ -81,6 +81,7 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Still means still.** At rest the program uses no processor time.
 - Nothing a person made may be lost: recordings are saved on stop, unsaved edits on closing.
 - **The desk is an instrument that outlived its makers**: walnut, brass, enamel, bakelite, turned metal and glass with a lamp behind it, all from `material.rs`. Every surface is a `Solid` lit by the same lamp, never a flat box with a border. No typewriter letters except where a person writes, no little squares for wear, no hazard tape.
+- **Sue is our own drawing** (`tools/sue.py`): a wartime poster, never a copy of a known one or of a known cartoon. She is confident and at work, nothing else. What she says is true.
 - **Turning a page is instant.** After a change to the drawing run the test `turning_a_page` (it prints times). Draw only what will be seen: `frame` for what gets covered, no `seed` for what is the same everywhere.
 - **All code belongs to one owner**, or the commercial licence in `LICENSING.md` is worth nothing. No code under the GPL, LGPL or AGPL from others goes in, and no contribution without `CLA.md`.
 - Red means stop or fault. Green is the deck, amber is Suno and money.

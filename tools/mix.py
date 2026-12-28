@@ -334,7 +334,7 @@ def pack(p, go):
         return f"{name}: made already"
     if not raw.exists() or not all((raw / f["as"]).exists() for f in p["files"]):
         return f"{name}: not downloaded yet"
-    work = pathlib.Path("/bibliotheca/scratch/sue-no-decks/mix")
+    work = pathlib.Path(tempfile.gettempdir()) / "sue-no-decks-mix"
     work = work if work.parent.exists() else HOME
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work) as d:

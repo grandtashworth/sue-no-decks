@@ -1,3 +1,5 @@
+<img src="assets/sue/sue.png" align="right" width="230" alt="Sue: a woman with headphones and goggles holds up a jack plug, in the style of a wartime poster. Sue says no to silence!">
+
 # Sue-No-Decks
 
 [![build](https://github.com/grandtashworth/sue-no-decks/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/grandtashworth/sue-no-decks/actions/workflows/build.yml)
@@ -18,6 +20,8 @@
 [![SemVer](https://img.shields.io/badge/SemVer-2.0.0-3f4551?logo=semver)](https://semver.org)
 
 A one-window audio desk for [Suno](https://suno.com), in the style of a studio nobody has maintained for a while. Slice, splice, record and shape sound on your own machine for nothing, then send Suno exactly what you mean to, and see what it cost.
+
+The face on the wall is **Sue**. She kept the studio running when everybody else had left, and she says no to silence.
 
 ![The first page asks what you want to do](docs/start.jpg)
 

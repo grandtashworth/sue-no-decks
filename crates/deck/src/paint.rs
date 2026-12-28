@@ -529,6 +529,23 @@ impl<'a> Painter<'a> {
         });
     }
 
+    /// A drawing, made to fit. Each point is the mean of what lies under it, so fine lines stay whole.
+    pub fn picture(&mut self, r: Rect, from: &Pixmap) {
+        let (w, h) = (from.width() as f32, from.height() as f32);
+        let step = 1.0 / self.scale / 4.0;
+        self.pixels(r, move |x, y, old| {
+            let mut sum = [0u32; 3];
+            for i in 0..16 {
+                let (dx, dy) = ((i % 4) as f32 - 1.5, (i / 4) as f32 - 1.5);
+                let px = ((x + dx * step - r.x) / r.w * w).clamp(0.0, w - 1.0) as usize;
+                let py = ((y + dy * step - r.y) / r.h * h).clamp(0.0, h - 1.0) as usize;
+                let at = (py * w as usize + px) * 4;
+                sum.iter_mut().zip(&from.data()[at..at + 3]).for_each(|(s, v)| *s += u32::from(*v));
+            }
+            old.iter_mut().zip(sum).for_each(|(o, s)| *o = (s / 16) as u8);
+        });
+    }
+
     /// A picture made before, put down on whole pixels.
     pub fn stamp(&mut self, (x, y): (f32, f32), from: &Pixmap) {
         let (x, y) = self.at(x, y);

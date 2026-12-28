@@ -13,6 +13,7 @@ use decks_core::files::Kind;
 use decks_core::price::{self, Kind as Cost};
 use decks_core::{Level, Origin, board, words};
 use std::cell::RefCell;
+use std::sync::LazyLock;
 use tiny_skia::Pixmap;
 
 /// The desk is never narrower or lower than this, in its own units.
@@ -435,7 +436,7 @@ impl Desk {
         }
         match self.page {
             Page::Start => {
-                let all = Rect::new(8.0, TOP, self.w - 16.0, self.h - TOP - 116.0);
+                let all = self.start();
                 // A column for each stage, in the order of the work.
                 for (n, s) in STAGES[1..5].iter().enumerate() {
                     let mut column = all.cell(n, 4, 1);
@@ -716,13 +717,13 @@ impl Desk {
         let mut r = Rect::new(20.0, 16.0, self.w - 40.0, 52.0);
         let mut put = |at: Rect, act, look| out.push(Widget { at, act, look });
         put(
-            r.left(230.0),
+            r.left(246.0),
             Act::Nothing,
             Look::Words { text: "SUE-NO-DECKS".into(), face: Face::Tube, size: 42.0, color: (250, 206, 124), middle: false },
         );
         r.left(16.0);
         let name = app.project.as_ref().map(|p| p.name()).unwrap_or_default();
-        put(r.left(250.0), Act::Nothing, Look::Words { text: name, face: Face::Bold, size: 17.0, color: ink::AMBER, middle: false });
+        put(r.left(160.0), Act::Nothing, Look::Words { text: name, face: Face::Bold, size: 17.0, color: ink::AMBER, middle: false });
 
         let (label, lit, tone) = match app.wire {
             Wire::Out => ("SIGN IN TO SUNO", false, Tone::Amber),
@@ -1259,6 +1260,9 @@ impl Desk {
         if app.project.is_some() {
             self.valves(&mut p);
         }
+        if app.project.is_some() && self.page == Page::Start {
+            self.sue(&mut p);
+        }
         for (n, q) in plates.iter().enumerate() {
             let (r, seed) = (q.at, n as u32 * 97 + (q.at.x + q.at.y * 3.0) as u32);
             p.shadow(Rect::new(r.x + 1.0, r.y + 5.0, r.w, r.h), 6.0, 7.0, 0.75);
@@ -1299,6 +1303,28 @@ impl Desk {
             };
         }
         enamel(stage(self.page))
+    }
+
+    /// Where the cards of START go.
+    fn start(&self) -> Rect {
+        Rect::new(8.0, TOP, self.w - 16.0, self.h - TOP - 116.0)
+    }
+
+    /// Sue, on the wall where two stages have fewer pages than the others.
+    fn sue(&self, p: &mut Painter) {
+        static POSTER: LazyLock<Pixmap> =
+            LazyLock::new(|| Pixmap::decode_png(include_bytes!("../../../assets/sue/sue.png")).expect("a picture that was built in"));
+        let mut wall = self.start();
+        wall.top(34.0);
+        let half = Rect::new(wall.x + wall.w * 0.25, wall.y + wall.h * 0.5, wall.w * 0.5, wall.h * 0.5).inset(10.0);
+        let wide = (half.h * 0.8).min(half.w);
+        let r = Rect::new(half.x + (half.w - wide) / 2.0, half.y + (half.h - wide / 0.8) / 2.0, wide, wide / 0.8);
+        p.shadow(Rect::new(r.x - 4.0, r.y + 3.0, r.w + 10.0, r.h + 6.0), 4.0, 9.0, 0.8);
+        p.solid(r.inset(-5.0), Solid::new(BRASS, 4.0, 2.4).worn(0.0, 17).frame(7.0));
+        p.picture(r, &POSTER);
+        for (x, y) in [(r.x + 2.0, r.y + 2.0), (r.x + r.w - 2.0, r.y + 2.0), (r.x + 2.0, r.y + r.h - 2.0), (r.x + r.w - 2.0, r.y + r.h - 2.0)] {
+            p.screw((x, y), (x + y) as u32);
+        }
     }
 
     /// Valves in the empty part of the head. They do nothing but glow.
@@ -1572,7 +1598,8 @@ impl Desk {
                 let (rows, lh) = loop {
                     let rows = p.fonts.lines(*face, size, text, r.w);
                     let lh = size * 1.25;
-                    if rows.len() as f32 * lh <= r.h || size < 6.0 {
+                    let fits = rows.iter().all(|l| p.fonts.width(*face, size, 0.0, &text[l.clone()]) <= r.w + 0.5);
+                    if fits && rows.len() as f32 * lh <= r.h || size < 6.0 {
                         break (rows, lh);
                     }
                     size -= 0.5;

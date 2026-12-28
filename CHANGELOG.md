@@ -4,6 +4,16 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-28
+
+### Added
+
+- Sue. She hangs on the wall of START, and she is the face on the icon.
+
+### Changed
+
+- The program is called Sue-No-Decks, everywhere: the command, its folders, the plugin and this project.
+
 ## [0.22.0] - 2026-12-28
 
 ### Changed
