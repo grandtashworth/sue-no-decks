@@ -5,13 +5,13 @@ use crate::bench::New;
 use crate::pages::Page;
 use crate::patterns;
 use crate::sound::Player;
-use crate::tracks::Tk;
+use crate::tracks::{PRESSURE, Tk};
 use decks_core::audio::{Clip, RATE};
 use decks_core::mine::{self, Shelved};
 use decks_core::music::{self, Track};
 use decks_core::pattern::Pattern;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, Level, Origin, files, fx, replay, rewrite, shelf, touch};
+use decks_core::{Fault, Level, Origin, files, fx, pressure, replay, rewrite, shelf, touch, touch::Way};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -48,6 +48,8 @@ pub enum Apart {
     Style(bool),
     /// What it goes through.
     Effects(bool),
+    /// How hard they play: as in the song, more, less, or like a machine.
+    Press(bool),
     Move(bool),
     Undo,
     /// Onto deck A, to cut it.
@@ -136,6 +138,8 @@ pub struct Taken {
     pub music: usize,
     pub style: &'static str,
     pub effects: &'static str,
+    /// How much of the pressure in the song is played.
+    pub press: &'static str,
     pub scroll: (usize, usize),
     /// Which of `TIMES` the script is in.
     pub time: usize,
@@ -175,6 +179,10 @@ impl Taken {
     pub fn speed(&self) -> f32 {
         let own = self.picked.and_then(|i| self.patterns.get(i)).map_or(1.0, |p| p.1.bpm);
         self.now.as_ref().map_or(1.0, |n| n.bpm / own)
+    }
+
+    pub fn way(&self) -> Way<'static> {
+        Way { style: self.style, effects: self.effects, press: self.press }
     }
 
     pub fn music(&self) -> &'static str {
@@ -592,13 +600,13 @@ impl App {
             return;
         }
         let a = &self.apart;
-        let (v, other, music, style, effects, turn, speed) = (a.version, a.other, a.music(), a.style, a.effects, a.turn, a.speed());
+        let (v, other, music, how, turn, speed) = (a.version, a.other, a.music(), a.way(), a.turn, a.speed());
         let dir = a.open.as_ref().map(|o| o.dir.clone()).unwrap_or_default();
         let post = self.post.clone();
         std::thread::spawn(move || {
             let make = || {
                 if other {
-                    return p.play(&shelf::folder(), music, (style, effects), turn).map(|c| c.0);
+                    return p.play(&shelf::folder(), music, how, turn).map(|c| c.0);
                 }
                 let own = own_sound(&p, &dir)?;
                 Ok(if speed == 1.0 { own } else { own.at_speed(speed, false) })
@@ -665,11 +673,11 @@ impl App {
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.apart.job = Some(Job { step: "Swapping the instruments".into(), done: 0.0, stop: stop.clone() });
-        let (music, style, effects, turn, post) = (self.apart.music(), self.apart.style, self.apart.effects, self.apart.turn, self.post.clone());
+        let (music, how, turn, post) = (self.apart.music(), self.apart.way(), self.apart.turn, self.post.clone());
         std::thread::spawn(move || {
             let work = || {
                 let raw = mine::source(&o.dir)?;
-                let r = replay::remix(&raw.song, &raw.tracks, &shelf::folder(), music, (style, effects), turn, |s| {
+                let r = replay::remix(&raw.song, &raw.tracks, &shelf::folder(), music, how, turn, |s| {
                     if !stop.load(Relaxed) {
                         post(Event::Apart(ApartNews::Step(format!("Swapping the instruments: {s}"), 0.5)));
                     }
@@ -834,6 +842,10 @@ impl App {
                 (self.apart.effects, self.apart.other) = (fx::next(self.apart.effects, up), true);
                 again(self);
             }
+            Apart::Press(up) => {
+                (self.apart.press, self.apart.other) = (pressure::next(self.apart.press, up), true);
+                again(self);
+            }
             Apart::Move(up) => self.change_pattern(|p| *p = p.clone().moved(if up { 1 } else { -1 })),
             Apart::Undo => {
                 if let Some((p, other)) = self.apart.undo.pop() {
@@ -962,6 +974,7 @@ pub fn about(app: &App, a: Apart) -> String {
         Apart::Another => "Plays it on the next instruments that suit it. Each press gives others.",
         Apart::Music(_) => "Which kind of music the instruments should suit: of this pattern at once, and of all the others when you press SWAP ALL.",
         Apart::Style(_) => "How the notes are played: how they flow into each other, swing, slide, shake and ring. The notes stay the same. AS THE MUSIC follows the kind of music. STRAIGHT is a machine.",
+        Apart::Press(_) => PRESSURE,
         Apart::Effects(_) => "What the instruments go through: pedals, amplifier, echo, room. AS THE MUSIC gives each instrument what it usually has in that kind of music. DRY is the bare recording.",
         Apart::Move(_) => "Moves all the notes one step on the piano, up or down. Drums stay as they are.",
         Apart::Deck => "Puts it on deck A as you hear it now and goes there, to cut it, change it and save it as a sample.",

@@ -131,6 +131,12 @@ fn run() -> Any<()> {
             }
         }
         pitch::one_owner(&mut parts);
+        // Until here loud meant sure. From here on it means how hard it was played.
+        for p in &mut parts {
+            let from = PARTS.iter().find(|k| k.1 == p.name).map_or("", |k| k.0);
+            let stem = Clip::load(&folder.join(format!("{from}.wav"))).map_err(|f| f.to_string())?;
+            decks_core::pressure::mark(&stem.frames, &mut p.notes, p.kind);
+        }
         // A singer first, then guitars: the order people expect to read.
         parts.sort_by_key(|p| [Kind::Voice, Kind::Guitar, Kind::Keys, Kind::Other, Kind::Bass, Kind::Drums].iter().position(|k| *k == p.kind));
     }

@@ -8,7 +8,7 @@
 
 use crate::audio::{Clip, RATE};
 use crate::pattern::{self, Pattern};
-use crate::{Fault, files, replay, shelf, write_file};
+use crate::{Fault, files, pressure, replay, shelf, write_file};
 use decks_score::{BAR, Kind, Note, Part, Song, read_midi};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -323,7 +323,14 @@ pub fn gather(raw: &Raw, shelf: &Path, other: Option<&str>, mut say: impl FnMut(
         wrote.push(rel);
         Ok(true)
     };
-    let patterns = pattern::find(&raw.song);
+    // How hard each note was played is in the track, and patterns say it in capitals.
+    let mut song = raw.song.clone();
+    for p in &mut song.parts {
+        if let Some(c) = raw.tracks.get(&p.name).and_then(|f| Clip::load(f).ok()) {
+            pressure::mark(&c.frames, &mut p.notes, p.kind);
+        }
+    }
+    let patterns = pattern::find(&song);
     let mut open: Option<(PathBuf, Clip)> = None;
     // Those on the same track one after the other, so that it is read once.
     let mut order: Vec<&Part> = raw.song.parts.iter().collect();

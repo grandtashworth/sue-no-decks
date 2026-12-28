@@ -414,10 +414,10 @@ impl Desk {
             }
             Page::Apart => {
                 let mut left = all.left(w * 0.54);
-                let song = left.bottom(h * 0.225);
+                let song = left.bottom(h * 0.28);
                 let songs = left.left(w * 0.30);
                 let found = left;
-                let remix = all.bottom(h * 0.225);
+                let remix = all.bottom(h * 0.28);
                 vec![
                     (songs, "1  PICK A SONG"),
                     (found, "2  PICK A PATTERN"),

@@ -152,6 +152,8 @@ PLAYED LIKE changes how the notes are played and leaves the notes alone: how the
 
 SWAP EVERY INSTRUMENT doesn't only look for the nearest sound. Six judges measure whether the players suit each other: in tune, quick enough, out of each other's way, overtones that agree, a lead that stands out, and still what was asked for. They argue and vote, and `who plays what.txt` has every word of it, with what they left for your ears. They measure; they have no taste.
 
+PRESSURE is how hard every note is played. AS IN THE SONG follows the hands in the recording: which strings were dug into, which cymbal was only tapped, where a hand lay on the strings. TWICE AS MUCH overdoes it, and NONE plays every note alike, so you hear what the difference is.
+
 EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS THE MUSIC, every instrument gets what it usually has in that kind of music. DRY is the bare recording, and there are sets such as GARAGE, DUB, BIG HALL and OLD TAPE. In a command or a song sheet you can also write your own, each from 0 to 5: `"WAH 3, AMP 4, ECHO 2"`. There are SQUEEZE, WAH, DIRT, AMP, PHASER, FLANGER, CHORUS, TREMOLO, CRUSH, TAPE, RADIO, WIDE, ECHO, ROOM and HALL.
 
 ### Approving the players
@@ -197,8 +199,8 @@ kick     |X.....X...X.....|
 | On the command line | |
 |---|---|
 | `sue-no-decks patterns SONG [--mine]` | take a song apart. `--mine` says it is your own |
-| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed. `--style ALL` plays it in every style |
-| `sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--turn N]` | swap the instruments |
+| `sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]` | sound, tab, sheet music and MIDI of a pattern you changed. `--style ALL` plays it in every style |
+| `sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]` | swap the instruments |
 | `sue-no-decks music update`, `sue-no-decks music WORDS` | read the index of your collection, and search it |
 
 **Whose is it?** What comes out of your own songs goes on the shelf MY SAMPLES, and is yours to use. What comes out of anybody else's is marked with their name. Practise with it, but don't publish it or send it to Suno: a riff on other instruments is still their riff. The notes are a draft by ear, as above.

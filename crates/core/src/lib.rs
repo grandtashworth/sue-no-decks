@@ -23,6 +23,7 @@ pub mod music;
 pub mod patch;
 pub mod pattern;
 pub mod pedals;
+pub mod pressure;
 pub mod price;
 pub mod project;
 pub mod real;

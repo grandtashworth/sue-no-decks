@@ -75,6 +75,8 @@ pub struct By {
     pub music: String,
     pub style: String,
     pub effects: String,
+    /// How much of the pressure in the song is played. Empty is all of it.
+    pub press: String,
     pub turn: usize,
 }
 

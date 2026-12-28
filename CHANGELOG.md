@@ -4,6 +4,22 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-28
+
+### Added
+
+- **Pressure.** Every note is now played as hard as it was in the song. The desk reads the hand from the song's own track: how loud a note is against its neighbours, how bright, how it snaps at the start, and whether a hand lay on the strings. The other instruments then play it that way: a string that is dug into is brighter and a little sharp at first, a soft one is round, a kick that is hit hard has more of the beater in it, and a cymbal can be tapped.
+- PRESSURE on TAKE APART and ALL TRACKS: AS IN THE SONG, TWICE AS MUCH, HALF AS MUCH, or NONE, A MACHINE, to hear what it does. `--pressure` does the same for `pattern` and `remix`.
+- How much brighter an instrument gets when it is played harder is measured, on up to 40 recorded instruments of each kind that somebody played at several strengths.
+- Where no song says how, a phrase leans towards its longest note and lets go before the next breath.
+
+### Fixed
+
+- The loudness of a note that was written down from a song only said how sure the desk was of it. It had nothing to do with how hard it was played, so instruments were given a random touch, and scores random dynamics. New scores and patterns have the real one. For songs that were taken apart before, take them apart again to have it in the patterns; swapped instruments have it at once.
+- Drums that were hit softly were only quieter, never duller.
+- Recordings were made equally high instead of equally strong, so a hard stroke came out quieter than a soft one. An amplifier or a squeeze after that evened out the rest: now every note is held against the song once more at the very end.
+- On a busy computer the song's own instrument could come back for a moment while others were still learning it.
+
 ## [0.26.0] - 2026-12-28
 
 ### Added

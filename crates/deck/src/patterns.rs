@@ -7,7 +7,7 @@ use decks_core::mine::{self, Raw};
 use decks_core::pattern::Pattern;
 use decks_core::project::Config;
 use decks_core::recipe::RECIPES;
-use decks_core::{Fault, files, fx, music, replay, rewrite, shelf, touch, write_file};
+use decks_core::{Fault, files, fx, music, pressure, replay, rewrite, shelf, touch, touch::Way, write_file};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc;
@@ -89,6 +89,14 @@ fn effects(args: &[String]) -> Result<&str, Fault> {
     }
 }
 
+/// How much of the pressure is played: 1 is as in the song, 0 is a machine.
+fn press(args: &[String]) -> Result<&'static str, Fault> {
+    let v = value(args, "--pressure").unwrap_or("1");
+    let n: f32 = v.parse().map_err(|_| Fault::deck(format!("--pressure needs a number, not {v}")))?;
+    let all = pressure::AMOUNTS;
+    all.iter().find(|a| a.1 == n).map(|a| a.0).ok_or_else(|| Fault::deck("--pressure is 0, 0.5, 1 or 2"))
+}
+
 fn number(args: &[String], k: &str) -> Result<i32, Fault> {
     value(args, k).map_or(Ok(0), |v| v.parse().map_err(|_| Fault::deck(format!("{k} needs a number, not {v}"))))
 }
@@ -152,7 +160,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
         "pattern" => {
             let file: &Path = first
                 .ok_or_else(|| {
-                    Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME | --style ALL] [--effects NAME] [--turn N]")
+                    Fault::deck("sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME | --style ALL] [--effects NAME] [--pressure N] [--turn N]")
                 })?
                 .as_ref();
             let text = std::fs::read_to_string(file).map_err(|e| Fault::deck(format!("I can't read {}: {e}", file.display())))?;
@@ -164,7 +172,12 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             }
             let (music, turn) = (kind_of_music(args)?, number(args, "--turn")?.max(0) as usize);
             let every = value(args, "--style").is_some_and(|s| s.eq_ignore_ascii_case("all"));
-            let (clip, by) = p.play(&shelf::folder(), &music, (if every { "" } else { style(args)? }, effects(args)?), turn)?;
+            let (clip, by) = p.play(
+                &shelf::folder(),
+                &music,
+                Way { style: if every { "" } else { style(args)? }, effects: effects(args)?, press: press(args)? },
+                turn,
+            )?;
             // Next to the one it was made from, and never over it.
             let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let dir = files::free(file.parent().unwrap_or(Path::new(".")), &format!("{stem} made"), "");
@@ -173,18 +186,16 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
             // The same notes on the same instrument, in every way of playing there is.
             for s in touch::STYLES.iter().filter(|_| every) {
                 say(s.name);
-                p.play(&shelf::folder(), &music, (s.name, effects(args)?), turn)?.0.save(&dir.join(format!(
-                    "{} - {}.wav",
-                    files::safe_name(&p.name),
-                    s.name
-                )))?;
+                p.play(&shelf::folder(), &music, Way { style: s.name, effects: effects(args)?, press: press(args)? }, turn)?
+                    .0
+                    .save(&dir.join(format!("{} - {}.wav", files::safe_name(&p.name), s.name)))?;
             }
             write_file(&dir.join("sounds by.txt"), format!("{}\n", by.join("\n")).as_bytes(), false).map_err(Fault::deck)?;
             println!("{} beats at {} a minute, in {}\n{}", p.beats(), p.bpm, dir.display(), by.join("\n"));
         }
         _ => {
             let (Some(from), Some(to)) = (first, args.get(1).filter(|a| !a.starts_with("--"))) else {
-                return Err(Fault::deck("sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--turn N]"));
+                return Err(Fault::deck("sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]"));
             };
             let (raw, other) = open(from.as_ref(), args.iter().any(|a| a == "--mine"), &on, step)?;
             let r = replay::remix(
@@ -192,7 +203,7 @@ pub fn command(what: &str, args: &[String]) -> Result<(), Fault> {
                 &raw.tracks,
                 &shelf::folder(),
                 &kind_of_music(args)?,
-                (style(args)?, effects(args)?),
+                Way { style: style(args)?, effects: effects(args)?, press: press(args)? },
                 number(args, "--turn")?.max(0) as usize,
                 say,
             )?;

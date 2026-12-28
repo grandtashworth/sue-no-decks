@@ -10,13 +10,15 @@ use decks_core::audio::{Clip, RATE};
 use decks_core::pattern::Pattern;
 use decks_core::recipe::RECIPES;
 use decks_core::tracks::{Ask, By, LEVELS, Mix, Piece, Reel, Table, Track};
-use decks_core::{Fault, Level, Origin, files, fx, mine, replay, shelf, touch};
+use decks_core::{Fault, Level, Origin, files, fx, mine, pressure, replay, shelf, touch, touch::Way};
 use decks_score::Kind;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+pub const PRESSURE: &str = "How hard every note is played. AS IN THE SONG follows the hands in the recording: a string that is dug into, a cymbal that is only tapped, a hand laid on the strings. TWICE AS MUCH overdoes it. NONE plays every note alike, to hear what the difference is.";
 
 /// A sound by itself, played over the song. The pads have the numbers below it.
 const TASTE: usize = 3000;
@@ -50,6 +52,7 @@ pub enum Tk {
     Music(bool),
     Style(bool),
     Effects(bool),
+    Press(bool),
     /// Which sounds the list shows.
     Shelf(bool),
     Clip(usize),
@@ -107,8 +110,8 @@ struct Soon {
 }
 
 /// The first stretch is short, so that it is heard soon. While that plays there is time for more.
-const FIRST: f32 = 15.0;
-const NEXT: f32 = 30.0;
+const FIRST: f32 = 20.0;
+const NEXT: f32 = 15.0;
 
 /// A pattern as it was changed, in the place of what the song has there.
 pub struct Trial {
@@ -331,7 +334,7 @@ fn sounds_in(dir: &Path, name: &str, deep: usize, out: &mut Vec<(String, PathBuf
 /// Others play a track of the song, all of it or a stretch.
 fn learn(dir: &Path, stem: &Path, by: &By, near: Option<(f32, f32)>) -> Result<(Reel, Vec<String>, Vec<String>), Fault> {
     let raw = mine::source(dir)?;
-    let how = (by.style.as_str(), by.effects.as_str());
+    let how = Way { style: &by.style, effects: &by.effects, press: &by.press };
     let r = replay::chair(&raw.song, &raw.tracks, &parts(&raw, stem), &shelf::folder(), &by.music, how, by.turn, near)?;
     Ok((Reel::new(&r.0), r.1, r.2))
 }
@@ -829,9 +832,9 @@ impl App {
         // The song has its own speed.
         let own = a.picked.and_then(|i| a.patterns.get(i)).map_or(p.bpm, |p| p.1.bpm);
         let p = Pattern { bpm: own, ..p };
-        let (v, music, style, effects, turn, post) = (a.version(), a.music(), a.style, a.effects, a.turn, self.post.clone());
+        let (v, music, how, turn, post) = (a.version(), a.music(), a.way(), a.turn, self.post.clone());
         std::thread::spawn(move || {
-            post(Event::Tracks(TracksNews::Tried(v, p.play(&shelf::folder(), music, (style, effects), turn))));
+            post(Event::Tracks(TracksNews::Tried(v, p.play(&shelf::folder(), music, how, turn))));
         });
     }
 
@@ -878,7 +881,7 @@ impl App {
             let by = self.tracks.track.and_then(|i| self.tracks.table.tracks.get(i)).and_then(|t| t.by.clone());
             return By { turn, ..by.unwrap_or_default() };
         }
-        By { music: a.music().into(), style: a.style.into(), effects: a.effects.into(), turn }
+        By { music: a.music().into(), style: a.style.into(), effects: a.effects.into(), press: a.press.into(), turn }
     }
 
     /// Change who plays the picked track.
@@ -1016,6 +1019,7 @@ impl App {
             }),
             Tk::Style(up) => self.by(|b| b.style = touch::next(&b.style, up).into()),
             Tk::Effects(up) => self.by(|b| b.effects = fx::next(&b.effects, up).into()),
+            Tk::Press(up) => self.by(|b| b.press = pressure::next(&b.press, up).into()),
             Tk::Shelf(project) => {
                 self.tracks.project = project;
                 self.look_shelf();
@@ -1131,6 +1135,7 @@ pub fn about(app: &App, a: Tk) -> String {
         Tk::Music(_) => "Which kind of music the instruments of this track should suit.",
         Tk::Style(_) => "How the notes of this track are played. The notes stay the same.",
         Tk::Effects(_) => "What the other instruments on this track go through: amplifier, echo, room.",
+        Tk::Press(_) => PRESSURE,
         Tk::Shelf(false) => "Shows the drum hits, notes and loops that were taken out of this song.",
         Tk::Shelf(true) => "Shows the sounds in your project: samples, takes, parts, remixes.",
         Tk::Clip(_) => "Click to hear it and pick it. Pick as many as you like, then add them or drag them onto the tracks. Click again to let it go.",

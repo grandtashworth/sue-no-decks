@@ -5,6 +5,7 @@ use crate::audio::{Clip, Frame, RATE, resample};
 use crate::fx;
 use crate::kit::{KIT, Tape};
 use crate::mood::Mood;
+use crate::pressure;
 use crate::real::{self, Font};
 use crate::recipe::{Comp, Recipe, Voice};
 use crate::shelf::{self, Kind, Shelf};
@@ -219,7 +220,7 @@ impl touch::Sounds for Few<'_> {
     fn get(&mut self, key: i32, _: f32, _: bool) -> Option<Sound> {
         let (own, c) = self.from.iter().min_by_key(|l| (l.0 - key).abs())?;
         let wave = self.ready.entry(key).or_insert_with(|| Arc::new(resample(&c.frames, 2f64.powf(f64::from(key - own) / 12.0))));
-        Some(Sound { wave: wave.clone(), layers: false, shakes: false, short: false })
+        Some(Sound { wave: wave.clone(), hard: pressure::USUAL, shakes: false, short: false })
     }
 }
 
@@ -443,6 +444,8 @@ impl Band {
             seed: self.seed ^ who as u32,
             struck: None,
             mutes: None,
+            felt: None,
+            press: 1.0,
         };
         (hand, touch::plan(&notes, hand, &how))
     }
@@ -450,7 +453,7 @@ impl Band {
     fn play_real(&self, who: usize, bpm: f32, t: &mut Tape, notes: &[real::Note]) {
         let (hand, strokes) = self.strokes(who, bpm, notes);
         let mut out = Vec::new();
-        touch::play(&strokes, hand, &mut Few { from: &self.real[who], ready: HashMap::new() }, |_| 0, |l| l, &mut out);
+        touch::play(&strokes, (hand, hand.kind()), &mut Few { from: &self.real[who], ready: HashMap::new() }, |_| 0, |l| l, &mut out);
         // What still rings at the end goes on at the start.
         let end = t.f.len();
         for (i, o) in out.into_iter().enumerate() {

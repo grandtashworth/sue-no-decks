@@ -1,6 +1,6 @@
 {
   "name": "sue-no-decks",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "description": "Work the Sue-No-Decks audio desk from Claude: write, slice, splice and prepare Suno calls, with a person's hand on the switch that spends credits.",
   "author": { "name": "Grandt Ashworth" },
   "repository": "https://github.com/grandtashworth/sue-no-decks",

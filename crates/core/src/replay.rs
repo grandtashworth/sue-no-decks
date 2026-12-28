@@ -7,8 +7,9 @@ use crate::fx::{self, Effect};
 use crate::hear::{self, Heard};
 use crate::jury;
 use crate::pedals::{self, Board};
+use crate::pressure::{self, Felt};
 use crate::recipe::RECIPES;
-use crate::touch::{self, Hand, How, Sound};
+use crate::touch::{self, Hand, How, Sound, Way};
 use crate::{Fault, shelf};
 use decks_score::{Note, Song, Track};
 use serde::Deserialize;
@@ -43,6 +44,12 @@ pub struct Sheet {
     /// its kind of music has it.
     #[serde(default)]
     pub effects: String,
+    /// How much of the pressure in the song is played, by a name from pressure.rs. Empty is all of it.
+    #[serde(default)]
+    pub press: String,
+    /// What the hands did, by part, where somebody listened to the whole song already.
+    #[serde(skip)]
+    pub felt: BTreeMap<String, Vec<Felt>>,
     /// Only to know how an echo falls: in thirds of a beat, or in quarters.
     #[serde(default)]
     pub time: String,
@@ -417,15 +424,22 @@ fn lines(song: &Song) -> Vec<Track> {
 pub const NO_AMP: &str = "NO AMP";
 
 /// A short piece by itself, on what suits `music`, with the names of who made the sounds.
-pub fn phrase(song: &Song, root: &Path, music: &str, how: (&str, &str), turn: usize) -> Result<(Clip, Vec<String>), Fault> {
+pub fn phrase(song: &Song, root: &Path, music: &str, how: Way, turn: usize) -> Result<(Clip, Vec<String>), Fault> {
     // A voice's tune still has to be heard on something.
     let mut song = song.clone();
     song.parts.iter_mut().filter(|p| p.kind == decks_score::Kind::Voice).for_each(|p| p.kind = decks_score::Kind::Keys);
-    let board = pedals::read(how.1).transpose()?;
+    let board = pedals::read(how.effects).transpose()?;
     // A board has its own amplifier.
-    let bare = board.is_some() || how.1 == NO_AMP;
-    let effects = if bare { "DRY" } else { how.1 };
-    let sheet = Sheet { style: how.0.into(), effects: effects.into(), grid: true, bare, ..sheet(&song, BTreeMap::new(), music, turn) };
+    let bare = board.is_some() || how.effects == NO_AMP;
+    let effects = if bare { "DRY" } else { how.effects };
+    let sheet = Sheet {
+        style: how.style.into(),
+        effects: effects.into(),
+        press: how.press.into(),
+        grid: true,
+        bare,
+        ..sheet(&song, BTreeMap::new(), music, turn)
+    };
     let r = perform(&sheet, lines(&song), root, true, |_| {})?;
     if r.tracks.is_empty() {
         return Err(Fault::deck("There is no sound here yet that can play that"));
@@ -452,6 +466,8 @@ pub(crate) fn sheet(song: &Song, stems: BTreeMap<String, PathBuf>, music: &str, 
         keep: vec![],
         style: String::new(),
         effects: String::new(),
+        press: String::new(),
+        felt: BTreeMap::new(),
         time: String::new(),
         grid: false,
         argue: false,
@@ -467,12 +483,18 @@ pub fn remix(
     stems: &BTreeMap<String, PathBuf>,
     root: &Path,
     music: &str,
-    how: (&str, &str),
+    how: Way,
     turn: usize,
     done: impl FnMut(&str),
 ) -> Result<Replay, Fault> {
     perform(
-        &Sheet { style: how.0.into(), effects: how.1.into(), argue: true, ..sheet(song, stems.clone(), music, turn) },
+        &Sheet {
+            style: how.style.into(),
+            effects: how.effects.into(),
+            press: how.press.into(),
+            argue: true,
+            ..sheet(song, stems.clone(), music, turn)
+        },
         lines(song),
         root,
         true,
@@ -491,19 +513,28 @@ pub fn chair(
     parts: &[usize],
     root: &Path,
     music: &str,
-    how: (&str, &str),
+    how: Way,
     turn: usize,
     near: Option<(f32, f32)>,
 ) -> Result<(Clip, Vec<String>, Vec<String>), Fault> {
     let mut few = Song { parts: parts.iter().filter_map(|i| song.parts.get(*i).cloned()).collect(), ..song.clone() };
     let mut stems: BTreeMap<String, PathBuf> =
         stems.iter().filter(|s| few.parts.iter().any(|p| p.name.eq_ignore_ascii_case(s.0))).map(|(k, v)| (k.clone(), v.clone())).collect();
-    let mut s = Sheet { style: how.0.into(), effects: how.1.into(), ..sheet(&few, stems.clone(), music, turn) };
+    let mut s = Sheet { style: how.style.into(), effects: how.effects.into(), press: how.press.into(), ..sheet(&few, stems.clone(), music, turn) };
     // Who plays is settled by all the notes, so that a stretch and the whole have the same people.
     let who = perform(&s, lines(&few), root, false, |_| {})?;
     s.instruments.iter_mut().zip(who.players).for_each(|(p, w)| p.with = w.with.ok());
     let mut scrap = None;
     if let Some((from, to)) = near {
+        // What is a hard stroke is settled by the whole song too.
+        let whole = share(&s, &lines(&few));
+        for (i, (p, n)) in s.instruments.iter().zip(&whole).enumerate().filter(|p| !p.1.1.is_empty()) {
+            let Some(file) = stem(&s, p).map(|k| &s.stems[k]) else { continue };
+            if let Some(f) = feel(file, p, n, &noise(&s, &whole, i))? {
+                let near = f.into_iter().filter(|f| f.at > from - 0.1 && f.at < to).map(|f| Felt { at: f.at - from, ..f });
+                s.felt.insert(p.name.clone(), near.collect());
+            }
+        }
         for p in &mut few.parts {
             p.notes.retain(|n| n.start >= from && n.start < to);
             p.notes.iter_mut().for_each(|n| (n.start, n.end) = (n.start - from, n.end.min(to) - from));
@@ -539,6 +570,40 @@ pub fn chair(
         c.frames.truncate(((to - from) * RATE as f32) as usize);
     }
     Ok((c, who, r.credits))
+}
+
+/// Whether these are chords more often than a line.
+fn together(notes: &[Note]) -> bool {
+    notes.windows(2).filter(|n| (n[1].start - n[0].start).abs() < 0.03).count() * 6 > notes.len()
+}
+
+/// When the drums sound that drown this one.
+fn noise(sheet: &Sheet, notes: &[Vec<Note>], who: usize) -> Vec<f32> {
+    let loud = |i: usize| i != who && sheet.instruments[i].role == "drums" && pressure::NOISY.contains(&sheet.instruments[i].kind.as_str());
+    (0..notes.len()).filter(|i| loud(*i)).flat_map(|i| &notes[i]).map(|n| n.start).collect()
+}
+
+/// What this player's hands do in the song. The last few are kept, because the same player is heard
+/// again and again while somebody tries things, and reading a long track takes a while.
+fn feel(file: &Path, p: &Player, notes: &[Note], noise: &[f32]) -> Result<Option<Vec<Felt>>, Fault> {
+    type Key = (PathBuf, Option<std::time::SystemTime>, String, bool, usize, u32);
+    type Known = Vec<(Key, Option<Vec<Felt>>)>;
+    static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(Vec::new());
+    let sum = notes.iter().fold(0u32, |a, n| a.rotate_left(5) ^ n.start.to_bits() ^ u32::from(n.pitch));
+    let when = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    let key = (file.to_path_buf(), when, p.kind.clone(), p.sound.rough >= 3.5, notes.len(), sum);
+    // Whoever asks for the same meanwhile waits for it, which is quicker than reading it twice.
+    let mut all = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(k) = all.iter().find(|k| k.0 == key) {
+        return Ok(k.1.clone());
+    }
+    let track = Clip::load(file)?.frames;
+    let felt = if p.role == "drums" { pressure::read_drum(&track, notes, &p.kind, noise) } else { pressure::read(&track, notes, &p.kind, key.3) };
+    if all.len() > 40 {
+        all.remove(0);
+    }
+    all.push((key, felt.clone()));
+    Ok(felt)
 }
 
 /// A folder that is gone when it isn't needed any more.
@@ -637,6 +702,9 @@ fn share(sheet: &Sheet, tracks: &[Track]) -> Vec<Vec<Note>> {
     out
 }
 
+/// How strong the body of every recording is made. About what a plucked string has when its peak is 1.
+const BODY: f32 = 0.28;
+
 /// The recordings of one instrument, read when they are first needed.
 struct Sampler<'a> {
     root: &'a Path,
@@ -676,7 +744,9 @@ impl<'a> Sampler<'a> {
         let mut hard: Vec<u32> = all.iter().filter(|s| s.0 == near).map(|s| s.1).collect();
         hard.sort_unstable();
         hard.dedup();
-        let v = hard[((loud * hard.len() as f32) as usize).min(hard.len() - 1)];
+        let which = ((loud * hard.len() as f32) as usize).min(hard.len() - 1);
+        let v = hard[which];
+        let was = if hard.len() > 1 { (which as f32 + 0.5) / hard.len() as f32 } else { pressure::USUAL };
         let same: Vec<&str> = all.iter().filter(|s| s.0 == near && s.1 == v).map(|s| s.3).collect();
         // Never the same recording twice in a row where there are two: that sounds like a machine.
         self.turn += 1;
@@ -691,11 +761,14 @@ impl<'a> Sampler<'a> {
             c.frames.drain(..struck(&c.frames[from..], top).map_or(from, |s| from + s));
             c.frames.iter_mut().take(48).enumerate().for_each(|(i, f)| *f = f.map(|x| x * (i + 1) as f32 / 48.0));
             c.frames.truncate(RATE as usize * 12);
-            c.frames.iter_mut().flatten().for_each(|x| *x /= top.max(1e-4));
+            // By the body of the note, not by its peak: a hard stroke is mostly a spike, and made as high as
+            // a soft one it would be the quieter of the two.
+            let body = pressure::body(&c.frames).max(top * 0.08).max(1e-4);
+            c.frames.iter_mut().flatten().for_each(|x| *x *= BODY / body);
             self.ready.insert((i, by), Arc::new(resample(&c.frames, 2f64.powf(f64::from(by) / 12.0))));
         }
         let wave = self.ready.get(&(i, by))?.clone();
-        Some(Sound { wave, layers: hard.len() > 1, shakes: self.shakes && !short, short })
+        Some(Sound { wave, hard: was, shakes: self.shakes && !short, short })
     }
 }
 
@@ -1319,6 +1392,21 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
             struck[i] = Some(notes[i].iter().map(|n| n.start).filter(|t| rings == 0.0 || h.struck(*t)).collect());
         }
     }
+    // How hard every note was played: the song's own track says it, and nothing else does.
+    let press = pressure::amount(&sheet.press);
+    let mut felt: Vec<Option<Vec<Felt>>> = vec![None; notes.len()];
+    if sound && press > 0.0 {
+        for (i, p) in sheet.instruments.iter().enumerate() {
+            felt[i] = match (sheet.felt.get(&p.name), stem(sheet, p)) {
+                (Some(f), _) => Some(f.clone()),
+                (_, Some(s)) if !notes[i].is_empty() && p.role != "voice" => {
+                    let old: Vec<Note> = notes[i].iter().filter(|n| !sheet.edited.contains(n)).copied().collect();
+                    feel(&sheet.stems[s], p, &old, &noise(sheet, &notes, i))?
+                }
+                _ => None,
+            };
+        }
+    }
     let end = tracks.iter().flat_map(|t| &t.notes).map(|n| n.end).fold(0f32, f32::max);
     let long = ((end + 3.0) * RATE as f32) as usize;
     let mut out = Replay::default();
@@ -1423,8 +1511,6 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
             s.turn += take;
             // Nobody plays the same thing twice at exactly the same moment.
             let late = |i: usize| if take == 0 { 0 } else { (i * 7919 % 13) * RATE as usize / 1000 };
-            // Promised in docs/song-sheet.md: scores are written to come out right with this.
-            let gain = |loud: f32| 0.25 + 0.75 * loud * loud;
             let seed = (who * 101 + take) as u32;
             if tuned {
                 let how = How {
@@ -1437,9 +1523,11 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
                     struck: struck[who].clone(),
                     // On a sheet it says who mutes the strings. Somebody else's short notes ring.
                     mutes: sheet.score.is_some().then(|| mutes(p)),
+                    felt: felt[who].clone(),
+                    press,
                 };
                 let hand = Hand::of(&p.kind, name);
-                touch::play(&touch::plan(n, hand, &how), hand, &mut s, late, gain, &mut t);
+                touch::play(&touch::plan(n, hand, &how), (hand, &p.kind), &mut s, late, pressure::gain, &mut t);
                 t.truncate(long);
             } else {
                 for (i, n) in n.iter().enumerate() {
@@ -1448,13 +1536,21 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
                     } else {
                         (n.start.max(0.0), n.loud)
                     };
+                    let hit = felt[who].as_ref().and_then(|f| pressure::at(f, n.start)).map(|f| pressure::scaled(f, press).hard);
+                    let loud = hit.unwrap_or(pressure::USUAL + (loud - pressure::USUAL) * press).clamp(0.05, 1.0);
                     let at = (start * RATE as f32) as usize + late(i);
-                    let (g, Some(sound)) = (gain(loud), s.sound(0, loud, false)) else { continue };
-                    t.iter_mut().skip(at).zip(sound.wave.iter()).for_each(|(f, w)| *f = [f[0] + w[0] * g, f[1] + w[1] * g]);
+                    let (g, Some(sound)) = (pressure::gain(loud), s.sound(0, loud, false)) else { continue };
+                    // A skin that is hit harder has more of the stick in it.
+                    let by = (pressure::db(loud) - pressure::db(sound.hard)) * pressure::brighter(&p.kind) / 10.0;
+                    let mut top = pressure::Top::new(if p.kind == "kick" { 700.0 } else { 2500.0 }, by.clamp(-12.0, 8.0));
+                    t.iter_mut().skip(at).zip(sound.wave.iter()).for_each(|(f, w)| {
+                        let w = top.as_mut().map_or(*w, |t| t.run(*w));
+                        *f = [f[0] + w[0] * g, f[1] + w[1] * g];
+                    });
                 }
             }
             // Who holds a note with their breath or a bow never holds it still. The song knows how.
-            if let (true, Some(stem)) = (fitted && matches!(p.kind.as_str(), "wind" | "strings"), on_stem) {
+            if let (true, Some(stem)) = ((fitted || press > 0.0 && !together(n)) && matches!(p.kind.as_str(), "wind" | "strings"), on_stem) {
                 if near_by.as_ref().is_none_or(|n| n.0 != stem) {
                     near_by = Some((stem, Clip::load(&sheet.stems[stem])?.frames));
                 }
@@ -1524,6 +1620,10 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
             if let Some(z) = p.depth {
                 fx::stage(&mut mixed, &[z], PLACE, false, fx::wet_at);
             }
+        }
+        // Last, because whatever squeezes the sound would even it out again.
+        if let Some(f) = &felt[who] {
+            pressure::follow(&mut mixed, n, f, &p.kind, press);
         }
         pedals::aside(&mut mixed, p.side);
         let now = fx::strong(&mixed).max(1e-5);
@@ -1759,6 +1859,8 @@ mod tests {
             bare: false,
             style: "STRAIGHT".into(),
             effects: "DRY".into(),
+            press: String::new(),
+            felt: BTreeMap::new(),
             time: String::new(),
             grid: false,
             title: "T".into(),
@@ -1857,6 +1959,8 @@ mod tests {
             bare: false,
             style: "STRAIGHT".into(),
             effects: "DRY".into(),
+            press: String::new(),
+            felt: BTreeMap::new(),
             time: String::new(),
             grid: false,
             title: String::new(),

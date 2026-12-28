@@ -338,7 +338,8 @@ impl Desk {
             if v.is_empty() { or } else { v }
         }
         let act = |one: fn(bool) -> Apart, all: fn(bool) -> Tk, up| if a.one { Act::Apart(one(up)) } else { Act::Tracks(all(up)) };
-        let (music, style, effects) = if a.one { (a.music(), a.style, a.effects) } else { (&*by.music, &*by.style, &*by.effects) };
+        let (music, style, effects, press) =
+            if a.one { (a.music(), a.style, a.effects, a.press) } else { (&*by.music, &*by.style, &*by.effects, &*by.press) };
         let m = |up| act(Apart::Music, Tk::Music, up);
         set(row.left(row.w * 0.5), m(false), m(true), "INSTRUMENTS FOR", any(music, "ANY"));
         let m = |up| act(Apart::Style, Tk::Style, up);
@@ -346,6 +347,9 @@ impl Desk {
         let mut row = r.top(44.0);
         let m = |up| act(Apart::Effects, Tk::Effects, up);
         set(row.left(row.w * 0.5), m(false), m(true), "EFFECTS", any(effects, "AS THE MUSIC"));
+        let m = |up| act(Apart::Press, Tk::Press, up);
+        set(row, m(false), m(true), "PRESSURE", any(press, "AS IN THE SONG"));
+        let row = r.top(44.0);
         out.push(key(row.cell(0, 2, 1).inset(2.0), Act::Apart(Apart::All), "SWAP ALL, LIVE", false, Tone::Green, dead));
         out.push(key(row.cell(1, 2, 1).inset(2.0), Act::Apart(Apart::Remix), "MAKE A FILE", false, Tone::Green, dead));
         if r.h > 20.0 {

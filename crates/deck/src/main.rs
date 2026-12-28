@@ -66,11 +66,11 @@ Sue-No-Decks: a one-window audio desk for Suno
                                 take a song apart: beats, fills, riffs, and single sounds. SONG is
                                 an audio file, a song sheet, or a folder that is already split.
                                 --mine says that it is your own song
-  sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--turn N]
+  sue-no-decks pattern FILE.txt [--move N] [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]
                                 make sound, tab, sheet music and MIDI of a pattern you changed.
                                 --style says how it is played: JAZZ, ROMANTIC, STRAIGHT.. or ALL.
                                 --effects is a set (DUB, BIG HALL, DRY..) a list: ECHO 3, HALL 2, or pedals: VERMIN 7 4 > MARTIAL LAW (in quotes)
-  sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--turn N]
+  sue-no-decks remix SONG FOLDER [--music KIND] [--style NAME] [--effects NAME] [--pressure N] [--turn N]
                                 swap every instrument for one from your sounds
   sue-no-decks script SONG [NEW.txt] [--time 6/8] [--mend] [--music KIND]
                                 write a song down note by note, as text you can change (docs/song-script.md).

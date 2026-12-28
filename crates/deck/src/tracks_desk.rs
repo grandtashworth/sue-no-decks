@@ -133,6 +133,7 @@ impl Desk {
             put(row.cell(i, 6, 1), a, label, false, dead);
         }
         // Who plays the picked track.
+        let how = r.bottom(42.0);
         let mut row = r.bottom(42.0);
         let i = t.track.filter(|i| app.can_swap(*i));
         let by = i.and_then(|i| t.table.tracks[i].by.clone());
@@ -140,7 +141,7 @@ impl Desk {
         let learning = by.is_some() && i.is_some_and(|i| !t.learned(&t.table.tracks[i]));
         let name = i.map_or(String::new(), |i| t.table.tracks[i].name.clone());
         out.push(Widget {
-            at: row.left(w * 0.16).inset(2.0),
+            at: row.left(w * 0.34).inset(2.0),
             act: Act::Nothing,
             look: Look::Readout {
                 name: "WHO PLAYS",
@@ -149,24 +150,25 @@ impl Desk {
                 } else if name.is_empty() {
                     "ITS OWN SOUND".into()
                 } else {
-                    cut(&name, 18)
+                    cut(&name, 30)
                 },
                 tone: Tone::Green,
             },
         });
         let mut put = |at: Rect, a, label: &str, lit, dead| out.push(key(at.inset(2.0), Act::Tracks(a), label, lit, Tone::Green, dead));
-        put(row.left(w * 0.10), Tk::Own, "AS IN THE SONG", i.is_some() && by.is_none(), i.is_none());
-        put(row.left(w * 0.12), Tk::Others, if learning { "LEARNING IT.." } else { "OTHER INSTRUMENTS" }, by.is_some(), i.is_none());
-        put(row.left(w * 0.08), Tk::Another, "TRY OTHERS", false, i.is_none());
+        put(row.left(w * 0.22), Tk::Own, "AS IN THE SONG", i.is_some() && by.is_none(), i.is_none());
+        put(row.left(w * 0.22), Tk::Others, if learning { "LEARNING IT.." } else { "OTHER INSTRUMENTS" }, by.is_some(), i.is_none());
+        put(row, Tk::Another, "TRY OTHERS", false, i.is_none());
         let by = by.unwrap_or_default();
         let or = |v: &str, or: &str| if v.is_empty() { or.to_string() } else { v.to_string() };
         let sets = [
             (Tk::Music as fn(bool) -> Tk, "INSTRUMENTS FOR", or(&by.music, "ANY")),
             (Tk::Style, "PLAYED LIKE", or(&by.style, "AS THE MUSIC")),
             (Tk::Effects, "EFFECTS", or(&by.effects, "AS THE MUSIC")),
+            (Tk::Press, "PRESSURE", or(&by.press, "AS IN THE SONG")),
         ];
         for (n, (act, name, value)) in sets.into_iter().enumerate() {
-            let mut at = row.cell(n, 3, 1);
+            let mut at = how.cell(n, 4, 1);
             out.push(key(at.left(34.0).inset(2.0), Act::Tracks(act(false)), "<", false, Tone::Green, i.is_none()));
             out.push(key(at.right(34.0).inset(2.0), Act::Tracks(act(true)), ">", false, Tone::Green, i.is_none()));
             out.push(Widget { at: at.inset(2.0), act: Act::Nothing, look: Look::Readout { name, value, tone: Tone::Green } });

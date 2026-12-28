@@ -537,7 +537,7 @@ checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
 name = "decks-core"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "decks-link"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "decks-core",
  "serde_json",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "decks-score"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "decks-suno"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "decks-core",
@@ -2345,7 +2345,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sue-no-decks"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -2363,7 +2363,7 @@ dependencies = [
 
 [[package]]
 name = "sue-no-decks-ear"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "decks-core",
  "decks-score",

@@ -4,6 +4,7 @@
 //! style are another performance.
 
 use crate::audio::{Frame, RATE};
+use crate::pressure::{self, Felt};
 use decks_score::Note;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -24,6 +25,17 @@ pub enum Hand {
 }
 
 impl Hand {
+    /// What kind of instrument it is, where only the hand is known.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Hand::Keys => "keys",
+            Hand::Guitar => "guitar",
+            Hand::Bass => "bass",
+            Hand::Wind => "wind",
+            Hand::Organ | Hand::Bowed | Hand::Pad | Hand::Synth | Hand::Bell => "",
+        }
+    }
+
     /// By the kind of instrument and the name of its recordings.
     pub fn of(kind: &str, name: &str) -> Hand {
         let name = name.to_lowercase();
@@ -218,6 +230,24 @@ pub struct How {
     pub struck: Option<Vec<f32>>,
     /// Whether this player keeps a hand on the strings, if somebody said so. None: as the style has it.
     pub mutes: Option<bool>,
+    /// How hard each note was played in the song, in order of time, and how much of that is wanted.
+    pub felt: Option<Vec<Felt>>,
+    pub press: f32,
+}
+
+/// Everything a person can choose about how notes are played.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Way<'a> {
+    /// A style, a set of effects and an amount of pressure, each by name. Empty is as it comes.
+    pub style: &'a str,
+    pub effects: &'a str,
+    pub press: &'a str,
+}
+
+impl<'a> From<(&'a str, &'a str)> for Way<'a> {
+    fn from((style, effects): (&'a str, &'a str)) -> Way<'a> {
+        Way { style, effects, press: "" }
+    }
 }
 
 /// One note as a hand plays it. Times in seconds, pitch in half notes.
@@ -229,6 +259,12 @@ pub struct Stroke {
     pub off: f32,
     pub key: i32,
     pub loud: f32,
+    /// How much brighter than with the usual touch, in dB. None: as its loudness makes it.
+    pub tone: Option<f32>,
+    /// How much more of a snap at the start, in dB.
+    pub snap: f32,
+    /// Pushed out of tune by a hard hand, in half notes, and back within a moment.
+    pub push: f32,
     /// Starts this far from its pitch, and gets there in `glide`.
     pub from: f32,
     pub glide: f32,
@@ -269,6 +305,9 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
         off: 1.0 / 12.0,
         key: n.pitch.into(),
         loud: n.loud,
+        tone: None,
+        snap: 0.0,
+        push: 0.0,
         from: 0.0,
         glide: 0.0,
         to: 0.0,
@@ -280,6 +319,19 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
         short: false,
         mute: false,
     };
+    // What the hand did in the song goes with the note, whatever happens to its time.
+    let felt = |t: f32| how.felt.as_ref().and_then(|f| pressure::at(f, t)).map(|f| pressure::scaled(f, how.press));
+    let stroke = |n: &Note| {
+        let mut s = stroke(n);
+        if let Some(f) = felt(n.start) {
+            (s.loud, s.tone, s.snap, s.mute) = (f.hard, f.tone, f.snap, f.muted);
+        } else if how.press == 0.0 {
+            s.loud = pressure::USUAL;
+        }
+        s
+    };
+    let known = how.felt.is_some() || how.press == 0.0;
+    let shape = how.free && !known;
     if s.straight() {
         return notes.iter().map(stroke).collect();
     }
@@ -318,7 +370,8 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
             } else {
                 -0.8
             };
-            let wander = (luck(i, 1) * 2.0 - 1.0) * s.loose.min(12.0) * 0.008;
+            let on = if known { 0.0 } else { on };
+            let wander = if known { 0.0 } else { 1.0 } * (luck(i, 1) * 2.0 - 1.0) * s.loose.min(12.0) * 0.008;
             let many = c.len();
             for (k, n) in c.iter_mut().enumerate() {
                 n.loud *= 1.0 + 0.22 * s.lean * on + wander;
@@ -335,13 +388,41 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
             }
         }
     }
-    if how.free {
+    if shape {
+        // A phrase leans towards its longest note and lets go before the next breath: nobody plays
+        // sixteen notes with the same hand.
+        let mut from = 0;
+        for i in 1..=chords.len() {
+            let ends = |c: &[Stroke]| c.iter().map(|n| n.end).fold(0f32, f32::max);
+            let breath = i == chords.len() || chords[i].0[0].at - ends(&chords[i - 1].0) > 0.18 || i - from >= 16;
+            if !breath {
+                continue;
+            }
+            let part = &mut chords[from..i];
+            if part.len() > 3 {
+                let long = |c: &[Stroke]| ends(c) - c[0].at;
+                let last = part.len() - 1;
+                let top = (1..part.len())
+                    .max_by(|a, b| (long(&part[*a].0) + *a as f32 * 0.01).total_cmp(&(long(&part[*b].0) + *b as f32 * 0.01)))
+                    .unwrap_or(last);
+                for (k, (c, _)) in part.iter_mut().enumerate() {
+                    let near = if k <= top { k as f32 / top as f32 } else { 1.0 - (k - top) as f32 / (last - top + 1) as f32 };
+                    c.iter_mut().for_each(|n| n.loud *= 0.86 + 0.24 * near);
+                }
+            }
+            from = i;
+        }
         // A line that climbs gets louder, and lets go on the way down.
         let tops: Vec<f32> = chords.iter().map(|c| c.0.last().map_or(0.0, |n| n.key as f32)).collect();
         for (i, (c, _)) in chords.iter_mut().enumerate() {
             let near = &tops[i.saturating_sub(4)..(i + 5).min(tops.len())];
             let by = (tops[i] - near.iter().sum::<f32>() / near.len() as f32).clamp(-8.0, 8.0) * 0.012;
             c.iter_mut().for_each(|n| n.loud = (n.loud * (1.0 + by)).clamp(0.05, 1.0));
+        }
+    }
+    if shape && how.press != 1.0 {
+        for n in chords.iter_mut().flat_map(|c| &mut c.0) {
+            n.loud = (pressure::USUAL + (n.loud - pressure::USUAL) * how.press).clamp(0.1, 1.0);
         }
     }
 
@@ -378,7 +459,7 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
             let place = if up { many - 1 - k } else { k };
             n.at = (n.at + step * place as f32 - back).max(0.0);
             n.end = n.end.max(n.at + 0.04);
-            if up && how.free {
+            if up && how.free && how.press > 0.0 {
                 n.loud *= 0.8 + 0.12 * k as f32 / many as f32;
             }
         }
@@ -394,7 +475,9 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
             // Quick notes are played shorter and harder, which was recorded for many instruments.
             let quick = if matches!(hand, Hand::Bowed | Hand::Wind) { 0.15 } else { 0.13 };
             let strings = matches!(hand, Hand::Guitar | Hand::Bass);
-            n.mute = strings && long < 0.3 && n.key < 57 && how.mutes.unwrap_or(luck(i, 5) < s.mute && (how.free || s.mute > 0.5));
+            // A hand that was heard on the strings needs no luck.
+            let heard = how.felt.is_some().then_some(n.mute);
+            n.mute = strings && long < 0.3 && n.key < 57 && how.mutes.or(heard).unwrap_or(luck(i, 5) < s.mute && (how.free || s.mute > 0.5));
             // The short recordings of strings are muted ones.
             n.short = !n.tied && (n.mute || long < quick && !(strings && how.mutes == Some(false)));
             let depth = match hand {
@@ -405,6 +488,12 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
                 Hand::Bass => 0.1,
                 _ => 0.0,
             };
+            // A string that is hit hard is stretched, and sounds sharp until it calms down. The fingers
+            // of the other hand press harder too. By the book, not measured.
+            if strings && how.press > 0.0 {
+                let hard = (n.loud - pressure::USUAL) * how.press.min(1.5);
+                n.push = hard.max(0.0) * if hand == Hand::Bass { 0.35 } else { 0.25 } * ((64 - n.key) as f32 / 24.0).clamp(0.3, 1.0);
+            }
             if alone && long > 0.42 {
                 n.shake = depth * s.shake * (0.7 + 0.6 * luck(i, 3));
                 n.rate = 4.7 + 1.1 * luck(i, 4);
@@ -531,8 +620,8 @@ fn glue(chords: &mut [(Vec<Stroke>, f32)], hand: Hand, how: &How) {
 #[derive(Clone)]
 pub struct Sound {
     pub wave: Arc<Vec<Frame>>,
-    /// It was recorded at more than one loudness, so it needn't be made duller when it's soft.
-    pub layers: bool,
+    /// How hard it was played when it was recorded, as a loudness. What is asked beyond that is made.
+    pub hard: f32,
     /// The player shook it already.
     pub shakes: bool,
     /// It is short by itself.
@@ -630,7 +719,15 @@ struct Before {
 }
 
 /// Play the strokes. `late` moves one by so many frames, `gain` turns loudness into strength.
-pub fn play(strokes: &[Stroke], hand: Hand, from: &mut impl Sounds, late: impl Fn(usize) -> usize, gain: impl Fn(f32) -> f32, out: &mut Vec<Frame>) {
+/// `kind` is what it is, to know how much brighter it gets when it's played harder.
+pub fn play(
+    strokes: &[Stroke],
+    (hand, kind): (Hand, &str),
+    from: &mut impl Sounds,
+    late: impl Fn(usize) -> usize,
+    gain: impl Fn(f32) -> f32,
+    out: &mut Vec<Frame>,
+) {
     let rate = RATE as f32;
     let (_, both, skip) = hand.joint();
     let mut before: Option<Before> = None;
@@ -671,15 +768,16 @@ pub fn play(strokes: &[Stroke], hand: Hand, from: &mut impl Sounds, late: impl F
                 settle = if matches!(hand, Hand::Guitar | Hand::Bass) { 0.35 + 0.65 * start.min(1.0) } else { 1.0 };
             }
         }
-        // Soft is duller, not only quieter. A hand on the strings takes the top off at once.
-        let mut dull = match (s.mute && !sound.short, sound.layers) {
-            (true, _) => Some(900.0),
-            (_, false) if s.loud < 0.7 => Some(1500.0 * 2f32.powf(s.loud * 5.0)),
-            _ => None,
-        }
-        .map(|f| (1.0 - (-TAU * f / rate).exp(), [0f32; 2]));
+        // Soft is duller, not only quieter, and hard is brighter. What the recording has of that already
+        // isn't done twice.
+        let more = pressure::brighter(kind) / 10.0;
+        let made = |loud: f32| (pressure::db(loud) - pressure::db(pressure::USUAL)) * more;
+        let mut top = pressure::Top::new(pressure::split(hz(s.key)), (s.tone.unwrap_or_else(|| made(s.loud)) - made(sound.hard)).clamp(-14.0, 11.0));
+        let snap = 10f32.powf(s.snap / 20.0) - 1.0;
+        // A hand on the strings takes the top off at once.
+        let mut dull = (s.mute && !sound.short).then_some(900.0).map(|f| (1.0 - (-TAU * f / rate).exp(), [0f32; 2]));
         let wobble = if sound.shakes { 0.0 } else { s.shake };
-        let still = wobble == 0.0 && s.from == 0.0 && s.fall == 0.0 && s.to == 0.0;
+        let still = wobble == 0.0 && s.from == 0.0 && s.fall == 0.0 && s.to == 0.0 && s.push == 0.0;
         let mut path = Vec::with_capacity(long / STEP + 2);
         let mut speed = 1f64;
         let need = at + long;
@@ -698,6 +796,7 @@ pub fn play(strokes: &[Stroke], hand: Hand, from: &mut impl Sounds, late: impl F
                         k * k * (3.0 - 2.0 * k)
                     };
                     p += s.from * (1.0 - bend(t, s.glide)) + s.to * bend(t - (s.end - s.at), s.way);
+                    p += s.push * (-t / 0.09).exp();
                     let begun = ((t - s.glide - 0.22) / 0.35).clamp(0.0, 1.0);
                     if begun > 0.0 && wobble > 0.0 {
                         let turn = (TAU * s.rate * (t - s.glide - 0.22)).sin();
@@ -716,6 +815,9 @@ pub fn play(strokes: &[Stroke], hand: Hand, from: &mut impl Sounds, late: impl F
             }
             let mut f = read(&wave, x);
             x += speed;
+            if let Some(t) = &mut top {
+                f = t.run(f);
+            }
             if let Some((k, z)) = &mut dull {
                 for (v, z) in f.iter_mut().zip(z) {
                     *z += (*v - *z) * *k;
@@ -723,6 +825,10 @@ pub fn play(strokes: &[Stroke], hand: Hand, from: &mut impl Sounds, late: impl F
                 }
             }
             let mut e = g;
+            if snap != 0.0 && i < 6000 {
+                // Tied notes have no start of their own.
+                e *= 1.0 + if grown.is_some() { 0.0 } else { snap * (-(i as f32) / (0.02 * rate)).exp() };
+            }
             if grown.is_some() {
                 e *= settle + (start - settle) * (-(i as f32) / (0.12 * rate)).exp();
                 e *= ((i + 1) as f32 / blend as f32).min(1.0);
@@ -760,12 +866,23 @@ mod tests {
                     [(turn(1.0) + turn(2.0)) * 0.4 * (t / 0.08).min(1.0); 2]
                 })
                 .collect();
-            Some(Sound { wave: Arc::new(wave), layers: true, shakes: false, short: false })
+            Some(Sound { wave: Arc::new(wave), hard: pressure::USUAL, shakes: false, short: false })
         }
     }
 
     fn how(style: &str, free: bool) -> How {
-        How { style: named(style).unwrap(), bpm: free.then_some(120.0), swung: false, free, dirty: false, seed: 5, struck: None, mutes: None }
+        How {
+            style: named(style).unwrap(),
+            bpm: free.then_some(120.0),
+            swung: false,
+            free,
+            dirty: false,
+            seed: 5,
+            struck: None,
+            mutes: None,
+            felt: None,
+            press: 1.0,
+        }
     }
 
     fn line(keys: &[u8], long: f32) -> Vec<Note> {
@@ -774,7 +891,7 @@ mod tests {
 
     fn sound(notes: &[Note], hand: Hand, h: &How, long: f32) -> Vec<Frame> {
         let mut out = Vec::new();
-        play(&plan(notes, hand, h), hand, &mut Tone(long), |_| 0, |l| l, &mut out);
+        play(&plan(notes, hand, h), (hand, hand.kind()), &mut Tone(long), |_| 0, |l| l, &mut out);
         out
     }
 
@@ -790,7 +907,18 @@ mod tests {
     #[test]
     fn a_line_has_no_holes_where_a_machine_leaves_them() {
         let notes = line(&[69, 71, 72, 74, 72, 71], 0.4);
-        let h = How { style: named("ROMANTIC").unwrap(), bpm: None, swung: false, free: false, dirty: false, seed: 5, struck: None, mutes: None };
+        let h = How {
+            style: named("ROMANTIC").unwrap(),
+            bpm: None,
+            swung: false,
+            free: false,
+            dirty: false,
+            seed: 5,
+            struck: None,
+            mutes: None,
+            felt: None,
+            press: 1.0,
+        };
         assert!(plan(&notes, Hand::Wind, &h).iter().filter(|s| s.tied).count() >= 4);
         let (glued, cut) = (sound(&notes, Hand::Wind, &h, 2.0), sound(&notes, Hand::Wind, &how("STRAIGHT", false), 2.0));
         assert!(dip(&glued, 0.2, 2.2) > 0.6, "{}", dip(&glued, 0.2, 2.2));
@@ -850,6 +978,24 @@ mod tests {
         let p = plan(&notes, Hand::Keys, &how("ROMANTIC", true));
         let c = p.iter().find(|s| s.key == 48).unwrap();
         assert!((1.45..1.65).contains(&c.end), "{}", c.end);
+    }
+
+    #[test]
+    fn the_hand_in_the_song_decides_and_not_luck() {
+        let notes = line(&[40, 40, 40, 40], 0.25);
+        let felt = notes.iter().enumerate().map(|(i, n)| Felt {
+            at: n.start,
+            hard: [1.0, 0.3, 0.6, 0.6][i],
+            level: 0.0,
+            tone: Some([6.0, -6.0, 0.0, 0.0][i]),
+            snap: 0.0,
+            muted: i == 2,
+        });
+        let h = How { felt: Some(felt.collect()), ..how("METAL", true) };
+        let p = plan(&notes, Hand::Guitar, &How { bpm: None, ..h });
+        assert_eq!(p.iter().map(|s| s.mute).collect::<Vec<_>>(), [false, false, true, false]);
+        assert!(p[0].loud > p[2].loud && p[1].loud < p[2].loud && p[0].tone > p[1].tone);
+        assert!(p[0].push > 0.0 && p[1].push == 0.0, "only a string that is hit hard goes sharp");
     }
 
     #[test]

@@ -430,7 +430,7 @@ impl App {
             let made = match raw {
                 Raw::Clip(c) => Ok(c),
                 Raw::Mix(m) => Ok(Arc::new(m.render())),
-                Raw::Pattern(w) => w.0.play(&shelf::folder(), w.1, (w.2, replay::NO_AMP), w.3).map(|c| Arc::new(level(c.0))),
+                Raw::Pattern(w) => w.0.play(&shelf::folder(), w.1, (w.2, replay::NO_AMP).into(), w.3).map(|c| Arc::new(level(c.0))),
             };
             post(Event::Stomp(StompNews::Sound(made.map(|c| (of, c)))));
         });
@@ -505,7 +505,7 @@ impl App {
         std::thread::spawn(move || {
             let work = || {
                 let song = crate::apart::own_sound(&p, &dir)?;
-                let dry = p.play(&shelf::folder(), music, (style, replay::NO_AMP), turn)?.0;
+                let dry = p.play(&shelf::folder(), music, (style, replay::NO_AMP).into(), turn)?.0;
                 let mut at: Vec<f32> = p.hits.iter().map(|h| h.at as f32 / p.steps as f32 * 60.0 / p.bpm).collect();
                 at.sort_by(f32::total_cmp);
                 at.dedup();
@@ -558,7 +558,7 @@ impl App {
             let made = match raw {
                 Raw::Clip(c) => Ok(c),
                 Raw::Mix(m) => Ok(Arc::new(m.render())),
-                Raw::Pattern(w) => w.0.play(&shelf::folder(), w.1, (w.2, replay::NO_AMP), w.3).map(|c| Arc::new(level(c.0))),
+                Raw::Pattern(w) => w.0.play(&shelf::folder(), w.1, (w.2, replay::NO_AMP).into(), w.3).map(|c| Arc::new(level(c.0))),
             };
             let made = made.map(|c| {
                 let mut c = rig.run(&c, gap, from >= PATTERN);
