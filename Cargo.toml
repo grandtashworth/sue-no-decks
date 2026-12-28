@@ -3,10 +3,10 @@ resolver = "3"
 members = ["crates/core", "crates/suno", "crates/link", "crates/score", "crates/ear", "crates/deck"]
 
 [workspace.package]
-version = "0.21.0"
+version = "0.22.0"
 edition = "2024"
 rust-version = "1.92"
-license = "GPL-3.0-only"
+license = "AGPL-3.0-only"
 repository = "https://github.com/grandtashworth/sue-no-decks"
 publish = false
 
@@ -25,6 +25,9 @@ unsafe_code = "forbid"
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
+# Every pixel of the desk is worked out here, and the tests look at it.
+[profile.dev.package.sue-no-decks]
+opt-level = 2
 [profile.dev.package.sue-no-decks-ear]
 opt-level = 3
 [profile.dev.package."*"]

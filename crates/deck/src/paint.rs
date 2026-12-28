@@ -1,6 +1,7 @@
 //! Drawing, all on the processor. Sizes are in desk units; `scale` turns them into pixels,
 //! which is why everything on the desk grows and shrinks together, smoothly.
 
+use crate::material::{BRASS, Solid, Stuff};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use tiny_skia::{
@@ -60,30 +61,24 @@ impl Rect {
 
 pub type Rgb = (u8, u8, u8);
 
-/// The materials: enamel, bakelite, brass, rust, glass and lamps. Red is only ever a stop or a fault.
+/// The colours of lamps and letters. What things are made of is in `material.rs`. Red is only ever a
+/// stop or a fault.
 pub mod ink {
     use super::Rgb;
     pub const VOID: Rgb = (13, 12, 11);
     pub const GLASS: Rgb = (22, 21, 18);
-    /// Field grey enamel, as it was put on machines that were meant to outlast everybody.
-    pub const STEEL: Rgb = (78, 82, 72);
     pub const STEEL_DARK: Rgb = (52, 55, 48);
     pub const EDGE: Rgb = (112, 107, 93);
-    pub const PHOSPHOR: Rgb = (132, 182, 92);
-    pub const BRIGHT: Rgb = (190, 226, 142);
-    pub const LOW: Rgb = (58, 78, 42);
-    pub const TEXT: Rgb = (236, 229, 210);
+    pub const PHOSPHOR: Rgb = (96, 200, 128);
+    pub const BRIGHT: Rgb = (172, 240, 186);
+    pub const LOW: Rgb = (34, 78, 58);
+    pub const TEXT: Rgb = (246, 236, 212);
     pub const DIM: Rgb = (194, 186, 165);
     pub const FAINT: Rgb = (158, 151, 133);
     pub const BRASS: Rgb = (168, 138, 82);
-    pub const RUST: Rgb = (122, 64, 34);
-    pub const AMBER: Rgb = (240, 172, 82);
+    pub const AMBER: Rgb = (255, 166, 62);
     pub const RED: Rgb = (212, 54, 34);
-    pub const BLUE: Rgb = (134, 172, 190);
-}
-
-fn p_fill(p: &mut Painter, r: Rect, c: Rgb, a: f32) {
-    p.fill(r, 0.6, c, a);
+    pub const BLUE: Rgb = (104, 178, 224);
 }
 
 pub fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -98,16 +93,25 @@ fn color(c: Rgb, a: f32) -> Color {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Face {
+    /// Every letter as wide as the next: only where a person writes, and in the log.
     Mono,
+    /// What is on the keys and the plates.
     Bold,
-    /// The letters of a cockpit, for names on the panels and for what the instruments show.
+    /// The letters over the door of a picture house, for the names of things.
     Tube,
+    /// Everything that is read.
+    Text,
 }
 
 impl Face {
-    /// These are wide letters, drawn smaller so that a name takes no more room than it is given.
+    /// How large a face is drawn, so that all of them look the same size beside each other.
     fn fit(self) -> f32 {
-        if self == Face::Tube { 0.72 } else { 1.0 }
+        match self {
+            Face::Mono => 1.0,
+            Face::Bold => 1.10,
+            Face::Tube => 0.84,
+            Face::Text => 1.09,
+        }
     }
 }
 
@@ -121,21 +125,31 @@ struct Glyph {
 }
 
 pub struct Fonts {
-    faces: [fontdue::Font; 3],
-    cache: RefCell<HashMap<(Face, char, u32), Glyph>>,
+    faces: [fontdue::Font; 4],
+    /// How wide each letter of each face is, at size 1.
+    wide: [Vec<f32>; 4],
+    /// Keys and caps that were worked out before, see `material.rs`.
+    pub made: RefCell<HashMap<String, std::rc::Rc<Pixmap>>>,
+    cache: RefCell<HashMap<(Face, char, u32, u8), Glyph>>,
 }
 
 impl Fonts {
     pub fn new() -> Fonts {
         let load = |b: &[u8]| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).expect("built-in font");
-        Fonts {
-            faces: [
-                load(include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf")),
-                load(include_bytes!("../../../assets/fonts/IBMPlexMono-Bold.ttf")),
-                load(include_bytes!("../../../assets/fonts/B612Mono-Bold.otf")),
-            ],
-            cache: RefCell::default(),
-        }
+        let faces = [
+            load(include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf")),
+            load(include_bytes!("../../../assets/fonts/BarlowSemiCondensed-SemiBold.ttf")),
+            load(include_bytes!("../../../assets/fonts/Limelight-Regular.ttf")),
+            load(include_bytes!("../../../assets/fonts/Barlow-Medium.ttf")),
+        ];
+        let wide = [0, 1, 2, 3].map(|f: usize| (0..256u32).map(|c| faces[f].metrics(char::from(c as u8), 100.0).advance_width / 100.0).collect());
+        Fonts { faces, wide, made: RefCell::default(), cache: RefCell::default() }
+    }
+
+    /// A sign that a face doesn't have comes from the one that has most of them.
+    fn holds(&self, face: Face, c: char) -> &fontdue::Font {
+        let own = &self.faces[face as usize];
+        if own.lookup_glyph_index(c) == 0 { &self.faces[Face::Mono as usize] } else { own }
     }
 
     /// Letters are kept from page to page. Only a window that was dragged through many sizes leaves
@@ -147,13 +161,37 @@ impl Fonts {
         }
     }
 
-    /// All three faces are monospaced, so one width does for every letter.
     pub fn width(&self, face: Face, size: f32, spacing: f32, text: &str) -> f32 {
-        text.chars().count() as f32 * (self.advance(face, size) + spacing)
+        let wide = &self.wide[face as usize];
+        let one = |c: char| wide.get(c as usize).copied().unwrap_or_else(|| self.holds(face, c).metrics(c, 100.0).advance_width / 100.0);
+        text.chars().map(|c| one(c) * size * face.fit() + spacing).sum()
     }
 
+    /// Text broken into lines no wider than this, between words.
+    pub fn lines(&self, face: Face, size: f32, text: &str, room: f32) -> Vec<std::ops::Range<usize>> {
+        let mut out = Vec::new();
+        let (mut start, mut end) = (0, 0);
+        for (i, w) in text.split_inclusive([' ', '\n']).scan(0, |at, w| Some((std::mem::replace(at, *at + w.len()), w))) {
+            if end > start && self.width(face, size, 0.0, &text[start..i + w.trim_end().len()]) > room {
+                out.push(start..end);
+                start = i;
+            }
+            end = i + w.trim_end().len();
+            if w.ends_with('\n') {
+                out.push(start..end);
+                (start, end) = (i + w.len(), i + w.len());
+            }
+        }
+        if end > start || out.is_empty() {
+            out.push(start..end);
+        }
+        out
+    }
+
+    /// The width of a figure, which is about that of any letter. Text that is broken into lines counts
+    /// with this one.
     pub fn advance(&self, face: Face, size: f32) -> f32 {
-        self.faces[face as usize].metrics('0', size * face.fit()).advance_width
+        self.wide[face as usize]['0' as usize] * size * face.fit()
     }
 }
 
@@ -341,133 +379,37 @@ impl<'a> Painter<'a> {
         self.put(PathBuilder::from_circle(cx, cy, r), &paint);
     }
 
-    /// Dirt and rubbed patches on a painted face. The same on every drawing of the same place.
-    pub fn wear(&mut self, r: Rect, seed: u32, strength: i32) {
-        let (a, b) = (self.at(r.x, r.y), self.at(r.x + r.w, r.y + r.h));
-        let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
-        let hash = move |x: i32, y: i32| {
-            let n = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263) ^ seed.wrapping_mul(2_246_822_519);
-            let n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
-            ((n >> 15) & 255) as f32 / 255.0
-        };
-        let soft = |v: f32| v * v * (3.0 - 2.0 * v);
-        let step = 26.0 * self.scale;
-        let (x0, y0) = (self.origin.0 as i32, self.origin.1 as i32);
-        let (left, right) = ((a.0.round() as i32).max(0), (b.0.round() as i32).min(w));
-        let (top, low) = ((a.1.round() as i32).max(0), (b.1.round() as i32).min(h));
-        if left >= right || top >= low {
-            return;
-        }
-        // Two clouds, a coarse one and a fine one. Which lump of each a column is in, and how far, is
-        // the same for every line, and between two lumps it is a straight mix.
-        const CLOUDS: [(f32, f32, f32); 2] = [(1.0, 1.0, 0.55), (3.1, 2.3, 0.25)];
-        let across = CLOUDS.map(|(k, ..)| {
-            let at = |x: i32| (x + x0) as f32 / step * k;
-            let first = at(left).floor() as i32;
-            let all: Vec<(usize, f32)> = (left..right).map(|x| ((at(x).floor() as i32 - first) as usize, soft(at(x) - at(x).floor()))).collect();
-            (first, all)
-        });
-        let across = &across;
-        let line = move |y: i32, row: &mut [u8]| {
-            let lumps = [0, 1].map(|c| {
-                let gy = (y + y0) as f32 / step * CLOUDS[c].1;
-                let (j, v) = (gy.floor() as i32, soft(gy - gy.floor()));
-                let (first, all) = &across[c];
-                let n = all.last().map_or(0, |l| l.0 as i32 + 2);
-                (*first..first + n).map(|i| (hash(i, j) * (1.0 - v) + hash(i, j + 1) * v) * CLOUDS[c].2).collect::<Vec<f32>>()
-            });
-            for (k, p) in row[left as usize * 4..right as usize * 4].chunks_exact_mut(4).enumerate() {
-                let cloud = |c: usize| {
-                    let (i, u) = across[c].1[k];
-                    lumps[c][i] + (lumps[c][i + 1] - lumps[c][i]) * u
-                };
-                let n = cloud(0) + cloud(1) + hash(left + k as i32 + x0, y + y0) * 0.20 - 0.56;
-                let d = (n * strength as f32) as i32;
-                p[..3].iter_mut().for_each(|v| *v = (i32::from(*v) + d).clamp(0, 255) as u8);
-            }
-        };
-        let wide = w as usize * 4;
-        let rows = &mut self.pix.data_mut()[top as usize * wide..low as usize * wide];
-        // A small key isn't worth waking anybody for.
-        if (right - left) * (low - top) < 200_000 {
-            return rows.chunks_exact_mut(wide).enumerate().for_each(|(i, r)| line(top + i as i32, r));
-        }
-        let each = ((low - top) as usize).div_ceil(4);
-        std::thread::scope(|s| {
-            for (n, part) in rows.chunks_mut(each * wide).enumerate() {
-                s.spawn(move || part.chunks_exact_mut(wide).enumerate().for_each(|(i, r)| line(top + (n * each + i) as i32, r)));
-            }
-        });
-    }
-
-    /// Where the paint has come off, mostly at the edges, down to the metal and what grows on it.
-    pub fn chips(&mut self, r: Rect, seed: u32, count: usize) {
-        let mut n = seed.wrapping_mul(2_654_435_761) ^ 0x5bd1_e995;
-        let mut next = || {
-            n ^= n << 13;
-            n ^= n >> 17;
-            n ^= n << 5;
-            (n >> 8) as f32 / (1 << 24) as f32
-        };
-        for _ in 0..count {
-            let (along, side, size, kind) = (next(), next(), 0.7 + next().powi(3) * 2.6, next());
-            let d = 1.0 + next().powi(3) * 7.0;
-            let (x, y) = match (side * 4.0) as u32 {
-                0 => (r.x + along * r.w, r.y + d),
-                1 => (r.x + along * r.w, r.y + r.h - d),
-                2 => (r.x + d, r.y + along * r.h),
-                _ => (r.x + r.w - d, r.y + along * r.h),
-            };
-            let (x, y) = (x.clamp(r.x + 2.0, r.x + r.w - 3.0), y.clamp(r.y + 2.0, r.y + r.h - 3.0));
-            let long = size * (1.0 + kind * 1.8);
-            let at = Rect::new(x, y, long, size).within(r);
-            p_fill(self, at, (38, 25, 17), 0.75);
-            p_fill(
-                self,
-                Rect::new(at.x + 0.4, at.y + 0.5, (at.w - 0.6).max(0.4), (at.h - 0.6).max(0.4)),
-                if kind > 0.45 { (150, 143, 128) } else { (116, 66, 36) },
-                0.8,
-            );
-        }
-    }
-
-    /// A slotted screw, and the rust that has run down from it.
+    /// A slotted brass screw, let into the plate.
     pub fn screw(&mut self, (x, y): (f32, f32), seed: u32) {
-        for i in 0..5 {
-            let k = i as f32;
-            let long = 3.0 + ((seed * 7 + i * 13) % 11) as f32;
-            self.fill(Rect::new(x - 2.4 + k * 1.1, y + 1.0, 1.2, long), 0.6, ink::RUST, 0.20);
-        }
-        self.disc((x, y + 0.8), 4.4, (20, 18, 15), (20, 18, 15), 1.0);
-        self.disc((x, y), 3.7, (164, 155, 134), (66, 58, 47), 1.0);
+        self.halo(Rect::new(x - 4.0, y - 3.4, 8.0, 8.0), 4.0, 2.0, ink::VOID, 0.55);
+        self.round((x, y), 4.0, 2.6, BRASS);
         let a = seed as f32 * 1.7;
-        self.line((x - a.cos() * 2.5, y - a.sin() * 2.5), (x + a.cos() * 2.5, y + a.sin() * 2.5), 1.0, (22, 19, 15), 1.0);
+        let (dx, dy) = (a.cos() * 2.9, a.sin() * 2.9);
+        self.line((x - dx, y - dy), (x + dx, y + dy), 1.1, (34, 22, 10), 0.95);
+        self.line((x - dx, y - dy + 0.7), (x + dx, y + dy + 0.7), 0.4, (255, 226, 160), 0.5);
     }
 
-    /// A small lamp behind coloured glass.
+    /// A small lamp behind coloured glass, in a turned brass ring.
     pub fn jewel(&mut self, c: (f32, f32), radius: f32, light: Rgb, lit: bool) {
-        self.disc((c.0, c.1 + 0.8), radius + 2.4, (12, 11, 10), (12, 11, 10), 1.0);
-        self.disc(c, radius + 1.8, (170, 163, 146), (60, 56, 48), 1.0);
+        self.round(c, radius + 1.9, 1.5, BRASS);
+        self.disc(c, radius + 0.4, ink::VOID, ink::VOID, 1.0);
+        self.round(c, radius, radius * 0.6, Stuff::Lens(light, if lit { 1.0 } else { 0.12 }));
+        self.disc((c.0 - radius * 0.32, c.1 - radius * 0.42), radius * 0.26, (255, 252, 240), (255, 252, 240), 0.05);
         if lit {
-            self.disc(c, radius * 3.0, light, light, 0.0);
-            self.disc(c, radius, blend(light, (255, 250, 230), 0.72), light, 1.0);
-        } else {
-            self.disc(c, radius, blend(light, (12, 10, 8), 0.55), blend(light, (12, 10, 8), 0.86), 1.0);
+            self.disc(c, radius * 2.6, light, light, 0.0);
         }
     }
 
-    /// A bakelite knob with a ribbed skirt, and a white line that says where it stands.
+    /// A ribbed bakelite knob with a turned metal cap, and a white line that says where it stands.
     pub fn knob(&mut self, c: (f32, f32), radius: f32, from: (f32, f32), to: (f32, f32)) {
-        self.disc((c.0 + 1.0, c.1 + 3.0), radius + 1.0, (6, 5, 5), (6, 5, 5), 1.0);
-        self.disc(c, radius, (72, 67, 60), (17, 15, 14), 1.0);
-        for i in 0..24 {
-            let a = i as f32 * std::f32::consts::TAU / 24.0;
-            let (x, y) = (a.cos(), a.sin());
-            self.line((c.0 + x * radius * 0.84, c.1 + y * radius * 0.84), (c.0 + x * radius * 0.97, c.1 + y * radius * 0.97), 1.1, (8, 7, 6), 0.75);
-        }
-        self.disc((c.0, c.1 + 0.8), radius * 0.77, (10, 9, 8), (10, 9, 8), 1.0);
-        self.disc(c, radius * 0.75, (92, 86, 77), (28, 25, 23), 1.0);
-        self.line(from, to, 2.4, (240, 233, 212), 1.0);
+        self.halo(Rect::new(c.0 - radius + 1.0, c.1 - radius + 4.0, radius * 2.0, radius * 2.0), radius, radius * 0.22 + 1.0, (0, 0, 0), 0.6);
+        let at = |r: f32| Rect::new(c.0 - r, c.1 - r, r * 2.0, r * 2.0);
+        let ribs = if radius > 12.0 { 36.0 } else { 18.0 };
+        self.solid(at(radius), Solid::new(Stuff::Bakelite((58, 52, 48)), radius, radius * 0.30).ribs(ribs));
+        self.round(c, radius * 0.72, 1.2, BRASS);
+        self.round(c, radius * 0.66, radius * 0.10, Stuff::Spun((176, 174, 168)));
+        self.line(from, to, (radius * 0.13).clamp(1.8, 3.2), (24, 18, 14), 1.0);
+        self.line(from, to, (radius * 0.07).clamp(1.0, 1.8), (255, 244, 214), 1.0);
     }
 
     /// Light spilling round a lit thing.
@@ -480,17 +422,61 @@ impl<'a> Painter<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub fn text(&mut self, x: f32, base: f32, face: Face, size: f32, spacing: f32, c: Rgb, text: &str) {
+        self.ink(x, base, face, size, spacing, c, 1.0, text);
+    }
+
+    /// Letters that were cut into the surface and filled with paint.
+    #[allow(clippy::too_many_arguments)]
+    pub fn engraved(&mut self, x: f32, base: f32, face: Face, size: f32, spacing: f32, c: Rgb, text: &str) {
+        let dark = c.0 < 90;
+        let (edge, by, k) = if dark { ((255, 250, 226), 0.8, 0.45) } else { (ink::VOID, -0.9, 0.85) };
+        self.ink(x, base + by, face, size, spacing, edge, k, text);
+        self.ink(x, base, face, size, spacing, c, 1.0, text);
+    }
+
+    /// Letters that shine by themselves, behind glass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn neon(&mut self, x: f32, base: f32, face: Face, size: f32, spacing: f32, c: Rgb, text: &str) {
+        for (far, k) in [(size * 0.13, 0.10), (size * 0.06, 0.16)] {
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                self.ink(x + a.cos() * far, base + a.sin() * far, face, size, spacing, c, k, text);
+            }
+        }
+        self.ink(x, base, face, size, spacing, blend(c, (255, 250, 232), 0.55), 1.0, text);
+    }
+
+    /// Letters stand at thirds of a pixel, so that the room between them is even.
+    #[allow(clippy::too_many_arguments)]
+    fn ink(&mut self, x: f32, base: f32, face: Face, size: f32, spacing: f32, c: Rgb, alpha: f32, text: &str) {
         let px = (size * face.fit() * self.scale).max(1.0);
         let (mut pen, y) = self.at(x, base);
         let mut cache = self.fonts.cache.borrow_mut();
         let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
         let data = self.pix.data_mut();
+        let alpha = (alpha * 256.0) as u32;
         for ch in text.chars() {
-            let g = cache.entry((face, ch, (px * 8.0) as u32)).or_insert_with(|| {
-                let (m, ink) = self.fonts.faces[face as usize].rasterize(ch, px);
-                Glyph { w: m.width, h: m.height, left: m.xmin, top: -(m.ymin + m.height as i32), advance: m.advance_width, ink }
+            let thirds = (pen * 3.0).round() as i32;
+            let (whole, part) = (thirds.div_euclid(3), thirds.rem_euclid(3));
+            let g = cache.entry((face, ch, (px * 8.0) as u32, part as u8)).or_insert_with(|| {
+                let (m, fine) = self.fonts.holds(face, ch).rasterize_subpixel(ch, px);
+                // Three samples to a pixel, moved along by the part and added up again.
+                let wide = m.width + 1;
+                let mut ink = vec![0; wide * m.height];
+                for (row, from) in ink.chunks_exact_mut(wide.max(1)).zip(fine.chunks_exact((m.width * 3).max(1))) {
+                    for (i, o) in row.iter_mut().enumerate() {
+                        let sum: u32 = (0..3)
+                            .map(|k| (i * 3 + k) as i32 - part)
+                            .filter(|k| *k >= 0)
+                            .filter_map(|k| from.get(k as usize))
+                            .map(|v| u32::from(*v))
+                            .sum();
+                        *o = (sum / 3) as u8;
+                    }
+                }
+                Glyph { w: wide, h: m.height, left: m.xmin, top: -(m.ymin + m.height as i32), advance: m.advance_width, ink }
             });
-            let (gx, gy) = (pen.round() as i32 + g.left, y.round() as i32 + g.top);
+            let (gx, gy) = (whole + g.left, y.round() as i32 + g.top);
             for row in 0..g.h as i32 {
                 let py = gy + row;
                 if py < 0 || py >= h {
@@ -498,7 +484,7 @@ impl<'a> Painter<'a> {
                 }
                 for col in 0..g.w as i32 {
                     let px = gx + col;
-                    let a = u32::from(g.ink[(row * g.w as i32 + col) as usize]);
+                    let a = u32::from(g.ink[(row * g.w as i32 + col) as usize]) * alpha / 256;
                     if a == 0 || px < 0 || px >= w {
                         continue;
                     }
@@ -512,12 +498,74 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// Goes over every pixel of a box that is in the picture, with its place in desk units. A large
+    /// one is shared among four threads.
+    pub fn pixels(&mut self, r: Rect, each: impl Fn(f32, f32, &mut [u8]) + Copy + Send) {
+        let (a, b) = (self.at(r.x, r.y), self.at(r.x + r.w, r.y + r.h));
+        let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
+        let (left, right) = ((a.0.floor() as i32).max(0), (b.0.ceil() as i32).min(w));
+        let (top, low) = ((a.1.floor() as i32).max(0), (b.1.ceil() as i32).min(h));
+        if left >= right || top >= low {
+            return;
+        }
+        let (one, origin) = (1.0 / self.scale, self.origin);
+        let line = move |y: i32, row: &mut [u8]| {
+            let v = (y as f32 + 0.5 + origin.1) * one;
+            for (i, p) in row[left as usize * 4..right as usize * 4].chunks_exact_mut(4).enumerate() {
+                each(((left + i as i32) as f32 + 0.5 + origin.0) * one, v, &mut p[..3]);
+            }
+        };
+        let wide = w as usize * 4;
+        let rows = &mut self.pix.data_mut()[top as usize * wide..low as usize * wide];
+        // A small key isn't worth waking anybody for.
+        if (right - left) * (low - top) < 60_000 {
+            return rows.chunks_exact_mut(wide).enumerate().for_each(|(i, r)| line(top + i as i32, r));
+        }
+        let part = ((low - top) as usize).div_ceil(4);
+        std::thread::scope(|s| {
+            for (n, some) in rows.chunks_mut(part * wide).enumerate() {
+                s.spawn(move || some.chunks_exact_mut(wide).enumerate().for_each(|(i, r)| line(top + (n * part + i) as i32, r)));
+            }
+        });
+    }
+
+    /// A picture made before, put down on whole pixels.
+    pub fn stamp(&mut self, (x, y): (f32, f32), from: &Pixmap) {
+        let (x, y) = self.at(x, y);
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
+        let (fw, fh) = (from.width() as i32, from.height() as i32);
+        let (left, right) = (x.max(0), (x + fw).min(w));
+        if left >= right {
+            return;
+        }
+        for py in y.max(0)..(y + fh).min(h) {
+            let a = ((py - y) * fw + left - x) as usize * 4;
+            let b = (py * w + left) as usize * 4;
+            let n = (right - left) as usize * 4;
+            let (src, to) = (&from.data()[a..a + n], &mut self.pix.data_mut()[b..b + n]);
+            for (s, o) in src.chunks_exact(4).zip(to.chunks_exact_mut(4)) {
+                let through = 255 - u32::from(s[3]);
+                if through == 0 {
+                    o[..3].copy_from_slice(&s[..3]);
+                } else {
+                    (0..3).for_each(|i| o[i] = (u32::from(s[i]) + u32::from(o[i]) * through / 255).min(255) as u8);
+                }
+            }
+        }
+    }
+
     /// One line in the middle of a box, made smaller if it has to be.
     pub fn label(&mut self, r: Rect, face: Face, size: f32, spacing: f32, c: Rgb, text: &str) {
-        let wide = self.fonts.width(face, size, spacing, text) - spacing;
+        let (x, y, size, spacing) = self.middle(r, face, size, spacing, text);
+        self.text(x, y, face, size, spacing, c, text);
+    }
+
+    /// Where a line goes to stand in the middle of a box, and how large it can be.
+    pub fn middle(&self, r: Rect, face: Face, size: f32, spacing: f32, text: &str) -> (f32, f32, f32, f32) {
+        let wide = (self.fonts.width(face, size, spacing, text) - spacing).max(0.1);
         let fit = (r.w / wide).min(1.0);
-        let (size, spacing) = (size * fit, spacing * fit);
-        self.text(r.x + (r.w - wide * fit) / 2.0, r.y + r.h / 2.0 + size * face.fit() * 0.35, face, size, spacing, c, text);
+        (r.x + (r.w - wide * fit) / 2.0, r.y + r.h / 2.0 + size * fit * face.fit() * 0.35, size * fit, spacing * fit)
     }
 
     pub fn onto(self, frame: &mut Pixmap) {

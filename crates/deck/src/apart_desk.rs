@@ -80,7 +80,7 @@ fn clock(s: f32) -> String {
 }
 
 fn words(at: Rect, text: impl Into<String>) -> Widget {
-    Widget { at, act: Act::Nothing, look: Look::Words { text: text.into(), face: Face::Mono, size: 13.0, color: ink::DIM, middle: false } }
+    Widget { at, act: Act::Nothing, look: Look::Words { text: text.into(), face: Face::Text, size: 13.0, color: ink::DIM, middle: false } }
 }
 
 impl Desk {
@@ -325,7 +325,7 @@ impl Desk {
             p.fill(at, 0.0, if inside { c } else { ink::PHOSPHOR }, if inside { 1.0 } else { 0.55 });
         }
         if !s.note.is_empty() {
-            p.label(r, Face::Mono, 13.0, 0.0, ink::DIM, s.note);
+            p.label(r, Face::Text, 13.0, 0.0, ink::DIM, s.note);
         } else {
             p.fill(Rect::new(r.x + s.line as f32 / 1000.0 * r.w - 1.0, r.y + 1.0, 2.5, r.h - 2.0).within(r), 0.0, ink::TEXT, 1.0);
         }
@@ -345,7 +345,7 @@ impl Desk {
                 p.fill(Rect::new(r.x + NAMES, y, r.w - NAMES, h).within(r), 0.0, ink::EDGE, 0.10);
             }
             let size = (h * 0.72).min(13.0);
-            p.text(r.x + 7.0, y + h / 2.0 + size * 0.36, Face::Mono, size, 0.0, if used { ink::TEXT } else { ink::FAINT }, &name.to_uppercase());
+            p.text(r.x + 7.0, y + h / 2.0 + size * 0.36, Face::Text, size, 0.0, if used { ink::TEXT } else { ink::FAINT }, &name.to_uppercase());
             for (i, v) in line.iter().enumerate() {
                 let at = Rect::new(x(i) + 0.7, y + 1.2, w - 1.4, h - 2.4);
                 match v {

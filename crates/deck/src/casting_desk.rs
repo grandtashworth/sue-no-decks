@@ -26,7 +26,7 @@ impl Desk {
         let words = |at, text: String, size, color| Widget {
             at,
             act: Act::Nothing,
-            look: Look::Words { text, face: Face::Mono, size, color, middle: false },
+            look: Look::Words { text, face: Face::Text, size, color, middle: false },
         };
         let rows = c.all.len().clamp(8, 9);
         for (i, m) in c.all.iter().take(rows).enumerate() {

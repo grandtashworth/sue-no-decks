@@ -5,8 +5,9 @@ use crate::app::{Act, App, Field};
 use crate::bench_desk::{CYAN, MINT, PEACH, PINK, SKY, VIOLET};
 use crate::desk::{Desk, Look, Tone, Widget, cut, glass, key};
 use crate::guide::{AVOID, DIRECTIONS, Guide, LAST, SHAPE, STEPS, TRICKY, WORDS};
+use crate::material::{BRASS, Solid, Stuff};
 use crate::pages::{Page, SING, Sing};
-use crate::paint::{Face, Fonts, Painter, Rect, Rgb, blend, ink};
+use crate::paint::{Face, Fonts, Painter, Rect, Rgb, ink};
 use decks_core::words::{self, BAND, QUESTIONS, SHAPES, SOUNDS, SUNG};
 
 const COLOURS: [Rgb; 6] = [PINK, VIOLET, MINT, SKY, CYAN, PEACH];
@@ -99,10 +100,10 @@ impl Desk {
         };
         out.push(say(r.top(36.0), ask, Face::Tube, 34.0, ink::BRIGHT));
         if !about.is_empty() {
-            out.push(say(r.top(22.0), about, Face::Mono, 15.0, ink::TEXT));
+            out.push(say(r.top(22.0), about, Face::Text, 15.0, ink::TEXT));
         }
         r.top(6.0);
-        out.push(say(r.bottom(36.0), tip, Face::Mono, 13.5, ink::AMBER));
+        out.push(say(r.bottom(36.0), tip, Face::Text, 13.5, ink::AMBER));
         r.bottom(5.0);
         match s {
             0..=AVOID => self.guide_words(app, fonts, r, out),
@@ -150,7 +151,7 @@ impl Desk {
                         Sing::Suno => "Suno makes up the words from what you say here. Tell it what the song is about, in one line:",
                         _ => "Nobody sings. The band plays the shape you picked.",
                     };
-                    out.push(say(r.top(30.0), text, Face::Mono, 15.0, ink::TEXT));
+                    out.push(say(r.top(30.0), text, Face::Text, 15.0, ink::TEXT));
                     if app.sing == Sing::Suno {
                         out.push(self.text(
                             r.top(32.0),
@@ -198,7 +199,7 @@ impl Desk {
                     } else {
                         "There are no words yet, so there is nothing to check."
                     };
-                    out.push(say(r.top(40.0), text, Face::Mono, 16.0, ink::DIM));
+                    out.push(say(r.top(40.0), text, Face::Text, 16.0, ink::DIM));
                 }
                 let high = (r.h / all.len().clamp(5, 9) as f32).min(50.0);
                 for (i, (word, ways)) in all.iter().enumerate().take(9) {
@@ -331,7 +332,7 @@ impl Desk {
     fn guide_parts(app: &App, r: Rect, out: &mut Vec<Widget>) {
         let parts = app.song_parts();
         if parts.is_empty() {
-            out.push(say(r, "There are no parts yet. Go BACK to SHAPE and press one, or just start writing.", Face::Mono, 15.0, ink::DIM));
+            out.push(say(r, "There are no parts yet. Go BACK to SHAPE and press one, or just start writing.", Face::Text, 15.0, ink::DIM));
             return;
         }
         let rows = if parts.len() > 8 { 2 } else { 1 };
@@ -361,7 +362,7 @@ impl Desk {
         let mut layers = r.top(r.h * 0.46);
         out.push(say(layers.top(20.0), "LAYERS: WHAT YOU WILL HEAR", Face::Bold, 14.0, ink::DIM));
         if app.tags.is_empty() && app.style.text.trim().is_empty() {
-            out.push(say(layers, "Empty. Every word you press on the left becomes a layer here.", Face::Mono, 15.0, ink::FAINT));
+            out.push(say(layers, "Empty. Every word you press on the left becomes a layer here.", Face::Text, 15.0, ink::FAINT));
         }
         let mut order: Vec<usize> = (0..app.tags.len()).collect();
         order.sort_by_key(|i| words::split(&app.tags[*i]).0);
@@ -421,17 +422,20 @@ impl Desk {
 
     pub fn draw_tile(&self, p: &mut Painter, r: Rect, t: &Tile) {
         let c = if t.dead { ink::EDGE } else { t.colour };
-        p.fill(r, 5.0, ink::VOID, 1.0);
-        let cap = r.inset(1.0);
-        let (a, b) = if t.lit {
-            (0.10, 0.34)
+        p.solid(r, Solid::new(BRASS, 5.0, 1.2).sunk().frame(2.6));
+        p.fill(r.inset(1.1), 4.2, (9, 7, 6), 1.0);
+        let cap = r.inset(1.9);
+        let on = if t.lit {
+            1.0
         } else if t.dead {
-            (0.80, 0.88)
+            0.05
         } else {
-            (0.66, 0.82)
+            0.30
         };
-        p.shade(cap, 4.0, blend(c, ink::VOID, a), blend(c, ink::VOID, b));
-        p.outline(cap, 4.0, if t.lit { 2.0 } else { 1.0 }, if t.lit { ink::TEXT } else { c }, if t.dead { 0.4 } else { 0.8 });
+        p.solid(cap, Solid::new(Stuff::Lens(c, on), 3.8, 2.6));
+        if t.lit {
+            p.outline(cap, 4.0, 1.6, ink::TEXT, 0.9);
+        }
         let text = if t.lit {
             ink::VOID
         } else if t.dead {
@@ -442,8 +446,8 @@ impl Desk {
         let fit = |p: &Painter, face, size: f32, s: &str, room: f32| size.min(size * room / p.fonts.width(face, size, 0.0, s).max(1.0));
         if t.left {
             let base = r.y + r.h / 2.0 + 5.0;
-            let w = p.fonts.width(Face::Mono, 12.0, 0.0, &t.about);
-            p.text(r.x + r.w - 10.0 - w, base - 1.0, Face::Mono, 12.0, 0.0, if t.lit { ink::VOID } else { c }, &t.about);
+            let w = p.fonts.width(Face::Text, 12.0, 0.0, &t.about);
+            p.text(r.x + r.w - 10.0 - w, base - 1.0, Face::Text, 12.0, 0.0, if t.lit { ink::VOID } else { c }, &t.about);
             let size = fit(p, Face::Bold, 16.0, &t.word, r.w - w - 36.0);
             return p.text(r.x + 12.0, base, Face::Bold, size, 0.0, text, &t.word);
         }
@@ -453,8 +457,8 @@ impl Desk {
         }
         let mid = r.y + r.h / 2.0;
         p.label(Rect::new(r.x, mid - 19.0, r.w, 20.0), Face::Bold, size, 0.0, text, &t.word);
-        let room = ((r.w - 8.0) / p.fonts.width(Face::Mono, 12.0, 0.0, "0")) as usize;
-        p.label(Rect::new(r.x, mid + 1.0, r.w, 16.0), Face::Mono, 12.0, 0.0, if t.lit { ink::VOID } else { ink::DIM }, &cut(&t.about, room));
+        let room = ((r.w - 8.0) / p.fonts.width(Face::Text, 12.0, 0.0, "0")) as usize;
+        p.label(Rect::new(r.x, mid + 1.0, r.w, 16.0), Face::Text, 12.0, 0.0, if t.lit { ink::VOID } else { ink::DIM }, &cut(&t.about, room));
     }
 
     /// A box as Suno gets it, to look at.

@@ -3,6 +3,7 @@
 
 use crate::app::{Act, App};
 use crate::desk::{Desk, Look, Tone, Widget, draw_key, glass, key};
+use crate::material::{BRASS, Solid, Stuff};
 use crate::paint::{Face, Painter, Rect, Rgb, blend, ink};
 use crate::stomp::{FROM, Hear, OWN, PATTERN, Stomp};
 use decks_core::pedals::{MODELS, MOST, Sort};
@@ -179,7 +180,7 @@ impl Desk {
         let mut row = Rect { x: r.x + (r.w - wide * all.len() as f32) / 2.0, w: wide * all.len() as f32, ..r };
         if all.is_empty() {
             let text = "No pedals. Press one on the shelf below, or choose a board with < and >.".into();
-            let look = Look::Words { text, face: Face::Mono, size: 16.0, color: ink::DIM, middle: true };
+            let look = Look::Words { text, face: Face::Text, size: 16.0, color: ink::DIM, middle: true };
             out.push(Widget { at: Rect { h: 60.0, y: r.y + r.h / 2.0 - 30.0, ..r }, act: Act::Nothing, look });
         }
         let count = all.len();
@@ -208,7 +209,7 @@ impl Desk {
         p.text(head.x, head.y + head.h / 2.0 + size * 0.35, Face::Bold, size, 0.0, ink_, c.name);
         let row = at.inset(1.0);
         if c.boxes.is_empty() {
-            p.text(row.x, row.y + row.h / 2.0 + 4.0, Face::Mono, 11.5, 0.0, if c.lit { ink::VOID } else { ink::DIM }, "no pedals");
+            p.text(row.x, row.y + row.h / 2.0 + 4.0, Face::Text, 11.5, 0.0, if c.lit { ink::VOID } else { ink::DIM }, "no pedals");
             return;
         }
         let wide = (row.w / c.boxes.len() as f32).min(74.0);
@@ -216,7 +217,7 @@ impl Desk {
             let m = &MODELS[*i];
             let b = Rect::new(row.x + k as f32 * wide, row.y, wide - 2.5, row.h);
             p.fill(b, 3.0, ink::VOID, 1.0);
-            p.shade(b.inset(1.0), 2.5, blend(m.paint, (255, 244, 220), 0.14), blend(m.paint, ink::VOID, 0.25));
+            p.solid(b.inset(1.0), Solid::new(Stuff::Enamel(m.paint), 2.5, 1.8).worn(0.3, *i as u32));
             let room = ((b.w - 5.0) / p.fonts.width(Face::Bold, 11.0, 0.0, "0")) as usize;
             let name: String = short(m.name).chars().take(room).collect();
             p.label(b, Face::Bold, 11.0, 0.0, lettering(m.paint), &name);
@@ -237,7 +238,8 @@ impl Desk {
         let top = r.y + r.h / 2.0 - high * (lines.len() as f32 - 1.0) / 2.0;
         for (k, l) in lines.iter().enumerate() {
             let at = Rect::new(r.x + 6.0, top + k as f32 * high - high / 2.0, r.w - 12.0, high);
-            p.label(at, Face::Bold, size, 0.0, if dead { ink::FAINT } else { text }, l);
+            let (x, y, size, _) = p.middle(at, Face::Bold, size, 0.0, l);
+            p.engraved(x, y, Face::Bold, size, 0.0, if dead { ink::FAINT } else { text }, l);
         }
     }
 
@@ -252,7 +254,7 @@ impl Desk {
                 p.fill(Rect::new(from, y - 3.0, 8.0, 7.0), 0.0, (14, 13, 12), 1.0);
                 p.fill(Rect::new(from, y - 2.0, 8.0, 1.4), 0.0, (96, 90, 80), 0.7);
             }
-            p.shade(Rect::new(x - 3.5, y - 7.0, 7.0, 15.0), 1.5, (168, 162, 148), (70, 66, 58));
+            p.solid(Rect::new(x - 3.5, y - 7.0, 7.0, 15.0), Solid::new(Stuff::Metal((190, 184, 172)), 1.5, 3.0));
         }
         for (k, (label, dead)) in [("<", s.place == 0), ("X", false), (">", s.place + 1 == s.count)].into_iter().enumerate() {
             let at = Rect::new(r.x, r.y, r.w, TOOLS).cell(k, 3, 1).inset(2.0);
@@ -261,7 +263,7 @@ impl Desk {
             p.label(at, Face::Bold, 13.0, 0.0, if dead { blend(ink::FAINT, ink::VOID, 0.6) } else { ink::TEXT }, label);
         }
         // Its shadow on the board.
-        p.fill(Rect::new(b.x + 3.0, b.y + 5.0, b.w, b.h - 1.0), 7.0, ink::VOID, 0.55);
+        p.halo(Rect::new(b.x + 3.0, b.y + 7.0, b.w - 2.0, b.h - 5.0), 7.0, 5.0, (0, 0, 0), 0.75);
         let big = matches!(m.sort, Sort::Amp | Sort::Speaker);
         enclosure(p, b, if big { 3.0 } else { 7.0 }, m.paint, s.model as u32 * 31 + s.place as u32, 0.0);
         if m.sort == Sort::Speaker {
@@ -284,8 +286,7 @@ impl Desk {
         } else if m.sort == Sort::Amp {
             // A panel of old brass behind the dials.
             let c = Rect::new(b.x + 6.0, b.y + 6.0, b.w - 12.0, b.h - FOOT - 42.0);
-            p.shade(c, 2.0, (150, 126, 78), (104, 84, 48));
-            p.wear(c, s.model as u32 + 5, 26);
+            p.solid(c, Solid::new(BRASS, 2.0, 1.2).worn(0.0, s.model as u32 + 5));
             p.outline(c, 2.0, 1.0, (52, 42, 24), 0.9);
         }
         let n = s.dials.len();
@@ -319,14 +320,11 @@ impl Desk {
         let lamp = (b.x + b.w * 0.24, y);
         p.jewel(lamp, 5.0, (206, 58, 34), s.on);
         let c = (b.x + b.w * 0.56, y);
-        p.disc((c.0 + 1.0, c.1 + 2.0), 15.5, ink::VOID, ink::VOID, 1.0);
-        p.disc(c, 14.5, (126, 122, 112), (44, 42, 38), 1.0);
-        for i in 0..6 {
-            let a = i as f32 * std::f32::consts::PI / 3.0;
-            p.line((c.0 + a.cos() * 11.5, c.1 + a.sin() * 11.5), (c.0 + a.cos() * 14.0, c.1 + a.sin() * 14.0), 1.4, (24, 23, 21), 0.7);
-        }
-        p.disc((c.0, c.1 + 1.0), 9.5, (22, 21, 19), (22, 21, 19), 1.0);
-        p.disc(c, 8.5, (222, 218, 206), (92, 88, 80), 1.0);
+        let steel = Stuff::Spun((206, 202, 194));
+        p.halo(Rect::new(c.0 - 13.0, c.1 - 10.0, 27.0, 27.0), 13.5, 4.0, (0, 0, 0), 0.7);
+        p.solid(Rect::new(c.0 - 14.5, c.1 - 14.5, 29.0, 29.0), Solid::new(steel, 14.5, 4.0).ribs(6.0));
+        p.disc(c, 10.0, (20, 18, 17), (20, 18, 17), 1.0);
+        p.round(c, 9.0, 4.0, steel);
         if !s.on {
             p.fill(b, 7.0, ink::VOID, 0.32);
         }
@@ -347,8 +345,8 @@ impl Desk {
         // The back wall.
         let (a, b) = (ground(10.0, -5.0), ground(10.0, 5.0));
         p.shade(Rect::new(a.0, r.y + 5.0, b.0 - a.0, a.1 - r.y - 5.0), 0.0, (20, 19, 17), (38, 35, 30));
-        p.text(r.x + 8.0, r.y + 16.0, Face::Mono, 11.0, 0.0, ink::DIM, "FAR AWAY");
-        p.label(Rect::new(r.x, r.y + r.h - 16.0, r.w, 13.0), Face::Mono, 11.0, 0.0, ink::DIM, "YOU LISTEN HERE");
+        p.text(r.x + 8.0, r.y + 16.0, Face::Text, 11.0, 0.0, ink::DIM, "FAR AWAY");
+        p.label(Rect::new(r.x, r.y + r.h - 16.0, r.w, 13.0), Face::Text, 11.0, 0.0, ink::DIM, "YOU LISTEN HERE");
         let mut all = s.all.clone();
         // Whoever is in front hides whoever is behind.
         all.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.3.cmp(&b.3)));
@@ -391,13 +389,9 @@ fn two_lines(name: &str, long: usize) -> Vec<String> {
 /// A cast box that has been painted once and kicked for thirty years.
 fn enclosure(p: &mut Painter, r: Rect, round: f32, paint: Rgb, seed: u32, faded: f32) {
     let c = blend(paint, ink::STEEL_DARK, faded);
-    p.fill(r, round, (12, 11, 10), 1.0);
-    let face = r.inset(1.0);
-    p.shade(face, round, blend(c, (255, 244, 220), 0.16), blend(c, (10, 8, 6), 0.34));
-    p.line((face.x + round, face.y + 1.0), (face.x + face.w - round, face.y + 1.0), 1.0, (255, 246, 224), 0.34);
-    p.line((face.x + 1.0, face.y + round), (face.x + 1.0, face.y + face.h - round), 1.0, (255, 246, 224), 0.14);
-    p.wear(face.inset(round * 0.4), seed, 20);
-    p.chips(face, seed, (r.w * r.h / 2600.0) as usize + 3);
+    p.fill(r, round, (10, 8, 7), 1.0);
+    let big = r.w * r.h > 12_000.0;
+    p.solid(r.inset(1.0), Solid::new(Stuff::Enamel(c), round, if big { 4.0 } else { 2.2 }).worn(if big { 0.70 } else { 0.45 }, seed));
 }
 
 fn knob(p: &mut Painter, r: Rect, name: &str, v: f32, legend: Rgb, plate: bool) {
@@ -425,7 +419,7 @@ fn slider(p: &mut Painter, r: Rect, name: &str, v: f32, legend: Rgb) {
     p.fill(slot, 1.0, ink::VOID, 1.0);
     let y = slot.y + slot.h * (1.0 - v / 10.0);
     p.fill(Rect::new(slot.x - 5.5, y - 5.0, 14.0, 12.0), 2.0, ink::VOID, 0.6);
-    p.shade(Rect::new(slot.x - 5.5, y - 6.0, 14.0, 11.0), 1.5, (214, 208, 190), (120, 114, 100));
+    p.solid(Rect::new(slot.x - 5.5, y - 6.0, 14.0, 11.0), Solid::new(Stuff::Metal((214, 206, 190)), 1.5, 2.6));
     p.line((slot.x - 4.0, y - 0.5), (slot.x + 7.0, y - 0.5), 1.2, (28, 25, 20), 1.0);
     p.label(Rect::new(r.x - 1.0, r.y + r.h - 15.0, r.w + 2.0, 13.0), Face::Bold, 11.0, 0.0, legend, name);
 }

@@ -4,6 +4,18 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-28
+
+### Changed
+
+- The whole desk has a new look: walnut, brass, enamel, bakelite, turned metal and coloured glass, all lit by one lamp and worked out on the processor for every pixel. Every stage of the work has a colour of its own. Claude's limits are meters with a needle.
+- Letters are no longer all equally wide. Only what you type, the log and lists of figures keep the old kind.
+- The licence is now the AGPL, version 3, instead of the GPL. New: a commercial licence for those who want to keep their version closed (`LICENSING.md`), and an agreement for contributors (`CLA.md`). Earlier versions stay under the GPL.
+
+### Fixed
+
+- Sentences break where the line is full, not long before it.
+
 ## [0.21.0] - 2026-12-28
 
 The work in the order it is done, and players you approve one at a time.

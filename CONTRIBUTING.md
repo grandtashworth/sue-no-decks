@@ -2,7 +2,7 @@
 
 Bug reports and ideas are welcome as [issues](https://github.com/grandtashworth/sue-no-decks/issues).
 
-**Before you write code, open an issue.** Changes from outside are only merged once we have agreed on how they are licensed, so please ask first and don't waste an evening.
+**Before you write code, open an issue.** So nobody wastes an evening. Changes from outside are merged under the [contributor agreement](CLA.md): you keep your copyright, and your work may be published under both of the [licences](LICENSING.md).
 
 ## Checks
 

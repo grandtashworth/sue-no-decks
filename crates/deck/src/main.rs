@@ -14,6 +14,7 @@ mod explain;
 mod guide;
 mod guide_desk;
 mod install;
+mod material;
 mod pace;
 mod pages;
 mod paint;
@@ -99,6 +100,7 @@ struct View {
     page: pages::Page,
     /// The key that is held down, by its place.
     down: Option<Rect>,
+    kept: Vec<(pages::Page, Pixmap)>,
 }
 
 type Patch = (u32, u32, u32, u32);
@@ -108,22 +110,32 @@ impl View {
     fn new(app: &App, fonts: &Fonts, w: u32, h: u32, was: Option<View>) -> Option<View> {
         fonts.tidy();
         let mut desk = Desk::new(w, h, app.page);
-        let (mut wall, mut frame) = (None, None);
+        let (mut wall, mut frame, mut kept) = (None, None, Vec::new());
         if let Some(v) = was {
             desk.peaks = v.desk.peaks;
             if (v.back.width(), v.back.height()) == (w, h) {
                 frame = Some(v.frame);
                 wall = Some(v.wall).filter(|_| v.desk.scale == desk.scale);
+                // The plates of the last few pages, for going to and fro.
+                if !v.gate && app.project.is_some() {
+                    kept = v.kept;
+                    kept.retain(|k| k.0 != v.page);
+                    kept.insert(0, (v.page, v.back));
+                    kept.truncate(4);
+                }
             }
         }
         let wall = match wall {
             Some(x) => x,
             None => desk.wall(Pixmap::new(w, h)?, fonts),
         };
-        let back = desk.chrome(app, wall.clone(), fonts);
+        let back = match kept.iter().position(|k| k.0 == app.page) {
+            Some(i) => kept.remove(i).1,
+            None => desk.chrome(app, wall.clone(), fonts),
+        };
         // The old picture stays until the new one is drawn over it.
         let frame = frame.unwrap_or_else(|| back.clone());
-        Some(View { desk, frame, back, wall, shown: Vec::new(), gate: app.project.is_none(), page: app.page, down: None })
+        Some(View { desk, frame, back, wall, shown: Vec::new(), gate: app.project.is_none(), page: app.page, down: None, kept })
     }
 
     /// Bring the frame up to date. `None` means all of it changed.

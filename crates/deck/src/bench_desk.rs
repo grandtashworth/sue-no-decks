@@ -3,6 +3,7 @@
 use crate::app::{Act, App};
 use crate::bench::{KEYS, Make};
 use crate::desk::{Desk, Look, Tone, Widget, cut, glass, key};
+use crate::material::{BRASS, Solid, Stuff};
 use crate::paint::{Face, Painter, Rect, Rgb, blend, ink};
 use decks_core::kit::KIT;
 use decks_core::song::{LANES, SLOTS};
@@ -193,21 +194,22 @@ impl Desk {
     pub fn draw_pad(&self, p: &mut Painter, r: Rect, t: &Tile) {
         let c = colour(t.slot);
         let letter = KEYS[t.slot / 8][t.slot % 8..=t.slot % 8].to_uppercase();
-        p.fill(r, 6.0, ink::VOID, 1.0);
-        let cap = r.inset(1.5);
+        p.solid(r, Solid::new(BRASS, 6.0, 1.4).sunk().frame(3.0));
+        p.fill(r.inset(1.3), 5.0, (9, 7, 6), 1.0);
+        let cap = r.inset(2.2);
         if t.name.is_empty() {
-            p.shade(cap, 5.0, (40, 38, 33), (28, 26, 23));
+            p.solid(cap, Solid::new(Stuff::Bakelite((38, 33, 31)), 4.5, 3.0));
             p.text(r.x + 10.0, r.y + 20.0, Face::Bold, 14.0, 0.0, ink::FAINT, &letter);
-            return p.label(r, Face::Mono, 13.0, 0.0, ink::FAINT, "EMPTY");
+            return p.label(r, Face::Text, 13.0, 0.0, ink::FAINT, "EMPTY");
         }
         let hot = t.level.map_or(0.0, |v| 0.35 + f32::from(v) * 0.065);
-        p.shade(cap, 5.0, blend(blend(c, ink::VOID, 0.62), c, hot), blend(blend(c, ink::VOID, 0.80), c, hot * 0.8));
-        p.outline(cap, 5.0, if t.held { 2.4 } else { 1.0 }, if t.held { ink::TEXT } else { c }, if t.held { 1.0 } else { 0.7 });
+        p.solid(cap, Solid::new(Stuff::Lens(c, 0.34 + hot * 0.66), 4.5, 3.4));
+        p.outline(cap, 5.0, if t.held { 2.4 } else { 1.0 }, if t.held { ink::TEXT } else { c }, if t.held { 1.0 } else { 0.25 });
         let dark = hot > 0.55;
         let text = if dark { ink::VOID } else { ink::TEXT };
-        p.text(r.x + 10.0, r.y + 20.0, Face::Bold, 15.0, 0.0, if dark { ink::VOID } else { c }, &letter);
-        let w = p.fonts.width(Face::Mono, 12.0, 0.0, &t.beats);
-        p.text(r.x + r.w - 9.0 - w, r.y + 19.0, Face::Mono, 12.0, 0.0, text, &t.beats);
+        p.text(r.x + 10.0, r.y + 20.0, Face::Bold, 15.0, 0.0, if dark { ink::VOID } else { ink::TEXT }, &letter);
+        let w = p.fonts.width(Face::Text, 12.0, 0.0, &t.beats);
+        p.text(r.x + r.w - 9.0 - w, r.y + 19.0, Face::Text, 12.0, 0.0, text, &t.beats);
         let room = ((r.w - 18.0) / p.fonts.width(Face::Bold, 15.0, 0.0, "0")) as usize;
         p.text(r.x + 10.0, r.y + r.h - 11.0, Face::Bold, 15.0, 0.0, text, &cut(&t.name, room));
     }
@@ -219,7 +221,7 @@ impl Desk {
         for beat in (0..span).step_by(step) {
             let x = r.x + r.w * beat as f32 / span as f32;
             p.line((x, r.y + 3.0), (x, r.y + r.h - 3.0), 1.0, ink::EDGE, 0.8);
-            p.text(x + 4.0, r.y + 16.0, Face::Mono, 12.0, 0.0, ink::DIM, &(beat / 4 + 1).to_string());
+            p.text(x + 4.0, r.y + 16.0, Face::Text, 12.0, 0.0, ink::DIM, &(beat / 4 + 1).to_string());
         }
         for (at, name) in parts.iter().filter(|p| p.0 < span) {
             let x = r.x + r.w * *at as f32 / span as f32;
@@ -236,12 +238,12 @@ impl Desk {
     }
 
     pub fn draw_lane(&self, p: &mut Painter, r: Rect, name: &str, quiet: bool, level: u8) {
-        p.fill(r, 4.0, ink::VOID, 1.0);
-        p.shade(r.inset(1.0), 3.0, (80, 75, 65), (46, 42, 37));
+        p.fill(r, 4.0, (9, 7, 6), 1.0);
+        p.solid(r.inset(1.0), Solid::new(Stuff::Bakelite((66, 54, 46)), 3.0, 2.0));
         let lit = !quiet && level > 0;
         p.text(r.x + 10.0, r.y + r.h / 2.0 + 1.0, Face::Bold, 14.0, 0.0, if quiet { ink::FAINT } else { ink::TEXT }, name);
         if quiet {
-            return p.text(r.x + 10.0, r.y + r.h - 5.0, Face::Mono, 11.0, 0.0, ink::AMBER, "OFF");
+            return p.text(r.x + 10.0, r.y + r.h - 5.0, Face::Text, 11.0, 0.0, ink::AMBER, "OFF");
         }
         let w = (r.w - 20.0) / 12.0;
         for i in 0..12 {

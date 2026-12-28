@@ -3,7 +3,7 @@
 [![build](https://github.com/grandtashworth/sue-no-decks/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/grandtashworth/sue-no-decks/actions/workflows/build.yml)
 [![release](https://img.shields.io/github/v/release/grandtashworth/sue-no-decks?color=35c46a)](https://github.com/grandtashworth/sue-no-decks/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/grandtashworth/sue-no-decks/total?color=35c46a)](https://github.com/grandtashworth/sue-no-decks/releases)
-[![licence](https://img.shields.io/badge/licence-GPL--3.0--only-blue)](LICENSE)
+[![licence](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
 [![last commit](https://img.shields.io/github/last-commit/grandtashworth/sue-no-decks)](https://github.com/grandtashworth/sue-no-decks/commits/main)
 
 [![Rust](https://img.shields.io/badge/Rust-1.92%2B%20%C2%B7%202024-b7410e?logo=rust)](Cargo.toml)
@@ -19,7 +19,7 @@
 
 A one-window audio desk for [Suno](https://suno.com), in the style of a studio nobody has maintained for a while. Slice, splice, record and shape sound on your own machine for nothing, then send Suno exactly what you mean to, and see what it cost.
 
-![The first page asks what you want to do](docs/start.png)
+![The first page asks what you want to do](docs/start.jpg)
 
 Unofficial. Not made by, or connected with, Suno. It talks to Suno only through [Suno's own MCP server](https://help.suno.com/en/articles/14551361), signed in as you.
 
@@ -45,11 +45,11 @@ The four stages are along the top, in the order of the work. A key on the right 
 
 Each page is numbered in the order you work. The **NEXT** line along the top always says what to do now, and the step it means is marked. Before anything is sent, the page lists in plain words what Suno will be told and what it costs.
 
-![Making a song](docs/make.png)
+![Making a song](docs/make.jpg)
 
 ## One question at a time
 
-![Answering one question at a time](docs/guide.png)
+![Answering one question at a time](docs/guide.jpg)
 
 STEP BY STEP asks what kind of music, how it should feel, what plays and who sings. Every answer is a word and, if you like, another in front of it: **mournful** + **cello**. Each becomes a coloured layer. Beside them you see the two boxes Suno really gets, filling up as you go. They are the same boxes the other pages use, so this is also how to learn what those do.
 
@@ -64,7 +64,7 @@ Suno has no fixed list of words or directions, and treats them as hints. The tip
 
 ## Building a song
 
-![Building a song from pads](docs/build.png)
+![Building a song from pads](docs/build.jpg)
 
 1. **Play the pads**, with the mouse or the keys `1`-`8`, `Q`-`I` and `A`-`K`. Eight sounds are there from the start. CHOP A SONG finds the beat of one of your own and cuts it into more.
 2. **Drag the ones you like down** onto the lines. Blocks land on the beat, move when you drag them, and repeat when you pull their right edge.
@@ -86,7 +86,7 @@ You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z
 
 **WHOLE DESK** is the decks and Suno at once, with every tool Suno gives your account:
 
-![The whole desk](docs/desk.png)
+![The whole desk](docs/desk.jpg)
 
 ## What is on the whole desk
 
@@ -129,7 +129,7 @@ It runs on your processor, at low priority, and takes a while: on a busy four-co
 
 ## Taking a song apart
 
-![Taking a song apart](docs/apart.png)
+![Taking a song apart](docs/apart.jpg)
 
 A recording is a set of patterns, each with its place in time. TAKE APART splits a song, writes down what is played, and looks for what comes back: beats, riffs, tunes, and the fills in between. Each one has its own sound out of the song, its notes, and the places where it is played.
 
@@ -145,13 +145,13 @@ EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS
 
 ### Approving the players
 
-![The players, one at a time](docs/players.png)
+![The players, one at a time](docs/players.jpg)
 
 An instrument is only convincing if somebody seems to play it. That can't be measured, so you decide. PLAYERS takes one instrument at a time. Every version plays the same tunes, and pressing another while it plays goes on at the same place, also from and to a real one. Press what is wrong or type it, then NOT YET: the next version appears here. APPROVED means it stays: nobody changes that player after that, unless you open it again. Everything you said is kept in `~/.local/share/sue-no-decks/players`.
 
 ### Pedals, and where everybody stands
 
-![Pedals on a board](docs/pedals.png)
+![Pedals on a board](docs/pedals.jpg)
 
 On PEDALS each box does one thing and the sound goes through them from left to right. Step on one while something plays and you hear it at once, in the middle of a note. The same goes for its switch, its dials, the order of the boxes and where the player stands. If something plays when you open the page, it goes on and the pedals are for that: deck A or B, a song in MY SONGS, a whole song in TAKE APART, a pattern, or one player of BUILD A SONG while all the others play on.
 
@@ -267,4 +267,10 @@ Rust, no browser inside, and no graphics card: every pixel is made on the proces
 
 ## Licence
 
-GPL-3.0-only. The loudspeakers on PEDALS are worked out from the recordings of [Guitar-TECHS](https://zenodo.org/records/14963133) (CC BY 4.0: real amplifiers, played and recorded by its authors; changed here into what a loudspeaker does by itself). The distortions, the amplifiers and the two ends of the large loudspeaker were measured against [EGFxSet](https://zenodo.org/records/7044411) (CC BY 4.0) and captures of real amplifiers from [NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0), of which nothing is included. The trumpet on PLAYERS learned its tone from [TinySOL](https://zenodo.org/records/3685367) (CC BY 4.0) and its phrasing from the solos in [Medley-solos-DB](https://zenodo.org/records/3464194) (CC BY 4.0). Some kinds of boxes were suggested by what [Guitarix](https://guitarix.org) offers; none of its code is here. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and B612 Mono are under the SIL Open Font License, in `assets/fonts`.
+**Free and open source, under the [AGPL, version 3](LICENSE).** Use it, change it, share it, sell what you make with it. If you pass on a changed version, or let people use one over a network, they get its source too. A company that wants to keep its version closed can buy a [commercial licence](LICENSING.md).
+
+Sue-No-Decks is an independent project. It isn't made, approved or supported by Suno, Inc., whose trademark "Suno" is, nor by Anthropic. The names only say what it works with.
+
+### Made with the work of others
+
+The loudspeakers on PEDALS are worked out from the recordings of [Guitar-TECHS](https://zenodo.org/records/14963133) (CC BY 4.0: real amplifiers, played and recorded by its authors; changed here into what a loudspeaker does by itself). The distortions, the amplifiers and the two ends of the large loudspeaker were measured against [EGFxSet](https://zenodo.org/records/7044411) (CC BY 4.0) and captures of real amplifiers from [NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0), of which nothing is included. The trumpet on PLAYERS learned its tone from [TinySOL](https://zenodo.org/records/3685367) (CC BY 4.0) and its phrasing from the solos in [Medley-solos-DB](https://zenodo.org/records/3464194) (CC BY 4.0). Some kinds of boxes were suggested by what [Guitarix](https://guitarix.org) offers; none of its code is here. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono, Barlow and Limelight are under the SIL Open Font License, in `assets/fonts`.
