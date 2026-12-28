@@ -4,6 +4,19 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-28
+
+Keys that answer.
+
+### Fixed
+
+- SAMPLES, PARTS and TAKES looked dead in a project that has none yet: the only answer was a line in the log. Now the key lights, the list goes there and says why it is empty, and what the desk has to say about any press stands in large letters where NEXT is, for seven seconds.
+- Turning the page took nearly half a second in a large window. It is about three times as fast.
+
+### Changed
+
+- A key goes down the moment it is pressed, before the desk does what it says.
+
 ## [0.19.0] - 2026-12-28
 
 Step on a pedal while it plays.

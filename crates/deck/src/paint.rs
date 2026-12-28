@@ -138,8 +138,13 @@ impl Fonts {
         }
     }
 
-    pub fn clear(&self) {
-        self.cache.borrow_mut().clear();
+    /// Letters are kept from page to page. Only a window that was dragged through many sizes leaves
+    /// more of them than are worth keeping.
+    pub fn tidy(&self) {
+        let mut all = self.cache.borrow_mut();
+        if all.len() > 4000 {
+            all.clear();
+        }
     }
 
     /// All three faces are monospaced, so one width does for every letter.
@@ -200,6 +205,11 @@ impl<'a> Painter<'a> {
         let mut paint = Paint::default();
         paint.set_color(color(c, a));
         paint.anti_alias = true;
+        // Thousands of these are plain boxes, the bars of a wave for one.
+        if radius * self.scale < 0.5 {
+            let (x, y) = self.at(r.x, r.y);
+            return self.plain((x, y, x + r.w * self.scale, y + r.h * self.scale), a, |_| c);
+        }
         self.put(self.shape(r, radius), &paint);
     }
 
@@ -212,12 +222,89 @@ impl<'a> Painter<'a> {
             return;
         };
         let paint = Paint { shader, anti_alias: true, ..Default::default() };
-        self.put(self.shape(r, radius), &paint);
+        let q = (radius * self.scale).max(1.0);
+        let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
+        let (left, right) = (((a.0 + q).ceil() as i32).max(0), ((a.0 + r.w * self.scale - q).floor() as i32).min(w));
+        let (top, low) = (((a.1 + q).ceil() as i32).max(0), ((b.1 - q).floor() as i32).min(h));
+        if (right - left).max(0) * (low - top).max(0) < 60_000 {
+            return self.put(self.shape(r, radius), &paint);
+        }
+        // On a large plate every line is one colour from side to side. Only the ends with the round
+        // corners need a path.
+        let (x0, x1) = (a.0, a.0 + r.w * self.scale);
+        let mix = |a: u8, b: u8, t: f32| (f32::from(a) + (f32::from(b) - f32::from(a)) * t.clamp(0.0, 1.0)).round() as u8;
+        let at = move |y: i32| {
+            let t = (y as f32 + 0.5 - a.1) / (b.1 - a.1);
+            (mix(from.0, to.0, t), mix(from.1, to.1, t), mix(from.2, to.2, t))
+        };
+        if radius * self.scale < 0.5 {
+            return self.plain((x0, a.1, x1, b.1), 1.0, at);
+        }
+        self.plain((x0, top as f32, x1, low as f32), 1.0, at);
+        for (edge, flat, q) in [(a.1, top as f32, q), (b.1, low as f32, q)] {
+            let mut p = PathBuilder::new();
+            let bend = if edge < flat { edge + q } else { edge - q };
+            p.move_to(x0, flat);
+            p.line_to(x0, bend);
+            p.quad_to(x0, edge, x0 + q, edge);
+            p.line_to(x1 - q, edge);
+            p.quad_to(x1, edge, x1, bend);
+            p.line_to(x1, flat);
+            p.close();
+            self.put(p.finish(), &paint);
+        }
+    }
+
+    /// A box in pixels, each line in one colour, with soft edges where it covers only part of a pixel.
+    fn plain(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), alpha: f32, color: impl Fn(i32) -> Rgb) {
+        let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
+        let (left, right) = ((x0.floor() as i32).max(0), (x1.ceil() as i32).min(w));
+        let (top, low) = ((y0.floor() as i32).max(0), (y1.ceil() as i32).min(h));
+        let covered = |i: i32, a: f32, b: f32| ((i as f32 + 1.0).min(b) - (i as f32).max(a)).clamp(0.0, 1.0);
+        let data = self.pix.data_mut();
+        for y in top..low {
+            let (c, down) = (color(y), covered(y, y0, y1) * alpha);
+            let c = [c.0, c.1, c.2, 255];
+            let row = &mut data[(y * w + left) as usize * 4..][..(right - left).max(0) as usize * 4];
+            for (i, p) in row.chunks_exact_mut(4).enumerate() {
+                let k = down * covered(left + i as i32, x0, x1);
+                if k > 0.998 {
+                    p.copy_from_slice(&c);
+                } else {
+                    p.iter_mut().zip(c).for_each(|(o, c)| *o = (f32::from(*o) + (f32::from(c) - f32::from(*o)) * k + 0.5) as u8);
+                }
+            }
+        }
     }
 
     pub fn outline(&mut self, r: Rect, radius: f32, width: f32, c: Rgb, a: f32) {
         let mut paint = Paint::default();
         paint.set_color(color(c, a));
+        // The straight sides of a large plate are four thin boxes. Only its corners bend.
+        let (q, thick) = (radius * self.scale, (width * self.scale).max(1.0));
+        if r.w.min(r.h) * self.scale > 160.0 && q >= 0.5 {
+            let (l, t) = self.at(r.x, r.y);
+            let (r, b) = (l + r.w * self.scale, t + r.h * self.scale);
+            let (l, t, r, b, half) = (l + thick / 2.0, t + thick / 2.0, r - thick / 2.0, b - thick / 2.0, thick / 2.0);
+            for side in [
+                (l + q, t - half, r - q, t + half),
+                (l + q, b - half, r - q, b + half),
+                (l - half, t + q, l + half, b - q),
+                (r - half, t + q, r + half, b - q),
+            ] {
+                self.plain(side, a, |_| c);
+            }
+            let stroke = Stroke { width: thick, ..Default::default() };
+            for (x, y, dx, dy) in [(l, t, q, q), (r, t, -q, q), (l, b, q, -q), (r, b, -q, -q)] {
+                let mut p = PathBuilder::new();
+                p.move_to(x, y + dy);
+                p.quad_to(x, y, x + dx, y);
+                if let Some(p) = p.finish() {
+                    self.pix.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+                }
+            }
+            return;
+        }
         if let Some(p) = self.shape(r.inset(width / 2.0), radius) {
             let stroke = Stroke { width: (width * self.scale).max(1.0), ..Default::default() };
             self.pix.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
@@ -258,30 +345,59 @@ impl<'a> Painter<'a> {
     pub fn wear(&mut self, r: Rect, seed: u32, strength: i32) {
         let (a, b) = (self.at(r.x, r.y), self.at(r.x + r.w, r.y + r.h));
         let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
-        let hash = |x: i32, y: i32| {
+        let hash = move |x: i32, y: i32| {
             let n = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263) ^ seed.wrapping_mul(2_246_822_519);
             let n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
             ((n >> 15) & 255) as f32 / 255.0
         };
+        let soft = |v: f32| v * v * (3.0 - 2.0 * v);
         let step = 26.0 * self.scale;
         let (x0, y0) = (self.origin.0 as i32, self.origin.1 as i32);
-        let cloud = |x: f32, y: f32| {
-            let (i, j) = (x.floor(), y.floor());
-            let (u, v) = (x - i, y - j);
-            let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
-            let (i, j) = (i as i32, j as i32);
-            (hash(i, j) * (1.0 - u) + hash(i + 1, j) * u) * (1.0 - v) + (hash(i, j + 1) * (1.0 - u) + hash(i + 1, j + 1) * u) * v
-        };
-        let data = self.pix.data_mut();
-        for y in (a.1.round() as i32).max(0)..(b.1.round() as i32).min(h) {
-            for x in (a.0.round() as i32).max(0)..(b.0.round() as i32).min(w) {
-                let (gx, gy) = ((x + x0) as f32 / step, (y + y0) as f32 / step);
-                let n = cloud(gx, gy) * 0.55 + cloud(gx * 3.1, gy * 2.3) * 0.25 + hash(x + x0, y + y0) * 0.20 - 0.56;
-                let d = (n * strength as f32) as i32;
-                let i = ((y * w + x) * 4) as usize;
-                data[i..i + 3].iter_mut().for_each(|v| *v = (i32::from(*v) + d).clamp(0, 255) as u8);
-            }
+        let (left, right) = ((a.0.round() as i32).max(0), (b.0.round() as i32).min(w));
+        let (top, low) = ((a.1.round() as i32).max(0), (b.1.round() as i32).min(h));
+        if left >= right || top >= low {
+            return;
         }
+        // Two clouds, a coarse one and a fine one. Which lump of each a column is in, and how far, is
+        // the same for every line, and between two lumps it is a straight mix.
+        const CLOUDS: [(f32, f32, f32); 2] = [(1.0, 1.0, 0.55), (3.1, 2.3, 0.25)];
+        let across = CLOUDS.map(|(k, ..)| {
+            let at = |x: i32| (x + x0) as f32 / step * k;
+            let first = at(left).floor() as i32;
+            let all: Vec<(usize, f32)> = (left..right).map(|x| ((at(x).floor() as i32 - first) as usize, soft(at(x) - at(x).floor()))).collect();
+            (first, all)
+        });
+        let across = &across;
+        let line = move |y: i32, row: &mut [u8]| {
+            let lumps = [0, 1].map(|c| {
+                let gy = (y + y0) as f32 / step * CLOUDS[c].1;
+                let (j, v) = (gy.floor() as i32, soft(gy - gy.floor()));
+                let (first, all) = &across[c];
+                let n = all.last().map_or(0, |l| l.0 as i32 + 2);
+                (*first..first + n).map(|i| (hash(i, j) * (1.0 - v) + hash(i, j + 1) * v) * CLOUDS[c].2).collect::<Vec<f32>>()
+            });
+            for (k, p) in row[left as usize * 4..right as usize * 4].chunks_exact_mut(4).enumerate() {
+                let cloud = |c: usize| {
+                    let (i, u) = across[c].1[k];
+                    lumps[c][i] + (lumps[c][i + 1] - lumps[c][i]) * u
+                };
+                let n = cloud(0) + cloud(1) + hash(left + k as i32 + x0, y + y0) * 0.20 - 0.56;
+                let d = (n * strength as f32) as i32;
+                p[..3].iter_mut().for_each(|v| *v = (i32::from(*v) + d).clamp(0, 255) as u8);
+            }
+        };
+        let wide = w as usize * 4;
+        let rows = &mut self.pix.data_mut()[top as usize * wide..low as usize * wide];
+        // A small key isn't worth waking anybody for.
+        if (right - left) * (low - top) < 200_000 {
+            return rows.chunks_exact_mut(wide).enumerate().for_each(|(i, r)| line(top + i as i32, r));
+        }
+        let each = ((low - top) as usize).div_ceil(4);
+        std::thread::scope(|s| {
+            for (n, part) in rows.chunks_mut(each * wide).enumerate() {
+                s.spawn(move || part.chunks_exact_mut(wide).enumerate().for_each(|(i, r)| line(top + (n * each + i) as i32, r)));
+            }
+        });
     }
 
     /// Where the paint has come off, mostly at the edges, down to the metal and what grows on it.

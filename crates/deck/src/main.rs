@@ -81,39 +81,60 @@ Sue-No-Decks: a one-window audio desk for Suno
 /// Between two pictures while something moves.
 const FRAME: Duration = Duration::from_millis(33);
 const SETTLE: Duration = Duration::from_millis(120);
+/// How long a key stays down at least.
+const TAP: Duration = Duration::from_millis(110);
 
 /// What is on the screen, kept so that only what changed is drawn.
 struct View {
     desk: Desk,
     back: Pixmap,
+    wall: Pixmap,
     frame: Pixmap,
     shown: Vec<Widget>,
     gate: bool,
     page: pages::Page,
+    /// The key that is held down, by its place.
+    down: Option<Rect>,
 }
 
 type Patch = (u32, u32, u32, u32);
 
 impl View {
-    fn new(app: &App, fonts: &Fonts, w: u32, h: u32) -> Option<View> {
-        fonts.clear();
-        let desk = Desk::new(w, h, app.page);
-        let back = desk.chrome(app, Pixmap::new(w, h)?, fonts);
-        Some(View { desk, frame: back.clone(), back, shown: Vec::new(), gate: app.project.is_none(), page: app.page })
+    /// What the view before this one had worked out and still holds is taken over from it.
+    fn new(app: &App, fonts: &Fonts, w: u32, h: u32, was: Option<View>) -> Option<View> {
+        fonts.tidy();
+        let mut desk = Desk::new(w, h, app.page);
+        let (mut wall, mut frame) = (None, None);
+        if let Some(v) = was {
+            desk.peaks = v.desk.peaks;
+            if (v.back.width(), v.back.height()) == (w, h) {
+                frame = Some(v.frame);
+                wall = Some(v.wall).filter(|_| v.desk.scale == desk.scale);
+            }
+        }
+        let wall = match wall {
+            Some(x) => x,
+            None => desk.wall(Pixmap::new(w, h)?, fonts),
+        };
+        let back = desk.chrome(app, wall.clone(), fonts);
+        // The old picture stays until the new one is drawn over it.
+        let frame = frame.unwrap_or_else(|| back.clone());
+        Some(View { desk, frame, back, wall, shown: Vec::new(), gate: app.project.is_none(), page: app.page, down: None })
     }
 
     /// Bring the frame up to date. `None` means all of it changed.
-    fn update(&mut self, app: &App, fonts: &Fonts) -> Option<Vec<Patch>> {
+    fn update(&mut self, app: &App, fonts: &Fonts, down: Option<Rect>) -> Option<Vec<Patch>> {
         let next = self.desk.widgets(app, fonts);
         let same = next.len() == self.shown.len() && next.iter().zip(&self.shown).all(|(a, b)| a.at == b.at);
         if !same {
-            self.frame = self.back.clone();
+            self.frame.data_mut().copy_from_slice(self.back.data());
             self.shown.clear();
         }
         let size = (self.frame.width(), self.frame.height());
         let mut changed = Vec::new();
         for (i, w) in next.iter().enumerate() {
-            if self.shown.get(i).is_some_and(|s| s.look == w.look) {
+            let (held, was) = (down == Some(w.at), self.down == Some(w.at));
+            if held == was && self.shown.get(i).is_some_and(|s| s.look == w.look) {
                 continue;
             }
             let (x, y, pw, ph) = self.desk.pixels(w, size);
@@ -121,10 +142,13 @@ impl View {
             let Some(part) = self.back.clone_rect(rect) else { continue };
             let mut p = Painter::new(part, fonts, self.desk.scale, (x as f32, y as f32));
             self.desk.draw(app, w, &mut p);
+            if held {
+                desk::pushed(&mut p, w.at);
+            }
             p.onto(&mut self.frame);
             changed.push((x, y, pw, ph));
         }
-        self.shown = next;
+        (self.shown, self.down) = (next, down);
         same.then_some(changed)
     }
 }
@@ -159,6 +183,8 @@ struct Shell {
     drag: Drag,
     clicked: Option<(Instant, Act, (f32, f32))>,
     clipboard: Option<arboard::Clipboard>,
+    /// The key that was pressed, when, and whether the hand is still on it.
+    down: Option<(Rect, Instant, bool)>,
     launched: bool,
     /// When the window last changed size, until the desk has been redrawn for it.
     resized: Option<Instant>,
@@ -209,7 +235,7 @@ impl Shell {
         if stale {
             surface.resize(w, h).map_err(|e| e.to_string())?;
             let was = self.view.as_ref().map(|v| v.desk.scale);
-            self.view = View::new(&self.app, &self.fonts, w.get(), h.get());
+            self.view = View::new(&self.app, &self.fonts, w.get(), h.get(), self.view.take());
             // Pages have scales of their own, and the mouse hasn't moved.
             if let (Some(a), Some(b)) = (was, self.view.as_ref().map(|v| v.desk.scale)) {
                 self.mouse = (self.mouse.0 * a / b, self.mouse.1 * a / b);
@@ -217,7 +243,7 @@ impl Shell {
             }
         }
         let Some(view) = &mut self.view else { return Ok(()) };
-        let changed = view.update(&self.app, &self.fonts);
+        let changed = view.update(&self.app, &self.fonts, self.down.map(|d| d.0));
         let mut out = surface.buffer_mut().map_err(|e| e.to_string())?;
         let whole = vec![(0, 0, w.get(), h.get())];
         // Only trust what is already in the buffer when it is the frame before this one.
@@ -332,7 +358,18 @@ impl Shell {
         12.0 / wide * self.app.bench.span() as f32
     }
 
+    /// Draw it now, and not when everything else is done.
+    fn show(&mut self) {
+        self.asked.set(true);
+        if let Err(e) = self.paint() {
+            self.fatal = Some(e);
+        }
+    }
+
     fn release(&mut self) {
+        if let Some(d) = &mut self.down {
+            d.2 = false;
+        }
         let was = std::mem::replace(&mut self.drag, Drag::None);
         if let Some(g) = self.app.bench.ghost.take() {
             match was {
@@ -353,6 +390,11 @@ impl Shell {
         let near = |p: (f32, f32)| (p.0 - self.mouse.0).abs() < 5.0 && (p.1 - self.mouse.1).abs() < 5.0;
         let twice = self.clicked.is_some_and(|(t, a, p)| a == w.act && near(p) && now - t < Duration::from_millis(350));
         self.clicked = Some((now, w.act, self.mouse));
+        // First the key goes down, then it does what it says. Some of that takes a moment.
+        if desk::moves(&w.look) {
+            self.down = Some((w.at, now, true));
+            self.show();
+        }
         if !matches!(w.act, Act::Focus(_) | Act::Console) {
             self.app.focus = None;
         }
@@ -484,7 +526,7 @@ impl Shell {
                     }
                 }
             }
-            act => self.app.act(act),
+            act => self.app.press(act),
         }
         if let Some(t) = self.app.copying.take() {
             self.copy(t);
@@ -674,16 +716,16 @@ impl Shell {
             let d = self.app.active;
             if self.app.page == pages::Page::Pedals {
                 match key {
-                    Key::Named(NamedKey::Space) => self.app.act(Act::Stomp(Stomp::Play)),
-                    _ if letter == "z" => self.app.act(Act::Stomp(Stomp::Undo)),
+                    Key::Named(NamedKey::Space) => self.app.press(Act::Stomp(Stomp::Play)),
+                    _ if letter == "z" => self.app.press(Act::Stomp(Stomp::Undo)),
                     _ => {}
                 }
                 return;
             }
             if self.app.page == pages::Page::Apart {
                 match key {
-                    Key::Named(NamedKey::Space) => self.app.act(Act::Apart(self.app.apart_space())),
-                    _ if letter == "z" => self.app.act(Act::Apart(Apart::Undo)),
+                    Key::Named(NamedKey::Space) => self.app.press(Act::Apart(self.app.apart_space())),
+                    _ if letter == "z" => self.app.press(Act::Apart(Apart::Undo)),
                     _ => {}
                 }
                 return;
@@ -700,9 +742,9 @@ impl Shell {
             }
             if d == 2 {
                 match key {
-                    Key::Named(NamedKey::Space) => self.app.act(Act::SongPlay),
-                    Key::Named(NamedKey::ArrowUp) => self.app.act(Act::SongStep(true)),
-                    Key::Named(NamedKey::ArrowDown) => self.app.act(Act::SongStep(false)),
+                    Key::Named(NamedKey::Space) => self.app.press(Act::SongPlay),
+                    Key::Named(NamedKey::ArrowUp) => self.app.press(Act::SongStep(true)),
+                    Key::Named(NamedKey::ArrowDown) => self.app.press(Act::SongStep(false)),
                     _ => {}
                 }
                 return;
@@ -734,9 +776,9 @@ impl Shell {
                 return self.app.make(make);
             }
             match (key, letter.as_str()) {
-                (Key::Named(NamedKey::Space), _) => self.app.act(Act::Deck(d, Op::Play)),
-                (Key::Named(NamedKey::Delete), _) => self.app.act(Act::Deck(d, Op::Cut)),
-                (_, "z") => self.app.act(Act::Deck(d, Op::Undo)),
+                (Key::Named(NamedKey::Space), _) => self.app.press(Act::Deck(d, Op::Play)),
+                (Key::Named(NamedKey::Delete), _) => self.app.press(Act::Deck(d, Op::Cut)),
+                (_, "z") => self.app.press(Act::Deck(d, Op::Undo)),
                 (Key::Named(n @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)), _) => {
                     let by = decks_core::audio::RATE as usize * if shift { 10 } else { 2 };
                     let at = self.app.line(d);
@@ -745,14 +787,14 @@ impl Shell {
                 }
                 (Key::Named(NamedKey::Home), _) => self.app.seek(d, 0),
                 (Key::Character(c), "") => match c.to_lowercase().as_str() {
-                    "i" => self.app.act(Act::Deck(d, Op::In)),
-                    "o" => self.app.act(Act::Deck(d, Op::Out)),
-                    "k" => self.app.act(Act::Deck(d, Op::Keep)),
-                    "p" => self.app.act(Act::Deck(d, Op::PlayCut)),
+                    "i" => self.app.press(Act::Deck(d, Op::In)),
+                    "o" => self.app.press(Act::Deck(d, Op::Out)),
+                    "k" => self.app.press(Act::Deck(d, Op::Keep)),
+                    "p" => self.app.press(Act::Deck(d, Op::PlayCut)),
                     _ => {}
                 },
-                (_, "a") => self.app.act(Act::Deck(d, Op::All)),
-                (_, "s") => self.app.act(Act::Deck(d, Op::Save)),
+                (_, "a") => self.app.press(Act::Deck(d, Op::All)),
+                (_, "s") => self.app.press(Act::Deck(d, Op::Save)),
                 _ => {}
             }
             return;
@@ -967,6 +1009,16 @@ impl ApplicationHandler<Event> for Shell {
             }
             return el.set_control_flow(ControlFlow::WaitUntil(t + SETTLE));
         }
+        if let Some((_, since, held)) = self.down
+            && !held
+        {
+            // Even the shortest tap is seen.
+            if since.elapsed() < TAP {
+                return el.set_control_flow(ControlFlow::WaitUntil(since + TAP));
+            }
+            self.down = None;
+            self.redraw();
+        }
         let moving = self.app.moving();
         // Drawing ends here again, so without this a moving picture would be drawn as fast as it can be.
         if moving && let Some(t) = self.next.filter(|t| *t > Instant::now() && *t < Instant::now() + FRAME * 2) {
@@ -1093,6 +1145,7 @@ fn main() {
         drag: Drag::None,
         clicked: None,
         clipboard: arboard::Clipboard::new().ok(),
+        down: None,
         launched: false,
         resized: None,
         next: None,

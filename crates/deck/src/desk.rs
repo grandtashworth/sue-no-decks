@@ -98,7 +98,7 @@ pub enum Look {
     },
     Note(Option<Note>),
     /// What to do now.
-    Next(String),
+    Next(String, Option<Level>),
     /// A large key: what it does, a sentence about it, and what it costs.
     Card {
         title: String,
@@ -185,7 +185,8 @@ pub struct Desk {
     pub h: f32,
     pub scale: f32,
     page: Page,
-    peaks: RefCell<[(u64, usize, Vec<f32>); 2]>,
+    /// How the sound on each deck looks. Working it out goes through the whole sound.
+    pub peaks: RefCell<[(u64, usize, Vec<f32>); 2]>,
     /// Each line of the song without the moving line on it, and what it was drawn from.
     pub rows: RefCell<[Option<(crate::bench_desk::Row, Pixmap)>; decks_core::song::LANES.len()]>,
 }
@@ -270,7 +271,7 @@ impl Desk {
             Rect::new(8.0, 119.0, self.w - 16.0, 32.0)
         } else {
             let at = Rect::new(8.0, 119.0, self.w - 16.0, 40.0);
-            out.push(Widget { at, act: Act::Nothing, look: Look::Next(app.next().1) });
+            out.push(Widget { at, act: Act::Nothing, look: next(app) });
             Rect::new(8.0, self.h - 40.0, self.w - 16.0, 32.0)
         };
         out.push(Widget { at: note, act: Act::Nothing, look: Look::Note(app.hover.and_then(|a| explain(app, a))) });
@@ -873,7 +874,7 @@ impl Desk {
                     (Act::File(from + i), look)
                 }
                 None => {
-                    let text = if i == 0 { "Nothing here the desk or a music program can open." } else { "" };
+                    let text = if i == 0 { f.nothing() } else { "" };
                     (Act::Nothing, Look::Words { text: text.into(), face: Face::Mono, size: 13.0, color: ink::FAINT, middle: false })
                 }
             };
@@ -1164,11 +1165,18 @@ impl Desk {
     // ---- drawing --------------------------------------------------------------
 
     /// Everything that never changes until the window does.
-    pub fn chrome(&self, app: &App, pix: Pixmap, fonts: &Fonts) -> Pixmap {
+    /// The bare wall, which is the same behind every page.
+    pub fn wall(&self, pix: Pixmap, fonts: &Fonts) -> Pixmap {
         let mut p = Painter::new(pix, fonts, self.scale, (0.0, 0.0));
         let all = Rect::new(0.0, 0.0, self.w + 1.0, self.h + 1.0);
         p.shade(all, 0.0, (34, 33, 30), (22, 21, 19));
         p.wear(all, 3, 22);
+        p.pix
+    }
+
+    /// What hangs on the wall.
+    pub fn chrome(&self, app: &App, wall: Pixmap, fonts: &Fonts) -> Pixmap {
+        let mut p = Painter::new(wall, fonts, self.scale, (0.0, 0.0));
         let plates = self.plates(app);
         if app.project.is_some() && self.page == Page::Whole {
             let names = [
@@ -1265,13 +1273,18 @@ impl Desk {
                 p.fill(Rect::new(r.x + 8.0, r.y + 23.0, r.w - 16.0, 5.0), 2.0, ink::LOW, 0.7);
                 p.fill(Rect::new(r.x + 8.0, r.y + 23.0, (r.w - 16.0) * at, 5.0), 2.0, ink::BRIGHT, 1.0);
             }
-            Look::Next(text) => {
+            Look::Next(text, said) => {
                 p.shade(r, 3.0, (24, 23, 20), (126, 121, 104));
                 p.shade(r.inset(1.4), 3.0, (30, 25, 17), (46, 36, 22));
                 let tag = Rect::new(r.x + 5.0, r.y + 5.0, 84.0, r.h - 10.0);
-                p.glow(tag, 2.0, ink::AMBER);
-                p.shade(tag, 2.0, (255, 224, 164), ink::AMBER);
-                p.label(tag, Face::Bold, 16.0, 0.5, ink::VOID, "NEXT");
+                let (light, glow, word) = match said {
+                    None => ((255, 224, 164), ink::AMBER, "NEXT"),
+                    Some(Level::Fault) => ((250, 170, 150), ink::RED, "NO"),
+                    Some(_) => ((222, 244, 190), ink::BRIGHT, "DESK"),
+                };
+                p.glow(tag, 2.0, glow);
+                p.shade(tag, 2.0, light, glow);
+                p.label(tag, Face::Bold, 16.0, 0.5, ink::VOID, word);
                 let size = 19.0_f32.min(19.0 * (r.w - 120.0) / p.fonts.width(Face::Bold, 19.0, 0.0, text));
                 p.text(r.x + 104.0, r.y + r.h / 2.0 + size * 0.34, Face::Bold, size, 0.0, ink::TEXT, text);
             }
@@ -1579,6 +1592,26 @@ fn whole(d: usize) -> [(&'static str, Act); 20] {
 
 pub fn key(at: Rect, act: Act, label: &str, lit: bool, tone: Tone, dead: bool) -> Widget {
     Widget { at, act, look: Look::Key { label: label.to_uppercase(), tag: String::new(), lit, tone, dead } }
+}
+
+/// Whether this is something that goes down when it is pressed.
+pub fn moves(l: &Look) -> bool {
+    matches!(l, Look::Key { .. } | Look::Shelf(..) | Look::Song { .. } | Look::Card { .. })
+}
+
+/// A key that is held down: in the shadow of the ones around it.
+pub fn pushed(p: &mut Painter, r: Rect) {
+    p.fill(r, 3.0, ink::VOID, 0.42);
+    p.fill(Rect { h: 3.5, ..r }, 2.0, ink::VOID, 0.75);
+    p.outline(r, 3.0, 1.6, ink::BRIGHT, 0.75);
+}
+
+/// The answer to what was just pressed, or else what to do now.
+fn next(app: &App) -> Look {
+    match &app.answer {
+        Some((_, e)) => Look::Next(e.text.clone(), Some(e.level)),
+        None => Look::Next(app.next().1, None),
+    }
 }
 
 /// Dark glass sunk into the steel.

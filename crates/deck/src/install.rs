@@ -67,24 +67,30 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize
     }
     let fonts = Fonts::new();
     let start = std::time::Instant::now();
-    let mut view = View::new(&app, &fonts, w, h).ok_or_else(|| Fault::deck("that size can't be drawn"))?;
+    let mut view = View::new(&app, &fonts, w, h, None).ok_or_else(|| Fault::deck("that size can't be drawn"))?;
     let chrome = start.elapsed();
-    view.update(&app, &fonts);
+    view.update(&app, &fonts, None);
     let all = start.elapsed();
     if demo {
         app.act(app::Act::Tag(0, 4));
         let t = std::time::Instant::now();
-        let n = view.update(&app, &fonts).map_or(0, |c| c.len());
+        let n = view.update(&app, &fonts, None).map_or(0, |c| c.len());
         app.bench.at += 1.0;
-        view.update(&app, &fonts);
+        view.update(&app, &fonts, None);
         app.bench.at += 0.2;
         let m = std::time::Instant::now();
-        view.update(&app, &fonts);
+        view.update(&app, &fonts, None);
         println!("the line moved: {:.2?}", m.elapsed());
         println!("one key pressed: {n} parts redrawn in {:.2?}", t.elapsed());
     }
-    println!("housing {chrome:.1?}, everything {all:.1?}");
     let png = view.frame.encode_png().map_err(Fault::deck)?;
+    if demo {
+        // Letters are known by now, as they are to anybody who has been here for a minute.
+        let t = std::time::Instant::now();
+        View::new(&app, &fonts, w, h, Some(view)).map(|mut v| v.update(&app, &fonts, None));
+        println!("the page turned: {:.1?}", t.elapsed());
+    }
+    println!("housing {chrome:.1?}, everything {all:.1?}");
     write_file(file.as_ref(), &png, false).map_err(Fault::deck)
 }
 

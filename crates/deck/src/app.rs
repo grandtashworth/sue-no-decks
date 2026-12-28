@@ -181,6 +181,9 @@ pub enum Act {
 }
 
 /// Folders one key away.
+/// How long an answer stays.
+const ANSWER: Duration = Duration::from_secs(7);
+
 pub const PLACES: [&str; 6] = ["UP", "PROJECT", "SAMPLES", "PARTS", "TAKES", "HOME"];
 
 #[derive(Default)]
@@ -190,6 +193,18 @@ pub struct Files {
     pub picked: Option<usize>,
     pub scroll: usize,
     seen: Option<std::time::SystemTime>,
+}
+
+impl Files {
+    /// Why there is nothing to see.
+    pub fn nothing(&self) -> &'static str {
+        match self.dir.file_name().and_then(|n| n.to_str()).filter(|_| !self.dir.is_dir()) {
+            Some("samples") => "No samples in this project yet. Mark a cut on a deck and press KEEP CUT.",
+            Some("parts") => "No parts in this project yet. A WHOLE SONG or ONE INSTRUMENT makes them.",
+            Some("takes") => "No takes in this project yet. Recordings and saved edits go here.",
+            _ => "Nothing here the desk or a music program can open.",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -364,6 +379,10 @@ pub struct App {
     pub ear_asked: bool,
     /// What the mouse is over.
     pub hover: Option<Act>,
+    /// What the desk said to the last press. It is shown in large letters for a while.
+    pub answer: Option<(Instant, Entry)>,
+    /// How many lines the log ever had.
+    said: usize,
     /// Songs being made, and when to look at them next.
     making: Vec<(String, Instant)>,
     looked: Instant,
@@ -466,6 +485,8 @@ impl App {
             ear: None,
             ear_asked: false,
             hover: None,
+            answer: None,
+            said: 0,
             making: Vec::new(),
             looked: Instant::now(),
             read: Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or_else(Instant::now),
@@ -489,6 +510,7 @@ impl App {
 
     pub fn say(&mut self, origin: Origin, level: Level, text: impl Into<String>) {
         self.console.push(Entry::new(origin, level, text));
+        self.said += 1;
         if self.console.len() > 1000 {
             self.console.drain(..200);
         }
@@ -497,6 +519,17 @@ impl App {
 
     pub fn fault(&mut self, f: Fault) {
         self.say(f.origin, Level::Fault, f.text);
+    }
+
+    /// Do what a key says. If the desk has something to say to that, it is put where it can't be missed:
+    /// a press that only shows in the log looks as if it did nothing.
+    pub fn press(&mut self, act: Act) {
+        let was = self.said;
+        self.answer = None;
+        self.act(act);
+        if let Some(e) = self.console.last().filter(|e| e.origin == Origin::Deck && self.said != was) {
+            self.answer = Some((Instant::now(), e.clone()));
+        }
     }
 
     fn deck_says(&mut self, text: impl Into<String>) {
@@ -654,7 +687,12 @@ impl App {
             }
             self.warned[i] = step;
         }
-        if self.moving() {
+        // The answer to the last press makes way again.
+        let shown = self.answer.as_ref().map(|a| ANSWER.saturating_sub(a.0.elapsed()));
+        if shown == Some(Duration::ZERO) {
+            self.answer = None;
+        }
+        let wait = if self.moving() {
             crate::FRAME
         } else if self.changed.is_some() {
             Duration::from_secs(1)
@@ -664,7 +702,8 @@ impl App {
             Duration::from_secs(5)
         } else {
             Duration::from_secs(10)
-        }
+        };
+        shown.filter(|s| *s > Duration::ZERO).map_or(wait, |s| wait.min(s))
     }
 
     /// Something is heard or recorded, so the picture has to keep up.
@@ -902,11 +941,9 @@ impl App {
                 if to.is_dir() || matches!(PLACES[i], "UP" | "PROJECT" | "HOME") {
                     self.go(&to);
                 } else {
-                    self.deck_says(match PLACES[i] {
-                        "SAMPLES" => "No samples yet. Mark a cut on a deck and press KEEP CUT",
-                        "PARTS" => "No parts yet. SPLIT + SCORE makes them",
-                        _ => "No takes yet. Recordings and saved edits go there",
-                    });
+                    // Shown as the empty place it is. What is made later turns up here by itself.
+                    self.files = Files { dir: to, all: vec![], picked: None, scroll: 0, seen: None };
+                    self.deck_says(self.files.nothing());
                 }
             }
             Act::FileOpen => match self.file().cloned() {

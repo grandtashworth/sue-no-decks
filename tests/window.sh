@@ -72,6 +72,13 @@ sleep .3; shot 8-directions
 page 1147 758; until_ok has deck_status '{}' '"script": ""' || fail "START BLANK cleared nothing"
 page 866 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
 until_ok has deck_status '{}' 'Double-click a sound' || fail "an empty cutting page doesn't say how to begin"
+# A place this project doesn't have yet is still gone to, and the desk says in large letters why it is empty.
+page 998 95; until_ok has deck_status '{}' '"page": "notes"' || fail "GET THE NOTES did nothing"
+for k in "341 parts" "251 samples" "429 takes"; do
+  page ${k% *} 242; until_ok shows "/${k#* }" || fail "${k#* } did nothing: $(say deck_status | grep folder)"
+done
+shot 11-nothing; until_ok has deck_console '{}' 'No takes in this project yet' || fail "it doesn't say why TAKES is empty"
+page 160 242
 # Building a song: a pad dragged onto a line, moved, copied, made longer and taken back.
 drag() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) mousedown 1; sleep .1
   xdotool mousemove $(( 240 + ($1 + $3) * 9 / 20 )) $(( 135 + ($2 + $4) * 9 / 20 )); sleep .1
