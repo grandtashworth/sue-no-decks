@@ -2,11 +2,12 @@
 
 use crate::apart::{Apart, ApartNews, Taken};
 use crate::bench::{Bench, Make, New, SONG};
+use crate::casting::{Cast, Casting};
 use crate::ear::{self, Said};
 use crate::editor::Editor;
 use crate::guide::{Guide, Walk};
 use crate::pace::Pace;
-use crate::pages::{CHANGES, Change, Page, SING, Sing};
+use crate::pages::{CHANGES, Change, Page, SING, STAGES, Sing};
 use crate::sound::{self, Mic, Player, Recorder};
 use crate::stomp::{Stomp, StompNews, Stomps};
 use crate::suno::{self, Job, Money, News, To};
@@ -47,6 +48,8 @@ pub enum Event {
     Pads(Result<(Option<f32>, Vec<New>), Fault>),
     Apart(ApartNews),
     Stomp(StompNews),
+    /// A version of a player was read, to be heard from here.
+    Cast(PathBuf, usize, Result<Clip, Fault>),
     Fault(Fault),
 }
 
@@ -77,6 +80,8 @@ pub enum Field {
     Search,
     /// Looks through the person's own collection.
     Music,
+    /// What is wrong with a player.
+    Say,
     Patch,
 }
 
@@ -113,6 +118,9 @@ pub enum Op {
 pub enum Act {
     Nothing,
     Page(Page),
+    /// A stage of the work: opens the page of it that was used last.
+    Step(usize),
+    Cast(Cast),
     /// Take the picked song to another page.
     Take(Page),
     Guide(Guide),
@@ -338,6 +346,9 @@ pub struct App {
     pub bench: Bench,
     pub apart: Taken,
     pub stomps: Stomps,
+    pub casting: Casting,
+    /// The page used last in each stage.
+    pub steps: [Page; STAGES.len()],
     pub decks: [Deck; 2],
     pub active: usize,
     pub voice: Voice,
@@ -450,6 +461,8 @@ impl App {
             focus: None,
             bench: Bench::default(),
             stomps: Stomps::default(),
+            casting: Casting::default(),
+            steps: STAGES.map(|s| s.1[0]),
             apart: Taken::default(),
             decks: Default::default(),
             active: 0,
@@ -678,6 +691,7 @@ impl App {
         if self.read.elapsed() > Duration::from_secs(1) {
             (self.limits, self.read) = (Limits::load(), Instant::now());
             self.look();
+            self.look_cast();
         }
         for (i, (name, g)) in [("5-hour", self.limits.five_hour), ("weekly", self.limits.week)].into_iter().enumerate() {
             let used = g.map_or(0.0, |g| g.used);
@@ -730,6 +744,7 @@ impl App {
             Field::Own => &mut self.own,
             Field::Search => &mut self.search,
             Field::Music => &mut self.apart.search,
+            Field::Say => &mut self.casting.words,
             Field::Patch => &mut self.patch,
         }
     }
@@ -750,6 +765,8 @@ impl App {
     pub fn act(&mut self, act: Act) {
         match act {
             Act::Page(p) => self.turn(p),
+            Act::Step(i) => self.turn(self.steps[i]),
+            Act::Cast(a) => self.cast(a),
             Act::Take(p) => self.take(p),
             Act::Guide(g) => self.guide(g),
             Act::Cue(i) => {
@@ -1539,6 +1556,7 @@ impl App {
             Event::Fault(f) => self.fault(f),
             Event::Apart(n) => self.apart_news(n),
             Event::Stomp(n) => self.stomp_news(n),
+            Event::Cast(file, at, clip) => self.cast_news(file, at, clip),
             Event::Picked(_, None) => {}
             Event::Picked(Pick::Apart, Some(p)) => self.take_apart(p, true),
             Event::Picked(Pick::Audio(d), Some(p)) => self.load(d, p),
@@ -1969,7 +1987,7 @@ impl App {
         json!({
             "project": self.project.as_ref().map(|p| &p.root),
             "files": { "folder": self.files.dir, "picked": self.file().map(|f| &f.name) },
-            "page": format!("{:?}", self.page).to_lowercase(), "next": self.next().1, "players": self.stomp_status(),
+            "page": format!("{:?}", self.page).to_lowercase(), "next": self.next().1, "players": self.stomp_status(), "approvals": self.cast_status(),
             "title": self.title.text, "script": self.script.text, "tags": self.tags, "leave_out": self.avoid, "sung_as": self.respell, "style": self.style.text,
             "style_sent": self.style_text(),
             "decks": { "a": self.deck_status(0), "b": self.deck_status(1) },

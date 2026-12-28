@@ -4,6 +4,23 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-28
+
+The work in the order it is done, and players you approve one at a time.
+
+### Added
+
+- PLAYERS: one instrument at a time, each version beside a real one, playing the same tune and going on at the same place when you switch. Say what is wrong with it (or type it) and press NOT YET, or press APPROVED: then nobody changes that player any more, unless you open it again. New versions show up by themselves.
+- `sue-no-decks player NAME FOLDER --what TEXT` hands in a version. Claude reads what was said in `deck_status` (`approvals`).
+
+### Changed
+
+- The pages follow the work: 1 GET A SONG, 2 GET ITS NOTES, 3 THE PLAYERS, 4 FINISH IT. Each stage remembers the page you used last, and a key on the right goes on to the next. START shows the same four columns.
+
+### Fixed
+
+- Synthesizers no longer stand in for real instruments in REMIX, TAKE APART and replays. If no kind of music was picked, that counted as "machines may play". Now a real instrument is played by a recording of one, or by nobody, and the list says so.
+
 ## [0.20.0] - 2026-12-28
 
 Pedals that sound like the real thing, and a page that shows who has what.

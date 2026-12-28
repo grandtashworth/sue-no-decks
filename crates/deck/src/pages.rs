@@ -9,51 +9,71 @@ use serde_json::{Map, Value, json};
 pub enum Page {
     #[default]
     Start,
+    Songs,
     Guide,
     Make,
-    Songs,
-    Change,
     Build,
-    Cut,
-    Notes,
     Apart,
+    Notes,
+    Players,
     Pedals,
+    Cut,
+    Change,
     Voice,
     Whole,
 }
 
-pub const PAGES: [(Page, &str); 12] = [
+pub const PAGES: [(Page, &str); 13] = [
     (Page::Start, "START"),
+    (Page::Songs, "MY SONGS"),
     (Page::Guide, "STEP BY STEP"),
     (Page::Make, "MAKE A SONG"),
-    (Page::Songs, "MY SONGS"),
-    (Page::Change, "CHANGE A SONG"),
     (Page::Build, "BUILD A SONG"),
-    (Page::Cut, "CUT + REMIX"),
-    (Page::Notes, "GET THE NOTES"),
     (Page::Apart, "TAKE APART"),
+    (Page::Notes, "GET THE NOTES"),
+    (Page::Players, "PLAYERS"),
     (Page::Pedals, "PEDALS"),
+    (Page::Cut, "CUT + REMIX"),
+    (Page::Change, "CHANGE A SONG"),
     (Page::Voice, "MY VOICE"),
     (Page::Whole, "WHOLE DESK"),
 ];
 
+/// The work from beginning to end: what each stage is called, its pages, and what it is for.
+pub const STAGES: [(&str, &[Page], &str); 6] = [
+    ("START", &[Page::Start], "The first page, with every job on it in the order of the work."),
+    (
+        "1  GET A SONG",
+        &[Page::Songs, Page::Guide, Page::Make, Page::Build],
+        "Where it begins: a song you have, one that Suno makes, or one you build yourself.",
+    ),
+    ("2  GET ITS NOTES", &[Page::Apart, Page::Notes], "Takes the song apart: who plays what, note by note."),
+    (
+        "3  THE PLAYERS",
+        &[Page::Players, Page::Pedals],
+        "Who plays it, and how: one instrument at a time, until you say it is right. Then their pedals.",
+    ),
+    ("4  FINISH IT", &[Page::Cut, Page::Change, Page::Voice], "Cut, mix, sing, and let Suno change it if you want."),
+    ("WHOLE DESK", &[Page::Whole], "The decks and all of Suno's own tools at once."),
+];
+
+pub fn stage(p: Page) -> usize {
+    STAGES.iter().position(|s| s.1.contains(&p)).unwrap_or(0)
+}
+
 /// The start page: what each job is, in plain words, and what it costs.
 pub const CARDS: [(Page, &str, &str); 11] = [
-    (
-        Page::Guide,
-        "New here? Start with this one. One easy question at a time, and at the end you have a song. You can stop after the first.",
-        "FREE UNTIL YOU MAKE IT, THEN ABOUT 10 CREDITS",
-    ),
-    (Page::Make, "Say what it should sound like and Suno makes it. You can write the words, or let Suno do it.", "ABOUT 10 CREDITS"),
     (Page::Songs, "Everything in your Suno account, to look through and listen to.", "FREE"),
-    (Page::Change, "Pick one of your songs and say what should be different: slower, another singer, longer.", "ABOUT 10 CREDITS"),
-    (Page::Build, "Play sounds on pads, chop up your songs, and put the pieces together on the beat.", "FREE"),
-    (Page::Cut, "Open any recording, cut out the bits you like and put them together. Your files stay as they are.", "FREE"),
-    (Page::Notes, "Turn a recording into guitar tab, sheet music and MIDI, with every instrument on its own.", "FREE"),
-    (Page::Apart, "Take beats, fills and riffs out of a song, change them, and use them in a new one. Or swap every instrument.", "FREE"),
-    (Page::Pedals, "Stack pedals and amplifiers, turn their dials, match them to a song, and place each player near or far.", "FREE"),
-    (Page::Voice, "Record yourself, clean it up, and teach Suno to sing with your voice.", "FREE TO RECORD"),
-    (Page::Whole, "Everything at once, with all of Suno's own tools. For when you know your way around.", "SEE EACH KEY"),
+    (Page::Guide, "New here? One easy question at a time, and at the end you have a song.", "ABOUT 10 CREDITS"),
+    (Page::Make, "Say what it should sound like and Suno makes it.", "ABOUT 10 CREDITS"),
+    (Page::Build, "Play sounds on pads and put the pieces together on the beat.", "FREE"),
+    (Page::Apart, "Take riffs and beats out of a song, change them, or swap every instrument.", "FREE"),
+    (Page::Notes, "Guitar tab, sheet music and MIDI, every instrument on its own.", "FREE"),
+    (Page::Players, "One instrument at a time: hear it beside a real one, and say when it is right.", "FREE"),
+    (Page::Pedals, "Pedals and amplifiers for each player, and who stands near or far.", "FREE"),
+    (Page::Cut, "Cut out the bits you like and put them together. Your files stay as they are.", "FREE"),
+    (Page::Change, "Say what should be different: slower, another singer, longer.", "ABOUT 10 CREDITS"),
+    (Page::Voice, "Record yourself, clean it up, and teach Suno your voice.", "FREE TO RECORD"),
 ];
 
 /// Who writes the words of a new song.
@@ -89,6 +109,7 @@ impl App {
     pub fn turn(&mut self, page: Page) {
         // What was armed belongs to the page it was armed on.
         (self.page, self.armed, self.focus, self.hover) = (page, false, None, None);
+        self.steps[stage(page)] = page;
         self.active = match page {
             Page::Songs | Page::Change => 2,
             Page::Build => 3,
@@ -101,6 +122,11 @@ impl App {
         }
         if page == Page::Apart {
             self.open_shelves();
+        }
+        if page == Page::Players {
+            self.open_cast();
+        } else {
+            self.player.take_if(|p| p.deck == crate::casting::HEARD);
         }
         if page == Page::Pedals {
             self.open_boards();
@@ -237,7 +263,7 @@ impl App {
             return say(3, "Suno is working on it.");
         }
         match self.page {
-            Page::Start => say(0, "What do you want to do? Press one."),
+            Page::Start => say(0, "The work goes from left to right. Begin wherever you are, and press one."),
             Page::Whole => say(0, "Everything at once. The keys above show one job at a time."),
             Page::Build => {
                 let b = &self.bench;
@@ -257,6 +283,7 @@ impl App {
             }
             Page::Guide => self.guide_next(),
             Page::Apart => self.apart_next(),
+            Page::Players => self.cast_next(),
             Page::Pedals => self.stomp_next(),
             Page::Make | Page::Change | Page::Voice => {
                 if self.page == Page::Voice && empty(0) {

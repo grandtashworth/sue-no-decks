@@ -19,6 +19,11 @@ shot() { [ -z "$shots" ] || { mkdir -p "$shots"; ffmpeg -loglevel error -y -f x1
 # Click at a place given in desk units. The window is 1440 wide and starts at 240,135. A page is
 # 1600 units wide, the whole desk 2320.
 page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; sleep .15; }
+# A page is two keys away: its stage of the work, then the page.
+go() { case $1 in
+  songs) page 309 92; page 123 125;; guide) page 309 92; page 353 125;; make) page 309 92; page 583 125;; build) page 309 92; page 813 125;;
+  apart) page 636 92; page 123 125;; notes) page 636 92; page 353 125;; players) page 963 92; page 123 125;; pedals) page 963 92; page 353 125;;
+  cut) page 1290 92; page 143 125;; change) page 1290 92; page 412 125;; voice) page 1290 92; page 681 125;; whole) page 1523 92;; esac; }
 click() { xdotool mousemove $(( 240 + $1 * 18 / 29 )) $(( 135 + $2 * 18 / 29 )) click 1; sleep .15; }
 twice() { xdotool mousemove $(( 240 + $1 * 18 / 29 )) $(( 135 + $2 * 18 / 29 )) click --repeat 2 --delay 40 1; }
 say() { # a tool for Claude, then its arguments
@@ -51,82 +56,92 @@ until_ok grep -q 'screen_width = 1920' "$work/config/sue-no-decks/config.toml" |
 
 # Someone who has never seen it: the first page, a job, and a line that always says what is next.
 until_ok has deck_status '{}' '"page": "start"' || fail "it doesn't begin at the start"
-until_ok has deck_status '{}' 'What do you want to do?' || fail "the first page doesn't ask"
+until_ok has deck_status '{}' 'The work goes from left to right' || fail "the first page doesn't ask"
 sleep .3; shot 0-start
-page 206 430; until_ok has deck_status '{}' '"page": "make"' || fail "the MAKE A SONG card did nothing"
+page 205 570; until_ok has deck_status '{}' '"page": "make"' || fail "the MAKE A SONG card did nothing"
 until_ok has deck_status '{}' 'Say what the song should sound like' || fail "it doesn't say what to do first"
-page 300 199; xdotool type --delay 5 'slow blues'; until_ok has deck_status '{}' '"style": "slow blues"' || fail "typing the sound did nothing"
+page 300 214; xdotool type --delay 5 'slow blues'; until_ok has deck_status '{}' '"style": "slow blues"' || fail "typing the sound did nothing"
 until_ok has deck_status '{}' 'Sign in to Suno' || fail "it doesn't go on to signing in"
-page 1000 216; until_ok has deck_status '{}' 'Write the words' || fail "I WRITE THEM doesn't ask for words"
+page 1000 231; until_ok has deck_status '{}' 'Write the words' || fail "I WRITE THEM doesn't ask for words"
 # One question at a time: a word, what goes in front of it, one of your own, a shape and a direction.
-page 206 95; until_ok has deck_status '{}' '"page": "guide"' || fail "STEP BY STEP did nothing"
-page 116 376; until_ok has deck_status '{}' '"blues"' || fail "the BLUES key did nothing"
-page 100 554; until_ok has deck_status '{}' '"slow blues"' || fail "SLOW didn't go in front of blues"
+go guide; until_ok has deck_status '{}' '"page": "guide"' || fail "STEP BY STEP did nothing"
+page 116 387; until_ok has deck_status '{}' '"blues"' || fail "the BLUES key did nothing"
+page 100 560; until_ok has deck_status '{}' '"slow blues"' || fail "SLOW didn't go in front of blues"
 sleep .3; shot 7-steps
 xdotool key Return Return; until_ok has deck_status '{}' 'What do you want to hear playing?' || fail "ENTER didn't go on to the next question"
-page 400 666; xdotool type --delay 5 'hurdy-gurdy'; xdotool key Return
+page 400 669; xdotool type --delay 5 'hurdy-gurdy'; xdotool key Return
 until_ok has deck_status '{}' '"hurdy-gurdy"' || fail "a word of one's own did nothing"
-page 945 185; page 260 370; until_ok has deck_status '{}' '[Verse 1]\n' || fail "SIMPLE SONG put in no parts"
-page 1088 185; page 100 428; until_ok has deck_status '{}' '[Intro: whispered]' || fail "WHISPERED didn't go with the intro"
+page 945 200; page 260 381; until_ok has deck_status '{}' '[Verse 1]\n' || fail "SIMPLE SONG put in no parts"
+page 1088 200; page 100 437; until_ok has deck_status '{}' '[Intro: whispered]' || fail "WHISPERED didn't go with the intro"
 sleep .3; shot 8-directions
-page 1147 758; until_ok has deck_status '{}' '"script": ""' || fail "START BLANK cleared nothing"
-page 866 95; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
+page 1147 759; until_ok has deck_status '{}' '"script": ""' || fail "START BLANK cleared nothing"
+go cut; until_ok has deck_status '{}' '"page": "cut"' || fail "CUT + REMIX did nothing"
 until_ok has deck_status '{}' 'Double-click a sound' || fail "an empty cutting page doesn't say how to begin"
 # A place this project doesn't have yet is still gone to, and the desk says in large letters why it is empty.
-page 998 95; until_ok has deck_status '{}' '"page": "notes"' || fail "GET THE NOTES did nothing"
+go notes; until_ok has deck_status '{}' '"page": "notes"' || fail "GET THE NOTES did nothing"
 for k in "341 parts" "251 samples" "429 takes"; do
-  page ${k% *} 242; until_ok shows "/${k#* }" || fail "${k#* } did nothing: $(say deck_status | grep folder)"
+  page ${k% *} 256; until_ok shows "/${k#* }" || fail "${k#* } did nothing: $(say deck_status | grep folder)"
 done
 shot 11-nothing; until_ok has deck_console '{}' 'No takes in this project yet' || fail "it doesn't say why TAKES is empty"
-page 160 242
+page 160 256
 # Building a song: a pad dragged onto a line, moved, copied, made longer and taken back.
 drag() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) mousedown 1; sleep .1
   xdotool mousemove $(( 240 + ($1 + $3) * 9 / 20 )) $(( 135 + ($2 + $4) * 9 / 20 )); sleep .1
   xdotool mousemove $(( 240 + $3 * 9 / 10 )) $(( 135 + $4 * 9 / 10 )); sleep .1; xdotool mouseup 1; sleep .15; }
 song() { say deck_build | python3 -c 'import json,sys; s=json.load(sys.stdin); b=[(x["pad"],x["lane"],x["at"],x["beats"]) for x in s["blocks"]]; sys.exit(not eval(sys.argv[1]))' "$1"; }
-page 734 95; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
+go build; until_ok has deck_status '{}' '"page": "build"' || fail "BUILD A SONG did nothing"
 until_ok song 'not s["getting_ready"] and len(s["pads"]) == 8' || fail "the pads never got their sounds: $(say deck_build)"
 sleep .3; shot 5-pads
-drag 102 232 330 585; until_ok song 'b == [(0, "DRUMS", 8, 16)]' || fail "a pad dragged onto a line: $(say deck_build)"
-drag 420 585 420 689; until_ok song 'b == [(0, "LEAD", 8, 16)]' || fail "a block dragged to another line: $(say deck_build)"
+drag 102 246 330 590; until_ok song 'b == [(0, "DRUMS", 8, 16)]' || fail "a pad dragged onto a line: $(say deck_build)"
+drag 420 590 420 692; until_ok song 'b == [(0, "LEAD", 8, 16)]' || fail "a block dragged to another line: $(say deck_build)"
 xdotool key ctrl+d; until_ok song 'len(b) == 2 and b[1] == (0, "LEAD", 24, 16)' || fail "CTRL+D: $(say deck_build)"
-drag 1029 689 1390 689; until_ok song 'b[1] == (0, "LEAD", 24, 32)' || fail "a block's edge dragged to the right: $(say deck_build)"
+drag 1029 692 1390 692; until_ok song 'b[1] == (0, "LEAD", 24, 32)' || fail "a block's edge dragged to the right: $(say deck_build)"
 xdotool key Delete; until_ok song 'len(b) == 1' || fail "DELETE: $(say deck_build)"
 xdotool key ctrl+z; until_ok song 'len(b) == 2' || fail "CTRL+Z: $(say deck_build)"
-page 1559 215; until_ok song 's["music"] == "ROCK" and s["bpm"] == 120' || fail "KIND OF MUSIC: $(say deck_build)"
-page 1559 252; until_ok song 's["mood"] == "HOPEFUL"' || fail "MOOD: $(say deck_build)"
-page 1360 252; until_ok song 's["mood"] == "" and s["bpm"] == 120' || fail "MOOD back: $(say deck_build)"
-page 1559 289; until_ok song 's["style"] == "ROCK"' || fail "PLAYED LIKE: $(say deck_build)"
-page 1360 289; until_ok song 's["style"] == ""' || fail "PLAYED LIKE back: $(say deck_build)"
-page 1559 326; until_ok song 's["effects"] == "DRY"' || fail "EFFECTS: $(say deck_build)"
-page 1360 326; until_ok song 's["effects"] == ""' || fail "EFFECTS back: $(say deck_build)"
-page 1559 363; until_ok song 's["weird"] == 1' || fail "HOW WEIRD: $(say deck_build)"
-page 1518 432; until_ok song 's["own_samples"] is True' || fail "MY SAMPLES: $(say deck_build)"
-page 1518 432; until_ok song 's["private_sounds"] is True and s["own_samples"] is False' || fail "ALL SOUNDS: $(say deck_build)"
-page 1518 432; until_ok song 's["private_sounds"] is False' || fail "FREE SOUNDS: $(say deck_build)"
-page 355 515; until_ok song 's["beats"] >= 112 and len(b) > 8' || fail "SURPRISE ME: $(say deck_build)"
+page 1559 230; until_ok song 's["music"] == "ROCK" and s["bpm"] == 120' || fail "KIND OF MUSIC: $(say deck_build)"
+page 1559 266; until_ok song 's["mood"] == "HOPEFUL"' || fail "MOOD: $(say deck_build)"
+page 1360 266; until_ok song 's["mood"] == "" and s["bpm"] == 120' || fail "MOOD back: $(say deck_build)"
+page 1559 302; until_ok song 's["style"] == "ROCK"' || fail "PLAYED LIKE: $(say deck_build)"
+page 1360 302; until_ok song 's["style"] == ""' || fail "PLAYED LIKE back: $(say deck_build)"
+page 1559 338; until_ok song 's["effects"] == "DRY"' || fail "EFFECTS: $(say deck_build)"
+page 1360 338; until_ok song 's["effects"] == ""' || fail "EFFECTS back: $(say deck_build)"
+page 1559 374; until_ok song 's["weird"] == 1' || fail "HOW WEIRD: $(say deck_build)"
+page 1518 441; until_ok song 's["own_samples"] is True' || fail "MY SAMPLES: $(say deck_build)"
+page 1518 441; until_ok song 's["private_sounds"] is True and s["own_samples"] is False' || fail "ALL SOUNDS: $(say deck_build)"
+page 1518 441; until_ok song 's["private_sounds"] is False' || fail "FREE SOUNDS: $(say deck_build)"
+page 355 522; until_ok song 's["beats"] >= 112 and len(b) > 8' || fail "SURPRISE ME: $(say deck_build)"
 sleep .3; shot 6-song
 xdotool key ctrl+s; until_ok ffprobe -v error "$work/My Song/my mix.mp3" || fail "saving the song: $(say deck_console | tail -4)"
 long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song/my mix.mp3"); rm "$work/My Song/my mix.mp3"
 python3 -c "import sys; sys.exit(not 45 < $long < 130)" || fail "the saved song is $long s long"
 # Taking apart: a pattern of a song from before, one square pressed, saved beside the first one.
-page 1130 95; until_ok has deck_status '{}' '"page": "apart"' || fail "TAKE APART did nothing"
-page 200 243; until_ok has deck_status '{}' 'PLAY it' || fail "a song on the shelf didn't open: $(say deck_status | grep next)"
-page 1052 494; page 1139 623
+go apart; until_ok has deck_status '{}' '"page": "apart"' || fail "TAKE APART did nothing"
+page 200 257; until_ok has deck_status '{}' 'PLAY it' || fail "a song on the shelf didn't open: $(say deck_status | grep next)"
+page 1052 502; page 1139 627
 until_ok grep -q 'kick .*|X\.x\.X' "$apart/BEAT 1 MINE 1.txt" || fail "the changed pattern: $(cat "$apart"/*.txt; say deck_console | tail -4)"
 [ -s "$apart/BEAT 1 MINE 1.gp5" ] && [ -s "$apart/BEAT 1 MINE 1.mid" ] || fail "no tab or MIDI of the pattern"
 ! grep -q 'x' "$apart/BEAT 1.txt" || fail "the first pattern was changed"
 sleep .3; shot 9-apart
 rigs() { say deck_status | python3 -c 'import json,sys; s=json.load(sys.stdin)["players"]; sys.exit(not eval(sys.argv[1]))' "$1"; }
 # Pedals: one for the bass from the shelf, its first dial turned up, off and on, and the player sent back.
-page 1262 95; until_ok has deck_status '{}' '"page": "pedals"' || fail "PEDALS did nothing"
-page 425 217; page 1254 663; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 6 4 > THE FRIDGE 6 4"' || fail "a pedal from the shelf: $(say deck_status)"
-drag 662 463 662 430; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4 > THE FRIDGE 6 4"' || fail "a dial: $(say deck_status)"
+go pedals; until_ok has deck_status '{}' '"page": "pedals"' || fail "PEDALS did nothing"
+page 425 233; page 1254 663; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 6 4 > THE FRIDGE 6 4"' || fail "a pedal from the shelf: $(say deck_status)"
+drag 662 471 662 438; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4 > THE FRIDGE 6 4"' || fail "a dial: $(say deck_status)"
 page 715 577; until_ok rigs 's["BASS"]["pedals"] == "(VERMIN 8 4) > THE FRIDGE 6 4"' || fail "its switch: $(say deck_status)"
 xdotool key ctrl+z; until_ok rigs 's["BASS"]["pedals"] == "VERMIN 8 4 > THE FRIDGE 6 4"' || fail "CTRL+Z on PEDALS: $(say deck_status)"
-drag 1402 264 1354 240; until_ok rigs 's["BASS"]["back"] > 6 and s["BASS"]["side"] < -1' || fail "the stage: $(say deck_status)"
+drag 1402 280 1354 256; until_ok rigs 's["BASS"]["back"] > 6 and s["BASS"]["side"] < -1' || fail "the stage: $(say deck_status)"
 sleep .3; shot 10-pedals
-page 1526 95; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
+# The players: a new version is heard, sent back with a reason, and the next one approved. Then it stays.
+approved() { say deck_status | python3 -c 'import json,sys; s=json.load(sys.stdin)["approvals"]; sys.exit(not eval(sys.argv[1]))' "$1"; }
+mkdir "$work/horn"; ffmpeg -loglevel error -f lavfi -i 'sine=440:duration=2' "$work/horn/1 slow tune.wav"
+"$deck" player trumpet "$work/horn" --what 'breath' >/dev/null || fail "no version can be handed in"
+go players; until_ok has deck_status '{}' 'Press VERSION 1 and listen' || fail "PLAYERS doesn't say there is something new"
+page 1242 296; page 1242 748; until_ok approved 's[0]["state"] == "again" and s[0]["said"][0]["why"] == ["TOO STIFF"]' || fail "NOT YET: $(say deck_status)"
+"$deck" player trumpet "$work/horn" --what 'softer' >/dev/null; until_ok has deck_status '{}' 'Press VERSION 2 and listen' || fail "the next version didn't show up by itself"
+sleep .3; shot 12-players
+page 1468 748; until_ok approved 's[0]["state"] == "approved" and s[1]["state"] == "waiting"' || fail "APPROVED: $(say deck_status)"
+! "$deck" player trumpet "$work/horn" >/dev/null 2>&1 || fail "somebody who is approved was changed"
+go whole; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 
 click 207 1045; xdotool type --delay 5 'Hold the line'; click 328 1208 # then the CHORUS key
 until_ok has deck_status '{}' 'Hold the line\n\n[Chorus]' || fail "typing didn't reach the script"

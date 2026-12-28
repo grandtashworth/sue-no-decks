@@ -64,6 +64,9 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize
     app.guide(crate::guide::Guide::Step(step));
     if let Some(p) = crate::pages::PAGES.get(page) {
         app.turn(p.0);
+        if demo {
+            app.casting.demo();
+        }
     }
     let fonts = Fonts::new();
     let start = std::time::Instant::now();

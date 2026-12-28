@@ -4,6 +4,7 @@ pub mod audio;
 pub mod band;
 pub mod beat;
 pub mod board;
+pub mod cast;
 pub mod console;
 pub mod files;
 pub mod fx;

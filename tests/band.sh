@@ -14,6 +14,11 @@ export DISPLAY=${SCREEN:-:98} PULSE_SINK=$sink XDG_CONFIG_HOME=$work/config XDG_
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 "${XVFB:-Xvfb}" ${SCREEN:-:98} -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 & screen=$!
 page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; }
+# A page is two keys away: its stage of the work, then the page.
+go() { case $1 in
+  songs) page 309 92; page 123 125;; guide) page 309 92; page 353 125;; make) page 309 92; page 583 125;; build) page 309 92; page 813 125;;
+  apart) page 636 92; page 123 125;; notes) page 636 92; page 353 125;; players) page 963 92; page 123 125;; pedals) page 963 92; page 353 125;;
+  cut) page 1290 92; page 143 125;; change) page 1290 92; page 412 125;; voice) page 1290 92; page 681 125;; whole) page 1523 92;; esac; }
 say() {
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'
@@ -31,10 +36,10 @@ parec --raw --format=float32le --rate=48000 --channels=1 --latency-msec=20 --dev
 now() { stat -c %s "$work/heard.raw"; } # how far the recording is, at this moment
 sleep .3
 say deck_build '{"action":"surprise"}' >/dev/null
-page 1262 95; sleep 1; page 425 217; page 260 285; sleep 1   # BASS, then EVERYBODY
-page 1254 663; sleep 1.5; page 865 217; sleep 1              # VERMIN for the bass, then LEAD
-page 215 760; sleep 1.5; page 200 217; sleep 1               # DELAY REPAY for the lead, then DRUMS
-end=$(now); page 490 285; sleep 1.5; page 260 285; sleep 2   # only the drums, then everybody again
+go pedals; sleep 1; page 425 233; page 260 301; sleep 1   # BASS, then EVERYBODY
+page 1254 663; sleep 1.5; page 865 233; sleep 1              # VERMIN for the bass, then LEAD
+page 215 760; sleep 1.5; page 200 233; sleep 1               # DELAY REPAY for the lead, then DRUMS
+end=$(now); page 490 301; sleep 1.5; page 260 301; sleep 2   # only the drums, then everybody again
 back=$(now); sleep 1
 rigs=$(say deck_status | python3 -c 'import json,sys; print(sorted(k for k, v in json.load(sys.stdin)["players"].items() if v["pedals"]))')
 [ "$rigs" = "['BASS', 'LEAD']" ] || { echo "FAIL: pedals on $rigs"; exit 1; }

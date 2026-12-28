@@ -23,7 +23,7 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), touch.rs (how notes are glued together, by instrument and by style), fx.rs (effects, the stage that puts a player near or far, and measuring a sound to match it), pedals.rs (boxes to stack, and finding the stack that sounds like a song), gear.rs (the insides of boxes that turn, split, bend and shine), live.rs (a board that can be changed while a sound goes through it), hear.rs (hears in a song's own track which notes are struck and how long they are held), replay.rs (plays a whole song again from a song sheet), rewrite.rs (a song as a script, and a changed script as a song), listen.rs (reads a line out of its track, and how sure a note is), pattern.rs (beats, fills and riffs: found, written as text, played), jury.rs (which instruments go together: judges that measure, complain and vote), mine.rs (the shelves of songs taken apart), music.rs (the person's own collection), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
+crates/core   cast.rs (the players: versions, and what the person said about each), recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), touch.rs (how notes are glued together, by instrument and by style), fx.rs (effects, the stage that puts a player near or far, and measuring a sound to match it), pedals.rs (boxes to stack, and finding the stack that sounds like a song), gear.rs (the insides of boxes that turn, split, bend and shine), live.rs (a board that can be changed while a sound goes through it), hear.rs (hears in a song's own track which notes are struck and how long they are held), replay.rs (plays a whole song again from a song sheet), rewrite.rs (a song as a script, and a changed script as a song), listen.rs (reads a line out of its track, and how sure a note is), pattern.rs (beats, fills and riffs: found, written as text, played), jury.rs (which instruments go together: judges that measure, complain and vote), mine.rs (the shelves of songs taken apart), music.rs (the person's own collection), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
 crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML; script.rs (every note as text), proof.rs (the rules of music). No audio, no window
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
@@ -32,6 +32,7 @@ crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs,
               guide.rs (STEP BY STEP), guide_desk.rs (what that looks like),
               apart.rs (taking a song apart), apart_desk.rs (what that looks like), pace.rs (the speed of decks and patterns),
               bench.rs (building a song from pads), bench_desk.rs (what that looks like),
+              casting.rs (the page where players are approved), casting_desk.rs (what that looks like),
               stomp.rs (the page for pedals), stomp_desk.rs (what that looks like),
               paint.rs, editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
 sounds/       the packs, sorted. Only its README, sources and credits are in git (tools/sounds.py fills it)
@@ -60,6 +61,8 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **A drive, an amplifier or a loudspeaker is set beside a real one**, never by taste: the numbers in `pedals.rs` come from the same guitar through both. `cargo run --release -p decks-core --example board -- LIST` sends files through a board, to compare again after a change. Say which ones have no real one beside them.
 - **Every box is one machine for both.** `pedals::unit` and `fx::unit` keep their own memory, so a whole file and a sound that is playing go through the same code. Never work something out from the whole sound inside one.
 - **What a person steps on is heard at once.** `sound::pump` works a little ahead of the sound card, whose own thread never waits. After a change there run `tests/live.sh`, also with every processor busy.
+- **One player at a time.** Work on an instrument goes to the page PLAYERS as a new version, never to a folder the person has to look for. An approved one isn't changed. Notes are judged apart from playing: test tunes are ones everybody knows.
+- **No machine stands in for a person.** `replay::machines` says when a synthesizer may play. Otherwise a missing instrument stays silent and is named.
 - **A judge measures one thing and says why.** Before believing a judge in `jury.rs`, check it another way on real recordings: TUNER once called every real string sharp.
 - **A replay is held against the song's own tracks**, never against taste: `replay.rs` fits squeeze, room, tone, width and level to them. A sheet that names its own `effects` is left alone.
 - **The rules of music don't know if a score is right.** A true score and a wrong one get the same mark. Only `rewrite::check` with the recording tells them apart, and `mend` harms notes that were right, so it never runs by itself.
@@ -68,7 +71,7 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Only sounds with a known licence play unless a person says otherwise** (`Song::mine`), and Claude doesn't turn that on by itself.
 - **Songs by others stay apart** (`sounds/others`): never in a new song by themselves, and every use says whose they are.
 - **Nobody's sound packs go in this repository**, and nothing offers to share them.
-- **Nothing lost.** Every page is one key away and every control is on the whole desk, except the pads and blocks of BUILD A SONG. No menus, no folding.
+- **Nothing lost.** Every page is two keys away (its stage, then the page) and every control is on the whole desk, except the pads and blocks of BUILD A SONG. No menus, no folding.
 - A page's call to Suno is built by `App::recipe` and shown by `App::told`. Arming always takes the page's own recipe, and turning the page disarms.
 - **Building a song never waits.** The pads' sounds are made on a thread, and an edit while it plays goes on from the same place. Sounds have their own colours, never red, amber or the desk's green.
 - **A person's files are never changed.** Edits, samples and parts are new files; `files::free` finds a name.

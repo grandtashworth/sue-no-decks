@@ -15,6 +15,11 @@ export DISPLAY=${SCREEN:-:98} PULSE_SINK=$sink XDG_CONFIG_HOME=$work/config XDG_
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 "${XVFB:-Xvfb}" ${SCREEN:-:98} -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 & screen=$!
 page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; }
+# A page is two keys away: its stage of the work, then the page.
+go() { case $1 in
+  songs) page 309 92; page 123 125;; guide) page 309 92; page 353 125;; make) page 309 92; page 583 125;; build) page 309 92; page 813 125;;
+  apart) page 636 92; page 123 125;; notes) page 636 92; page 353 125;; players) page 963 92; page 123 125;; pedals) page 963 92; page 353 125;;
+  cut) page 1290 92; page 143 125;; change) page 1290 92; page 412 125;; voice) page 1290 92; page 681 125;; whole) page 1523 92;; esac; }
 say() {
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'
@@ -33,11 +38,11 @@ now() { stat -c %s "$work/heard.raw"; } # how far the recording is, at this mome
 sleep .3
 # It plays on CUT + REMIX first, and must go on without a gap when the page is turned.
 say deck_audio '{"deck":"a","action":"play"}' >/dev/null; sleep 1
-page 1262 95; sleep 1
+go pedals; sleep 1
 a=$(now); page 1254 663; sleep 1.5        # VERMIN on
 b=$(now); page 715 577; sleep 1.5        # its switch: off
 c=$(now); page 715 577; sleep 1.5        # on again
-d=$(now); page 866 95; sleep 1.5         # back to CUT + REMIX: bare again, and still playing
+d=$(now); go cut; sleep 1.5         # back to CUT + REMIX: bare again, and still playing
 kill $ear; ear=
 [ -z "$keep" ] || { mkdir -p "$keep"; cp "$work/heard.raw" "$keep/live.raw"; echo "$a $b $c $d" > "$keep/live.txt"; }
 python3 - "$work/heard.raw" $a $b $c $d <<'P'

@@ -27,18 +27,21 @@ Unofficial. Not made by, or connected with, Suno. It talks to Suno only through 
 
 Suno has dozens of tools, and knowing which one you need is the hard part. So the desk doesn't open on tools. It asks what you came to do:
 
-| Page | What you do there | Cost |
-|---|---|---|
-| **STEP BY STEP** | new here? One easy question at a time, and at the end you have a song | free until you make it |
-| **BUILD A SONG** | play sounds on pads, chop up your own songs, and put the pieces together on the beat | free |
-| **MAKE A SONG** | say what it should sound like, let Suno write the words or write your own, make it, listen | about 10 credits |
-| **MY SONGS** | look through and play your whole Suno library, and take a song to another page | free |
-| **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
-| **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
-| **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
-| **PEDALS** | see who goes through what, step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
-| **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
-| **MY VOICE** | record, clean it up, make a Suno voice | free to record |
+| Stage | Page | What you do there | Cost |
+|---|---|---|---|
+| 1 GET A SONG | **MY SONGS** | look through and play your whole Suno library, and take a song to another page | free |
+|  | **STEP BY STEP** | new here? One easy question at a time, and at the end you have a song | free until you make it |
+|  | **MAKE A SONG** | say what it should sound like, let Suno write the words or write your own, make it, listen | about 10 credits |
+|  | **BUILD A SONG** | play sounds on pads, chop up your own songs, and put the pieces together on the beat | free |
+| 2 GET ITS NOTES | **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
+|  | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
+| 3 THE PLAYERS | **PLAYERS** | one instrument at a time: hear each version beside a real one, say what is wrong, and approve it when it is right | free |
+|  | **PEDALS** | see who goes through what, step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
+| 4 FINISH IT | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
+|  | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
+|  | **MY VOICE** | record, clean it up, make a Suno voice | free to record |
+
+The four stages are along the top, in the order of the work. A key on the right goes on to the next one.
 
 Each page is numbered in the order you work. The **NEXT** line along the top always says what to do now, and the step it means is marked. Before anything is sent, the page lists in plain words what Suno will be told and what it costs.
 
@@ -139,6 +142,12 @@ PLAYED LIKE changes how the notes are played and leaves the notes alone: how the
 SWAP EVERY INSTRUMENT doesn't only look for the nearest sound. Six judges measure whether the players suit each other: in tune, quick enough, out of each other's way, overtones that agree, a lead that stands out, and still what was asked for. They argue and vote, and `who plays what.txt` has every word of it, with what they left for your ears. They measure; they have no taste.
 
 EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS THE MUSIC, every instrument gets what it usually has in that kind of music. DRY is the bare recording, and there are sets such as GARAGE, DUB, BIG HALL and OLD TAPE. In a command or a song sheet you can also write your own, each from 0 to 5: `"WAH 3, AMP 4, ECHO 2"`. There are SQUEEZE, WAH, DIRT, AMP, PHASER, FLANGER, CHORUS, TREMOLO, CRUSH, TAPE, RADIO, WIDE, ECHO, ROOM and HALL.
+
+### Approving the players
+
+![The players, one at a time](docs/players.png)
+
+An instrument is only convincing if somebody seems to play it. That can't be measured, so you decide. PLAYERS takes one instrument at a time. Every version plays the same tunes, and pressing another while it plays goes on at the same place, also from and to a real one. Press what is wrong or type it, then NOT YET: the next version appears here. APPROVED means it stays: nobody changes that player after that, unless you open it again. Everything you said is kept in `~/.local/share/sue-no-decks/players`.
 
 ### Pedals, and where everybody stands
 
@@ -258,4 +267,4 @@ Rust, no browser inside, and no graphics card: every pixel is made on the proces
 
 ## Licence
 
-GPL-3.0-only. The loudspeakers on PEDALS are worked out from the recordings of [Guitar-TECHS](https://zenodo.org/records/14963133) (CC BY 4.0: real amplifiers, played and recorded by its authors; changed here into what a loudspeaker does by itself). The distortions, the amplifiers and the two ends of the large loudspeaker were measured against [EGFxSet](https://zenodo.org/records/7044411) (CC BY 4.0) and captures of real amplifiers from [NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0), of which nothing is included. Some kinds of boxes were suggested by what [Guitarix](https://guitarix.org) offers; none of its code is here. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and B612 Mono are under the SIL Open Font License, in `assets/fonts`.
+GPL-3.0-only. The loudspeakers on PEDALS are worked out from the recordings of [Guitar-TECHS](https://zenodo.org/records/14963133) (CC BY 4.0: real amplifiers, played and recorded by its authors; changed here into what a loudspeaker does by itself). The distortions, the amplifiers and the two ends of the large loudspeaker were measured against [EGFxSet](https://zenodo.org/records/7044411) (CC BY 4.0) and captures of real amplifiers from [NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0), of which nothing is included. The trumpet on PLAYERS learned its tone from [TinySOL](https://zenodo.org/records/3685367) (CC BY 4.0) and its phrasing from the solos in [Medley-solos-DB](https://zenodo.org/records/3464194) (CC BY 4.0). Some kinds of boxes were suggested by what [Guitarix](https://guitarix.org) offers; none of its code is here. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono and B612 Mono are under the SIL Open Font License, in `assets/fonts`.

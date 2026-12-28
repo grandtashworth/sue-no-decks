@@ -5,7 +5,7 @@ use crate::app::{Act, App, Field, KNOBS, Op, PLACES, Wire};
 use crate::editor::{Editor, wrap};
 use crate::explain::{Note, explain, hear};
 use crate::guide::{DIRECTIONS, Guide};
-use crate::pages::{CARDS, CHANGES, Change, PAGES, Page, SING, Sing};
+use crate::pages::{CARDS, CHANGES, Change, PAGES, Page, SING, STAGES, Sing, stage};
 use crate::paint::{Face, Fonts, Painter, Rect, Rgb, blend, ink};
 use decks_core::audio::RATE;
 use decks_core::files::Kind;
@@ -192,6 +192,9 @@ pub struct Desk {
     pub rows: RefCell<[Option<(crate::bench_desk::Row, Pixmap)>; decks_core::song::LANES.len()]>,
 }
 
+/// Where a page begins, under the keys and what to do next.
+const TOP: f32 = 180.0;
+
 impl Desk {
     pub fn new(w: u32, h: u32, page: Page) -> Desk {
         let (wide, high) = if page == Page::Whole { (WIDE, HIGH) } else { (PAGE_WIDE, PAGE_HIGH) };
@@ -263,15 +266,24 @@ impl Desk {
             return out;
         }
         self.head(app, &mut out);
-        let bar = Rect::new(8.0, 74.0, self.w - 16.0, 42.0);
-        for (i, (p, name)) in PAGES.into_iter().enumerate() {
-            let tone = if p == Page::Whole { Tone::Amber } else { Tone::Green };
-            out.push(key(bar.cell(i, PAGES.len(), 1).inset(2.0), Act::Page(p), name, app.page == p, tone, false));
+        let whole_ = app.page == Page::Whole;
+        let mut bar = Rect::new(8.0, 74.0, self.w - 16.0, if whole_ { 42.0 } else { 36.0 });
+        let now = stage(app.page);
+        let ends = 138.0f32.min(bar.w * 0.11);
+        let (first, last) = (bar.left(ends), bar.right(ends));
+        for (i, (name, ..)) in STAGES.iter().enumerate() {
+            let at = match i {
+                0 => first,
+                5 => last,
+                _ => bar.cell(i - 1, STAGES.len() - 2, 1),
+            };
+            out.push(key(at.inset(2.0), Act::Step(i), name, i == now, if i == 5 { Tone::Amber } else { Tone::Green }, false));
         }
-        let note = if app.page == Page::Whole {
+        let note = if whole_ {
             Rect::new(8.0, 119.0, self.w - 16.0, 32.0)
         } else {
-            let at = Rect::new(8.0, 119.0, self.w - 16.0, 40.0);
+            self.pages_of(app, now, Rect::new(8.0, 110.0, self.w - 16.0, 31.0), &mut out);
+            let at = Rect::new(8.0, 142.0, self.w - 16.0, 36.0);
             out.push(Widget { at, act: Act::Nothing, look: next(app) });
             Rect::new(8.0, self.h - 40.0, self.w - 16.0, 32.0)
         };
@@ -295,9 +307,36 @@ impl Desk {
         out
     }
 
+    /// The pages of a stage, and on the right the way on.
+    fn pages_of(&self, app: &App, now: usize, mut r: Rect, out: &mut Vec<Widget>) {
+        let words = |at, text: &str| Widget {
+            at,
+            act: Act::Nothing,
+            look: Look::Words { text: text.into(), face: Face::Mono, size: 13.5, color: ink::DIM, middle: false },
+        };
+        if (1..=3).contains(&now) {
+            let to = STAGES[now + 1].0;
+            out.push(key(r.right(230.0f32.min(r.w * 0.2)).inset(2.0), Act::Step(now + 1), &format!("ON TO {to} >"), false, Tone::Green, false));
+        }
+        let pages = STAGES[now].1;
+        if pages.len() > 1 {
+            let mut keys = r.left(r.w * 0.17 * pages.len() as f32);
+            keys.w = keys.w.min(self.w);
+            for (i, p) in pages.iter().enumerate() {
+                let name = PAGES.iter().find(|x| x.0 == *p).map_or("", |x| x.1);
+                out.push(key(keys.cell(i, pages.len(), 1).inset(2.0), Act::Page(*p), name, app.page == *p, Tone::Green, false));
+            }
+            r.left(12.0);
+        }
+        r.top(8.0);
+        if r.w > 420.0 {
+            out.push(words(r, STAGES[now].2));
+        }
+    }
+
     /// The plates of a page with one job on it. Their numbers are the order to work in.
     fn page_plates(&self) -> Vec<Plate> {
-        let mut all = Rect::new(8.0, 164.0, self.w - 16.0, self.h - 164.0 - 44.0);
+        let mut all = Rect::new(8.0, TOP, self.w - 16.0, self.h - TOP - 44.0);
         // What the desk and Suno say has a place on every page.
         let console = (all.bottom(66.0), "");
         let (w, h) = (all.w, all.h);
@@ -347,6 +386,11 @@ impl Desk {
                     (song, "THE WHOLE SONG"),
                 ]
             }
+            Page::Players => {
+                let who = all.left(w * 0.27);
+                let hear = all.left(w * 0.43);
+                vec![(who, "1  WHO ARE WE WORKING ON?"), (hear, "2  LISTEN"), (all, "3  WHAT DO YOU THINK?")]
+            }
             Page::Pedals => {
                 let mut what = all.top((h * 0.24).max(152.0));
                 let low = all.bottom((h * 0.28).max(176.0));
@@ -390,14 +434,19 @@ impl Desk {
         }
         match self.page {
             Page::Start => {
-                let mut all = Rect::new(8.0, 168.0, self.w - 16.0, self.h - 168.0 - 116.0);
-                all.top(4.0);
-                let first = all.top(126.0);
-                for (i, (p, text, tag)) in CARDS.into_iter().enumerate() {
-                    let title = PAGES.iter().find(|x| x.0 == p).map_or("", |x| x.1);
-                    let look = Look::Card { title: title.into(), text: text.into(), tag: tag.into(), lit: i == 0, dead: false };
-                    let at = if i == 0 { first } else { all.cell(i - 1, 5, 2) };
-                    out.push(Widget { at: at.inset(8.0), act: Act::Page(p), look });
+                let all = Rect::new(8.0, TOP, self.w - 16.0, self.h - TOP - 116.0);
+                // A column for each stage, in the order of the work.
+                for (n, s) in STAGES[1..5].iter().enumerate() {
+                    let mut column = all.cell(n, 4, 1);
+                    let head = column.top(34.0).inset(6.0);
+                    let look = Look::Words { text: s.0.into(), face: Face::Bold, size: 19.0, color: ink::AMBER, middle: true };
+                    out.push(Widget { at: head, act: Act::Nothing, look });
+                    for (i, p) in s.1.iter().enumerate() {
+                        let Some((_, text, tag)) = CARDS.iter().find(|c| c.0 == *p) else { continue };
+                        let title = PAGES.iter().find(|x| x.0 == *p).map_or("", |x| x.1);
+                        let look = Look::Card { title: title.into(), text: (*text).into(), tag: (*tag).into(), lit: false, dead: false };
+                        out.push(Widget { at: column.cell(i, 1, 4).inset(6.0), act: Act::Page(*p), look });
+                    }
                 }
             }
             Page::Make => {
@@ -423,7 +472,7 @@ impl Desk {
                 self.songs(app, fonts, at(3), 0.0, out);
             }
             Page::Guide => {
-                self.guide_steps(app, Rect::new(8.0, 164.0, self.w - 16.0, 42.0), out);
+                self.guide_steps(app, Rect::new(8.0, TOP, self.w - 16.0, 42.0), out);
                 self.guide_question(app, fonts, at(0), out);
                 self.guide_song(app, at(1), out);
             }
@@ -528,6 +577,7 @@ impl Desk {
                 Self::deck(app, 0, at(1), &a, 5, out);
                 Self::score(app, at(2), out);
             }
+            Page::Players => self.players(app, fonts, [at(0), at(1), at(2)], out),
             Page::Apart => self.apart(app, fonts, [at(0), at(1), at(2), at(3), at(4)], out),
             Page::Pedals => self.pedals(app, [at(0), at(1), at(2), at(3)], out),
             Page::Voice => {
@@ -1555,7 +1605,7 @@ fn size_of(f: Field) -> f32 {
         Field::Wish => 16.0,
         Field::Part => 17.0,
         Field::Own => 14.0,
-        Field::Search | Field::Music => 14.0,
+        Field::Search | Field::Music | Field::Say => 14.0,
         Field::Patch => 13.0,
     }
 }
@@ -1640,7 +1690,9 @@ fn card_text(fonts: &Fonts, r: Rect, title: &str, text: &str, tag: &str) -> (f32
         return (16.0, 24.0, 13.5);
     }
     let (pad, mut head, mut body) = (28.0, 46.0, 19.0);
-    while head > 20.0 && fonts.width(Face::Tube, head, 1.0, title) > r.w - pad * 2.0 {
+    // On a low card the price is beside the title.
+    let price = if tag.is_empty() || r.h >= 160.0 { 0.0 } else { fonts.width(Face::Bold, 15.0, 0.3, tag) + 16.0 };
+    while head > 20.0 && fonts.width(Face::Tube, head, 1.0, title) > r.w - pad * 2.0 - price {
         head -= 1.0;
     }
     let room = r.h - if tag.is_empty() || r.h < 160.0 { 82.0 } else { 114.0 };
@@ -1796,6 +1848,7 @@ mod tests {
                 app.apart = Default::default();
                 if i > 0 {
                     app.apart.demo();
+                    app.casting.demo();
                 }
                 app.sing = SING[i % 3].0;
                 app.change = CHANGES[i].0;

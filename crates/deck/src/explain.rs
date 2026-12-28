@@ -4,7 +4,7 @@
 use crate::app::{Act, App, Field, KNOBS, Op, PLACES};
 use crate::bench::Make;
 use crate::guide::Guide;
-use crate::pages::{CARDS, CHANGES, Page};
+use crate::pages::{CARDS, CHANGES, Page, STAGES};
 use decks_core::files::Kind;
 use decks_core::price::{self, Kind as Cost};
 use decks_core::words::{QUESTIONS, SHAPES};
@@ -49,6 +49,8 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Page::Whole => "The decks and all of Suno's own tools at once. Pads and blocks are on BUILD A SONG.",
             p => CARDS.iter().find(|c| c.0 == p)?.1,
         }),
+        Act::Step(i) => here(STAGES[i].2),
+        Act::Cast(a) => here(crate::casting::about(app, a)),
         Act::Take(Page::Change) => here("Takes this song to the page where you say what should be different."),
         Act::Take(Page::Cut) => here("Puts this song on deck A, ready for cutting."),
         Act::Cue(_) => here("Puts this direction in the words, on a line of its own. It isn't sung: it says how the next lines should sound."),
@@ -163,6 +165,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Field::Wish => "What should be different, in your own words. For example: slower, with a cello, and let a woman sing it.",
             Field::Part => "The words of this one part. They go in the words box with the rest.",
             Field::Own => "Any word you like. Press ENTER to use it. Suno has no fixed list.",
+            Field::Say => "What is wrong with this player, in your own words. It is kept with the version.",
             Field::Music => "Finds songs in your own collection: artist, title, album, year or kind of music.",
             Field::Search => "Finds songs in the list by title, style or model as you type.",
             Field::Patch => {

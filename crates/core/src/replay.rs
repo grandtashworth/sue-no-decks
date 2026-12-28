@@ -226,10 +226,64 @@ fn key(path: &str) -> Option<i32> {
     path.rsplit('/').next()?.get(..3)?.parse().ok()
 }
 
+/// Packs that came out of a synthesizer or a drum machine, whatever they are called after.
+fn electronic(path: &str) -> bool {
+    const MADE: [&str; 31] = [
+        "synth",
+        "sfxr",
+        "lately",
+        "cosmonaut",
+        "cowsynth",
+        "calliope",
+        "crystal",
+        "fifths",
+        "goblins",
+        "new age",
+        "pad bowed",
+        "pad choir",
+        "sci-fi",
+        "soundtrack",
+        "square",
+        "string cyborgs",
+        "sweep pad",
+        "fm piano",
+        "808",
+        "909",
+        "drum machines",
+        "hard electro",
+        "electric empire",
+        "volca",
+        "varibreaks",
+        "mailbox badger",
+        "kringel",
+        "tamtam",
+        "rumpf",
+        "zgas",
+        "audiophob",
+    ];
+    let low = path.to_lowercase();
+    let pack = low.split('/').nth(1).unwrap_or(&low);
+    MADE.iter().any(|m| pack.contains(m)) || low.contains("clavisynth")
+}
+
+/// Whether a machine may play this: the music is made by machines, or it is said of this one. Without
+/// either a real instrument is played by a recording of one, or by nobody: a synthesizer between
+/// people who play is heard at once.
+fn machines(p: &Player, music: &str) -> bool {
+    const SAID: [&str; 10] = ["synth", "electronic", "808", "909", "drum-machine", "sequenc", "moog", "computer", "robot", "machine"];
+    matches!(music, "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS" | "HIP HOP" | "INDUSTRIAL" | "DARKWAVE")
+        || p.kind == "synth"
+        || p.kind == "effects"
+        || said(p).iter().any(|w| w == "sub" || SAID.iter().any(|s| w.starts_with(s)))
+}
+
 /// What could play this, nearest first, and one from each pack. Instruments with notes are judged
 /// whole and named by their folder; a drum is all the recordings of one drum.
 fn ranked<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<(f32, &'a str)> {
-    let g: Vec<&Row> = rows.iter().filter(|r| r.kind == p.kind).collect();
+    let machines = machines(p, music);
+    // A pad is a synthesizer. Where there is none, people hold a long chord with bows.
+    let kind = if p.kind == "pads" && !machines { "strings" } else { &p.kind };
+    let g: Vec<&Row> = rows.iter().filter(|r| r.kind == kind && (machines || !electronic(&r.path))).collect();
     let tuned = TUNED.contains(&p.kind.as_str());
     // By place among the others: "bright" for a kick isn't "bright" for a cymbal.
     let mut place = vec![[0f32; 3]; g.len()];
@@ -270,10 +324,6 @@ fn ranked<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<(
             // A bass guitar isn't a double bass.
             let wood = ["contrabass", "double bass", "meatbass", "/ergo/", "arco"].iter().any(|w| low.contains(w));
             off += if p.kind == "bass" && wood && !heard(&["upright", "contrabass", "double", "bow", "standup"]) { 0.5 } else { 0.0 };
-            // Nor is a bass out of a synthesizer, except where machines play anyway.
-            let made = ["synth", "lately", "sfxr"].iter().any(|w| low.contains(w));
-            let machines = matches!(music, "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS" | "HIP HOP" | "INDUSTRIAL" | "POP" | "DARKWAVE" | "");
-            off += if p.kind == "bass" && made && !machines && !heard(&["synth", "sub", "808", "electronic"]) { 0.5 } else { 0.0 };
             // Nobody plugs a banjo into a big dirty amplifier, unless they say so.
             let quiet = ["acoustic", "ganjo", "ukulele", "spanish", "psaltery", "dan tranh", "emily", "cithara", "strumstick"]
                 .iter()
@@ -283,7 +333,6 @@ fn ranked<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<(
             // "A piano" is one with strings.
             let plugged = ["e-pianos", "rhodes", "fm piano", "/synth/"].iter().any(|w| low.contains(w));
             off += if heard(&["piano", "grand"]) && plugged && !heard(&["electric", "rhodes", "wurli", "synth"]) { 0.8 } else { 0.0 };
-            off += if p.kind == "strings" && low.contains("synth") && !heard(&["synth"]) { 0.5 } else { 0.0 };
             let plucked = ["/harp", " pizz"].iter().any(|w| low.contains(w));
             off += if p.kind == "strings" && plucked && !heard(&["harp", "pizz", "pluck"]) { 0.5 } else { 0.0 };
             // Recordings of short notes are for short notes, and those find them by themselves.
@@ -1233,7 +1282,11 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
         let mut one =
             Played { name: p.name.clone(), with: Err(""), others: near.iter().skip(1).take(2).map(|s| (*s).into()).collect(), notes: n.len() };
         let Some(&name) = near.first() else {
-            one.with = Err(if p.role == "voice" { "a voice: the song's own stays" } else { "no free sound of that kind yet" });
+            one.with = Err(if p.role == "voice" {
+                "a voice: the song's own stays"
+            } else {
+                "no recording of a real one yet, and a synthesizer would stand out"
+            });
             out.players.push(one);
             continue;
         };
@@ -1550,6 +1603,47 @@ mod tests {
         let level = |x: &[Frame], t: f32| fx::strong(&x[(t * RATE as f32) as usize..((t + 0.1) * RATE as f32) as usize]);
         assert!(level(&ours, 1.4) > 2.0 * level(&ours, 0.15), "{} {}", level(&ours, 0.15), level(&ours, 1.4));
         assert!(level(&ours, 1.4) / level(&ours, 1.1) < 1.2);
+    }
+
+    #[test]
+    fn no_machine_stands_in_for_somebody_who_plays() {
+        let row = |pack: &str, kind: &str, k: i32| Row { path: format!("free/{pack}/{kind}/notes/{k:03}.flac"), kind: kind.into(), feel: [0.5; 3] };
+        let mut rows = vec![];
+        for k in 40..60 {
+            for (pack, kind) in
+                [("Lately Bass", "bass"), ("Sneakybass", "bass"), ("Synth Brass 2", "wind"), ("Pad Choir", "pads"), ("Chamber Orchestra", "strings")]
+            {
+                rows.push(row(pack, kind, k));
+            }
+        }
+        let who = |kind: &str, describe: &str, music: &str| {
+            let p = Player { describe: describe.into(), ..cast_one(kind) };
+            ranked(&rows, &p, music, &[]).into_iter().map(|a| a.1.split('/').nth(1).unwrap().to_string()).collect::<Vec<_>>()
+        };
+        // Nobody said what kind of music it is: that is no reason for a synthesizer.
+        assert_eq!(who("bass", "subtle, played with fingers", ""), ["Sneakybass"]);
+        assert_eq!(who("pads", "something soft", "METAL"), ["Chamber Orchestra"]);
+        assert!(who("wind", "a trumpet", "ROCK").is_empty());
+        assert_eq!(who("bass", "", "TECHNO").len(), 2);
+        assert_eq!(who("pads", "a synth", "ROCK"), ["Pad Choir"]);
+    }
+
+    fn cast_one(kind: &str) -> Player {
+        Player {
+            name: kind.into(),
+            kind: kind.into(),
+            role: "lead".into(),
+            sound: Feel { bright: 3.0, rings: 3.0, rough: 2.0 },
+            describe: String::new(),
+            parts: vec![],
+            tracks: vec![],
+            loud: 3.0,
+            with: None,
+            effects: None,
+            depth: None,
+            side: 0.0,
+            turn: 0,
+        }
     }
 
     #[test]

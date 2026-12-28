@@ -5,6 +5,8 @@ mod apart_desk;
 mod app;
 mod bench;
 mod bench_desk;
+mod casting;
+mod casting_desk;
 mod desk;
 mod ear;
 mod editor;
@@ -69,11 +71,13 @@ Sue-No-Decks: a one-window audio desk for Suno
   sue-no-decks check SCRIPT.txt   hold the score against the rules of music
   sue-no-decks regenerate SCRIPT.txt FOLDER
                                 play the song as the script has it now
+  sue-no-decks player NAME FOLDER --what TEXT
+                                put a new version of a player on the page PLAYERS, to be judged there
   sue-no-decks install            put it in your applications menu
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo] [--page 0-11] [--step 0-10]
+             [--size WxH] [--demo] [--page 0-12] [--step 0-10]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
@@ -722,6 +726,12 @@ impl Shell {
                 }
                 return;
             }
+            if self.app.page == pages::Page::Players {
+                if let Key::Named(NamedKey::Space) = key {
+                    self.app.press(Act::Cast(casting::Cast::Play));
+                }
+                return;
+            }
             if self.app.page == pages::Page::Apart {
                 match key {
                     Key::Named(NamedKey::Space) => self.app.press(Act::Apart(self.app.apart_space())),
@@ -833,6 +843,7 @@ impl Shell {
                             Field::Own,
                             Field::Search,
                             Field::Music,
+                            Field::Say,
                             Field::Patch,
                         ]
                         .map(|f| self.field_at(f).is_some().then_some(f));
@@ -877,7 +888,7 @@ impl Shell {
                 self.app.song_scroll = 0;
             } else if f == Field::Part {
                 self.app.part_typed();
-            } else if f != Field::Own {
+            } else if !matches!(f, Field::Own | Field::Say) {
                 self.app.edited();
             }
         }
@@ -1094,6 +1105,16 @@ fn main() {
             return decks_core::write_file(file.as_ref(), &png, false).unwrap_or_else(|e| fail(e));
         }
         Some("replay") => return replay(args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f)),
+        Some("player") => {
+            let what = args.iter().position(|a| a == "--what").and_then(|i| args.get(i + 1)).map_or("", String::as_str);
+            let (Some(name), Some(from)) = (args.get(1), args.get(2)) else {
+                fail(Fault::deck("player NAME FOLDER --what \"what is different\""));
+            };
+            return match decks_core::cast::add(&decks_core::cast::folder(), name, from.as_ref(), what) {
+                Ok(n) => println!("Version {n} of {name} is on the page PLAYERS"),
+                Err(f) => fail(f),
+            };
+        }
         Some(c @ ("music" | "patterns" | "pattern" | "remix")) => {
             return patterns::command(c, args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f));
         }
