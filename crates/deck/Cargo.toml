@@ -21,6 +21,7 @@ fontdue = "0.9"
 softbuffer = "0.4"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd", "png-format"] }
 winit = "0.30"
+alacritty_terminal = "0.26"
 
 [package.metadata.deb]
 maintainer = "Grandt Ashworth <33803611+grandtashworth@users.noreply.github.com>"
@@ -38,6 +39,7 @@ assets = [
     ["../../packaging/sue-no-decks.desktop", "usr/share/applications/", "644"],
     ["../../packaging/sue-no-decks.png", "usr/share/icons/hicolor/256x256/apps/sue-no-decks.png", "644"],
     ["../../assets/fonts/OFL-*.txt", "usr/share/doc/sue-no-decks/", "644"],
+    ["../../assets/fonts/LICENSE-dejavu.txt", "usr/share/doc/sue-no-decks/", "644"],
     ["../../README.md", "usr/share/doc/sue-no-decks/", "644"],
 ]
 

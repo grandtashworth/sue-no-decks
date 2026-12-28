@@ -46,10 +46,12 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Nothing | Act::Console | Act::UseFolder | Act::PickFolder | Act::Recent(_) => return None,
         Act::Page(p) => here(match p {
             Page::Start => "Back to the first page, with all the jobs on it.",
+            Page::Claude => STAGES[6].2,
             Page::Whole => "The decks and all of Suno's own tools at once. Pads and blocks are on BUILD A SONG.",
             p => CARDS.iter().find(|c| c.0 == p)?.1,
         }),
         Act::Step(i) => here(STAGES[i].2),
+        Act::Talk(t) => here(crate::talk::about(app, t)),
         Act::Cast(a) => here(crate::casting::about(app, a)),
         Act::Take(Page::Change) => here("Takes this song to the page where you say what should be different."),
         Act::Take(Page::Cut) => here("Puts this song on deck A, ready for cutting."),

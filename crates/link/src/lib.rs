@@ -10,6 +10,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Set for a Claude that was started inside a desk: the project of that desk.
+pub const DESK: &str = "SUE_NO_DECKS_DESK";
+
 pub fn socket(project: &Path) -> PathBuf {
     let mut h = DefaultHasher::new();
     project.canonicalize().unwrap_or_else(|_| project.into()).hash(&mut h);

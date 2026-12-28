@@ -23,6 +23,8 @@ mod sound;
 mod stomp;
 mod stomp_desk;
 mod suno;
+mod talk;
+mod talk_desk;
 
 use apart::Apart;
 use app::{Act, App, Event, Field, KNOBS, Op, Post};
@@ -38,6 +40,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stomp::Stomp;
+use talk::Talk;
 use tiny_skia::Pixmap;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -78,7 +81,7 @@ Sue-No-Decks: a one-window audio desk for Suno
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo] [--page 0-12] [--step 0-10]
+             [--size WxH] [--demo] [--page 0-13] [--step 0-10]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
@@ -186,6 +189,10 @@ enum Drag {
     Dial(usize, usize, f32, f32),
     /// The stage, where the mouse went down, and whether it is still there.
     Stage(Rect, (f32, f32), bool),
+    /// Text in the talk with Claude is being marked.
+    Mark,
+    /// Claude follows the mouse itself.
+    Follow,
 }
 
 struct Shell {
@@ -204,6 +211,9 @@ struct Shell {
     launched: bool,
     /// When the window last changed size, until the desk has been redrawn for it.
     resized: Option<Instant>,
+    /// The size the surface was last given. A window that is snapped to the edge of the screen and
+    /// back has its old size again, and the surface doesn't.
+    surfaced: (u32, u32),
     next: Option<Instant>,
     /// Set when the deck itself asked to draw. A request without it comes from the screen, which
     /// has lost the picture: the window was minimised or covered.
@@ -227,13 +237,17 @@ impl Shell {
         let stale = self.view.as_ref().is_none_or(|v| {
             (v.frame.width(), v.frame.height()) != (w.get(), h.get()) || v.gate != self.app.project.is_none() || v.page != self.app.page
         });
+        let other = self.surfaced != (w.get(), h.get());
+        if other {
+            surface.resize(w, h).map_err(|e| e.to_string())?;
+            self.surfaced = (w.get(), h.get());
+        }
         // While the edge is being dragged the last picture is stretched, which keeps up with the
         // hand. The desk is drawn again, sharp, as soon as the size settles.
         if stale
             && self.resized.is_some_and(|t| t.elapsed() < SETTLE)
             && let Some(v) = &self.view
         {
-            surface.resize(w, h).map_err(|e| e.to_string())?;
             let mut out = surface.buffer_mut().map_err(|e| e.to_string())?;
             let (fw, fh) = (v.frame.width() as usize, v.frame.height() as usize);
             let (nw, nh) = (w.get() as usize, h.get() as usize);
@@ -249,7 +263,6 @@ impl Shell {
         }
         self.resized = None;
         if stale {
-            surface.resize(w, h).map_err(|e| e.to_string())?;
             let was = self.view.as_ref().map(|v| v.desk.scale);
             self.view = View::new(&self.app, &self.fonts, w.get(), h.get(), self.view.take());
             // Pages have scales of their own, and the mouse hasn't moved.
@@ -264,7 +277,7 @@ impl Shell {
         let whole = vec![(0, 0, w.get(), h.get())];
         // Only trust what is already in the buffer when it is the frame before this one.
         let parts = match changed {
-            Some(c) if !stale && !lost && out.age() == 1 => c,
+            Some(c) if !stale && !other && !lost && out.age() == 1 => c,
             _ => whole,
         };
         if parts.is_empty() {
@@ -387,6 +400,9 @@ impl Shell {
             d.2 = false;
         }
         let was = std::mem::replace(&mut self.drag, Drag::None);
+        if let (Drag::Follow, Some((at, _)), Some(run)) = (&was, self.square(), &self.app.talking.run) {
+            run.mouse(0, at, false);
+        }
         if let Some(g) = self.app.bench.ghost.take() {
             match was {
                 Drag::Pad(..) => self.app.drop_block(g, None),
@@ -397,6 +413,10 @@ impl Shell {
     }
 
     fn press(&mut self) {
+        // Two quick presses: the second is meant for the page the first one opened.
+        if self.view.as_ref().is_some_and(|v| v.page != self.app.page) {
+            self.show();
+        }
         let Some(w) = self.under() else {
             self.app.focus = None;
             return;
@@ -542,10 +562,52 @@ impl Shell {
                     }
                 }
             }
+            Act::Talk(Talk::Screen) => {
+                let (Some((at, right)), Some(run)) = (self.square(), &self.app.talking.run) else { return };
+                if run.follows() && !self.keys.shift_key() {
+                    run.mouse(0, at, true);
+                    self.drag = Drag::Follow;
+                } else {
+                    use alacritty_terminal::selection::SelectionType::{Semantic, Simple};
+                    run.mark(at, right, Some(if twice { Semantic } else { Simple }));
+                    self.drag = Drag::Mark;
+                }
+            }
             act => self.app.press(act),
         }
         if let Some(t) = self.app.copying.take() {
             self.copy(t);
+        }
+    }
+
+    /// Which letter of the talk with Claude is under the mouse, and whether it is over its right half.
+    fn square(&self) -> Option<((usize, usize), bool)> {
+        let v = self.view.as_ref()?;
+        Some(v.desk.squares(v.desk.glass()?, &self.fonts).hit(self.mouse))
+    }
+
+    /// Keys for Claude, except the few that belong to the desk.
+    fn talk_key(&mut self, key: &Key, typed: Option<&str>) {
+        let Some(run) = &self.app.talking.run else { return };
+        let (ctrl, shift) = (self.keys.control_key(), self.keys.shift_key());
+        let letter = match key {
+            Key::Character(c) if ctrl => c.to_lowercase(),
+            _ => String::new(),
+        };
+        match (key, letter.as_str()) {
+            // With nothing marked CTRL+C goes to Claude, where it stops what is going on.
+            (_, "c") => match run.marked() {
+                Some(t) => self.copy(t),
+                None if shift => {}
+                None => run.send(vec![3]),
+            },
+            // A picture on the clipboard isn't text, and Claude fetches that by itself.
+            (_, "v") => match self.clipboard.as_mut().and_then(|c| c.get_text().ok()).filter(|t| !t.is_empty()) {
+                Some(t) => run.paste(&t),
+                None => run.send(vec![0x16]),
+            },
+            (Key::Named(n @ (NamedKey::PageUp | NamedKey::PageDown)), _) if shift => run.wheel(if *n == NamedKey::PageUp { 20 } else { -20 }, (0, 0)),
+            _ => run.send(talk::code(key, typed, self.keys, run.app_cursor())),
         }
     }
 
@@ -570,7 +632,7 @@ impl Shell {
                     self.redraw();
                 }
                 let icon = match self.under().map(|w| w.act) {
-                    Some(Act::Focus(_)) => CursorIcon::Text,
+                    Some(Act::Focus(_) | Act::Talk(Talk::Screen)) => CursorIcon::Text,
                     Some(Act::Wave(_)) => CursorIcon::Crosshair,
                     Some(Act::Knob(_)) => CursorIcon::NsResize,
                     Some(Act::Speed(_)) if self.under().is_some_and(|w| matches!(w.look, desk::Look::Slide { .. })) => CursorIcon::EwResize,
@@ -643,6 +705,14 @@ impl Shell {
                 self.app.stand(back, side, first);
                 self.drag = Drag::Stage(at, from, false);
             }
+            Drag::Mark | Drag::Follow => {
+                let (Some((at, right)), Some(run)) = (self.square(), &self.app.talking.run) else { return };
+                if matches!(self.drag, Drag::Mark) {
+                    run.mark(at, right, None);
+                } else {
+                    run.mouse(32, at, true);
+                }
+            }
             Drag::Slide(d, at) => self.slide(d, at),
             Drag::Speed(d, y, start) => {
                 let fine = if self.keys.shift_key() { 1600.0 } else { 320.0 };
@@ -668,6 +738,11 @@ impl Shell {
                 if !e.single {
                     e.scroll = step(e.scroll, lines * 3.0).min(e.rows(cols).len().saturating_sub(room));
                 }
+            }
+            Act::Talk(Talk::Screen) => {
+                let (Some((at, _)), Some(run)) = (self.square(), &self.app.talking.run) else { return };
+                let n = (lines * 3.0).round() as i32;
+                run.wheel(if n == 0 { lines.signum() as i32 } else { n }, at);
             }
             Act::Console => {
                 let all = self.app.console.iter().map(|e| 1 + e.text.len() / 60).sum::<usize>();
@@ -723,6 +798,12 @@ impl Shell {
     }
 
     fn key(&mut self, key: &Key, typed: Option<&str>) {
+        if let (Key::Named(NamedKey::F2), true) = (key, self.app.project.is_some()) {
+            return self.app.flip();
+        }
+        if self.app.page == pages::Page::Claude {
+            return self.talk_key(key, typed);
+        }
         let (ctrl, shift) = (self.keys.control_key(), self.keys.shift_key());
         let letter = match key {
             Key::Character(c) if ctrl => c.to_lowercase(),
@@ -950,6 +1031,9 @@ impl ApplicationHandler<Event> for Shell {
 
     fn user_event(&mut self, _: &ActiveEventLoop, e: Event) {
         self.app.hear(e);
+        if let Some(t) = self.app.copying.take() {
+            self.copy(t);
+        }
         if std::mem::take(&mut self.app.raise)
             && let Some(w) = &self.window
         {
@@ -1001,7 +1085,9 @@ impl ApplicationHandler<Event> for Shell {
                 self.redraw();
             }
             WindowEvent::Ime(winit::event::Ime::Commit(t)) => {
-                if let Some(f) = self.app.focus {
+                if let (pages::Page::Claude, Some(run)) = (self.app.page, &self.app.talking.run) {
+                    run.send(t.into_bytes());
+                } else if let Some(f) = self.app.focus {
                     self.app.field(f).insert(&t);
                     self.app.edited();
                     self.redraw();
@@ -1012,7 +1098,9 @@ impl ApplicationHandler<Event> for Shell {
                     Some(Act::Wave(d) | Act::Deck(d, _)) => d,
                     _ => self.app.active.min(1),
                 };
-                if self.app.project.is_some() && self.app.page == pages::Page::Apart {
+                if let (pages::Page::Claude, Some(run)) = (self.app.page, &self.app.talking.run) {
+                    run.paste(&format!("'{}' ", p.display()));
+                } else if self.app.project.is_some() && self.app.page == pages::Page::Apart {
                     self.app.take_apart(p, true);
                 } else if self.app.project.is_some() && self.app.page == pages::Page::Build {
                     self.app.fill_pads(p, false);
@@ -1181,6 +1269,7 @@ fn main() {
         down: None,
         launched: false,
         resized: None,
+        surfaced: (0, 0),
         next: None,
         asked: Cell::new(false),
         fatal: None,

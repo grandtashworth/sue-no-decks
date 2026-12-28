@@ -21,9 +21,10 @@ pub enum Page {
     Change,
     Voice,
     Whole,
+    Claude,
 }
 
-pub const PAGES: [(Page, &str); 13] = [
+pub const PAGES: [(Page, &str); 14] = [
     (Page::Start, "START"),
     (Page::Songs, "MY SONGS"),
     (Page::Guide, "STEP BY STEP"),
@@ -37,10 +38,11 @@ pub const PAGES: [(Page, &str); 13] = [
     (Page::Change, "CHANGE A SONG"),
     (Page::Voice, "MY VOICE"),
     (Page::Whole, "WHOLE DESK"),
+    (Page::Claude, "CLAUDE"),
 ];
 
 /// The work from beginning to end: what each stage is called, its pages, and what it is for.
-pub const STAGES: [(&str, &[Page], &str); 6] = [
+pub const STAGES: [(&str, &[Page], &str); 7] = [
     ("START", &[Page::Start], "The first page, with every job on it in the order of the work."),
     (
         "1  GET A SONG",
@@ -55,6 +57,7 @@ pub const STAGES: [(&str, &[Page], &str); 6] = [
     ),
     ("4  FINISH IT", &[Page::Cut, Page::Change, Page::Voice], "Cut, mix, sing, and let Suno change it if you want."),
     ("WHOLE DESK", &[Page::Whole], "The decks and all of Suno's own tools at once."),
+    ("CLAUDE", &[Page::Claude], "Claude Code, here in the desk. F2 goes there and back."),
 ];
 
 pub fn stage(p: Page) -> usize {
@@ -108,6 +111,7 @@ pub type Recipe = Result<(usize, Map<String, Value>), (usize, String)>;
 impl App {
     pub fn turn(&mut self, page: Page) {
         // What was armed belongs to the page it was armed on.
+        self.talk_turned(self.page, page);
         (self.page, self.armed, self.focus, self.hover) = (page, false, None, None);
         self.steps[stage(page)] = page;
         self.active = match page {
@@ -264,6 +268,7 @@ impl App {
         }
         match self.page {
             Page::Start => say(0, "The work goes from left to right. Begin wherever you are, and press one."),
+            Page::Claude => (0, self.talk_next()),
             Page::Whole => say(0, "Everything at once. The keys above show one job at a time."),
             Page::Build => {
                 let b = &self.bench;

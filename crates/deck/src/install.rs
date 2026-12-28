@@ -66,6 +66,7 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize
         app.turn(p.0);
         if demo {
             app.casting.demo();
+            app.talk_demo();
         }
     }
     let fonts = Fonts::new();

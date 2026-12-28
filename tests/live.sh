@@ -17,9 +17,9 @@ unset WAYLAND_DISPLAY WAYLAND_SOCKET
 page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; }
 # A page is two keys away: its stage of the work, then the page.
 go() { case $1 in
-  songs) page 309 92; page 123 125;; guide) page 309 92; page 353 125;; make) page 309 92; page 583 125;; build) page 309 92; page 813 125;;
-  apart) page 636 92; page 123 125;; notes) page 636 92; page 353 125;; players) page 963 92; page 123 125;; pedals) page 963 92; page 353 125;;
-  cut) page 1290 92; page 143 125;; change) page 1290 92; page 412 125;; voice) page 1290 92; page 681 125;; whole) page 1523 92;; esac; }
+  songs) page 292 92; page 123 125;; guide) page 292 92; page 353 125;; make) page 292 92; page 583 125;; build) page 292 92; page 813 125;;
+  apart) page 585 92; page 123 125;; notes) page 585 92; page 353 125;; players) page 877 92; page 123 125;; pedals) page 877 92; page 353 125;;
+  cut) page 1170 92; page 143 125;; change) page 1170 92; page 412 125;; voice) page 1170 92; page 681 125;; whole) page 1523 92;; esac; }
 say() {
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'

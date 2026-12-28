@@ -257,6 +257,10 @@ claude plugin install sue-no-decks@sue-no-decks
 
 Then `/sue-no-decks:deck`, or just ask. Claude can do everything on the desk except arm it.
 
+Or stay in the desk: press CLAUDE and your own Claude Code runs there, on a page of its own. F2 goes to your music and back.
+
+![Claude Code inside the desk](docs/claude.jpg)
+
 To see how much of Claude's allowance is left, on the desk and under your prompt, add this to `~/.claude/settings.json`:
 
 ```json
@@ -277,4 +281,4 @@ Sue-No-Decks is an independent project. It isn't made, approved or supported by 
 
 ### Made with the work of others
 
-The loudspeakers on PEDALS are worked out from the recordings of [Guitar-TECHS](https://zenodo.org/records/14963133) (CC BY 4.0: real amplifiers, played and recorded by its authors; changed here into what a loudspeaker does by itself). The distortions, the amplifiers and the two ends of the large loudspeaker were measured against [EGFxSet](https://zenodo.org/records/7044411) (CC BY 4.0) and captures of real amplifiers from [NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0), of which nothing is included. The trumpet on PLAYERS learned its tone from [TinySOL](https://zenodo.org/records/3685367) (CC BY 4.0) and its phrasing from the solos in [Medley-solos-DB](https://zenodo.org/records/3464194) (CC BY 4.0). Some kinds of boxes were suggested by what [Guitarix](https://guitarix.org) offers; none of its code is here. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono, Barlow and Limelight are under the SIL Open Font License, in `assets/fonts`.
+The loudspeakers on PEDALS are worked out from the recordings of [Guitar-TECHS](https://zenodo.org/records/14963133) (CC BY 4.0: real amplifiers, played and recorded by its authors; changed here into what a loudspeaker does by itself). The distortions, the amplifiers and the two ends of the large loudspeaker were measured against [EGFxSet](https://zenodo.org/records/7044411) (CC BY 4.0) and captures of real amplifiers from [NAM_models](https://github.com/pelennor2170/NAM_models) (GPL-3.0), of which nothing is included. The trumpet on PLAYERS learned its tone from [TinySOL](https://zenodo.org/records/3685367) (CC BY 4.0) and its phrasing from the solos in [Medley-solos-DB](https://zenodo.org/records/3464194) (CC BY 4.0). Some kinds of boxes were suggested by what [Guitarix](https://guitarix.org) offers; none of its code is here. Notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache-2.0, included) and songs are split by [HTDemucs](https://github.com/facebookresearch/demucs) (Meta, MIT, fetched on first use), both run by [ONNX Runtime](https://onnxruntime.ai) (MIT). IBM Plex Mono, Barlow and Limelight are under the SIL Open Font License, in `assets/fonts`. Signs those don't have come from [DejaVu Sans Mono](https://dejavu-fonts.github.io) (its own free licence, there too). The terminal behind the page CLAUDE is [alacritty_terminal](https://github.com/alacritty/alacritty) (Apache-2.0).

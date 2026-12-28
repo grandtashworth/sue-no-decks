@@ -4,6 +4,18 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-28
+
+### Added
+
+- **Claude Code runs inside the desk.** The new key CLAUDE opens a page with your own Claude Code on it: start a new talk, go on with the last one, or pick an older one. It keeps working while you are on another page, and F2 goes there and back.
+- Claude can work in another folder than the deck's. Its tools still reach the desk it sits in.
+- Marking text with the mouse, CTRL+C, CTRL+V, the wheel, dropped files, and SHIFT+ENTER for a new line all work there. A press that costs credits is still only yours to unlock.
+
+### Fixed
+
+- Moving the window along the edge of the screen, where the desktop snaps it to half the screen and back, could leave a scrambled picture or end the program.
+
 ## [0.23.0] - 2026-12-28
 
 ### Added

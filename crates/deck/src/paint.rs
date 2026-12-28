@@ -101,13 +101,17 @@ pub enum Face {
     Tube,
     /// Everything that is read.
     Text,
+    /// Mono, for what Claude writes in heavy letters.
+    Thick,
+    /// Only the signs that no other face has.
+    Signs,
 }
 
 impl Face {
     /// How large a face is drawn, so that all of them look the same size beside each other.
     fn fit(self) -> f32 {
         match self {
-            Face::Mono => 1.0,
+            Face::Mono | Face::Thick | Face::Signs => 1.0,
             Face::Bold => 1.10,
             Face::Tube => 0.84,
             Face::Text => 1.09,
@@ -125,9 +129,9 @@ struct Glyph {
 }
 
 pub struct Fonts {
-    faces: [fontdue::Font; 4],
+    faces: [fontdue::Font; 6],
     /// How wide each letter of each face is, at size 1.
-    wide: [Vec<f32>; 4],
+    wide: [Vec<f32>; 6],
     /// Keys and caps that were worked out before, see `material.rs`.
     pub made: RefCell<HashMap<String, std::rc::Rc<Pixmap>>>,
     cache: RefCell<HashMap<(Face, char, u32, u8), Glyph>>,
@@ -141,15 +145,21 @@ impl Fonts {
             load(include_bytes!("../../../assets/fonts/BarlowSemiCondensed-SemiBold.ttf")),
             load(include_bytes!("../../../assets/fonts/Limelight-Regular.ttf")),
             load(include_bytes!("../../../assets/fonts/Barlow-Medium.ttf")),
+            load(include_bytes!("../../../assets/fonts/IBMPlexMono-Bold.ttf")),
+            load(include_bytes!("../../../assets/fonts/DejaVuSansMono.ttf")),
         ];
-        let wide = [0, 1, 2, 3].map(|f: usize| (0..256u32).map(|c| faces[f].metrics(char::from(c as u8), 100.0).advance_width / 100.0).collect());
+        let wide =
+            [0, 1, 2, 3, 4, 5].map(|f: usize| (0..256u32).map(|c| faces[f].metrics(char::from(c as u8), 100.0).advance_width / 100.0).collect());
         Fonts { faces, wide, made: RefCell::default(), cache: RefCell::default() }
     }
 
     /// A sign that a face doesn't have comes from the one that has most of them.
     fn holds(&self, face: Face, c: char) -> &fontdue::Font {
         let own = &self.faces[face as usize];
-        if own.lookup_glyph_index(c) == 0 { &self.faces[Face::Mono as usize] } else { own }
+        if own.lookup_glyph_index(c) != 0 {
+            return own;
+        }
+        [Face::Mono, Face::Signs].map(|f| &self.faces[f as usize]).into_iter().find(|f| f.lookup_glyph_index(c) != 0).unwrap_or(own)
     }
 
     /// Letters are kept from page to page. Only a window that was dragged through many sizes leaves

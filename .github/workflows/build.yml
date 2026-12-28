@@ -65,7 +65,7 @@ jobs:
       - run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            libasound2-dev xvfb xdotool ffmpeg python3 libx11-6 libxkbcommon0 \
+            libasound2-dev xvfb xdotool imagemagick ffmpeg python3 libx11-6 libxkbcommon0 \
             libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 >/dev/null
       - run: cargo build --locked -p sue-no-decks
       - run: tests/window.sh target/debug/sue-no-decks shots

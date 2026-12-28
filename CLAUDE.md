@@ -33,6 +33,7 @@ crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs,
               apart.rs (taking a song apart), apart_desk.rs (what that looks like), pace.rs (the speed of decks and patterns),
               bench.rs (building a song from pads), bench_desk.rs (what that looks like),
               casting.rs (the page where players are approved), casting_desk.rs (what that looks like),
+              talk.rs (Claude Code running inside the desk), talk_desk.rs (what that looks like),
               stomp.rs (the page for pedals), stomp_desk.rs (what that looks like),
               paint.rs (drawing), material.rs (what things are made of, and the light on them), editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
 sounds/       the packs, sorted. Only its README, sources and credits are in git (tools/sounds.py fills it)
@@ -50,6 +51,8 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Nothing that may cost credits is sent unless a person armed it.** Only `readOnlyHint: true` from Suno counts as free. There must never be a way for Claude to arm, and any change to what would be sent disarms.
 - **A call that was cut off is never sent again by itself.** It may have been paid for.
 - **Say the price before the press.** Every key that reaches Suno shows its price, and every control has a sentence in `explain.rs`. A test fails if one is missing, or if a key is too small to read.
+- **Claude in the desk is a guest.** Its page is a terminal and nothing more: what it writes never presses a key of the desk. Tests use a stand-in, never the person's allowance. Never start the real one with a throwaway `XDG_DATA_HOME`: it moves the person's own `claude` command there.
+- **The surface has its own size.** Never paint before `Shell::surfaced` is the size of the window.
 - **A download is spent only by a person's second press.** `Job::Song` sends `confirm` nowhere else.
 - **Look at the board with all the real tools on it** (`--snapshot --demo` has them), never with a few placeholders.
 - **Never invent Suno's abilities.** Tools and parameters come from `tools/list` at sign-in. Before that the board shows what Suno's help page lists, unlit.

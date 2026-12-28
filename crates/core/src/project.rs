@@ -50,6 +50,8 @@ pub struct Prefs {
     pub mic: String,
     /// 0 is channels 1 and 2 in stereo; anything else is that one channel.
     pub mic_channel: usize,
+    /// Where Claude works, when that isn't this folder.
+    pub claude: Option<PathBuf>,
     pub deck_a: Option<PathBuf>,
     pub deck_b: Option<PathBuf>,
     pub window: Option<Window>,

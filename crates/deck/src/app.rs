@@ -50,6 +50,7 @@ pub enum Event {
     Stomp(StompNews),
     /// A version of a player was read, to be heard from here.
     Cast(PathBuf, usize, Result<Clip, Fault>),
+    Talk(crate::talk::TalkNews),
     Fault(Fault),
 }
 
@@ -59,6 +60,8 @@ pub enum Pick {
     Apart,
     Audio(usize),
     Folder,
+    /// Where Claude works.
+    Talk,
     /// Where to save a deck, and under what name.
     Save(usize),
     /// A song to cut into pads, or a sound for one.
@@ -121,6 +124,7 @@ pub enum Act {
     /// A stage of the work: opens the page of it that was used last.
     Step(usize),
     Cast(Cast),
+    Talk(crate::talk::Talk),
     /// Take the picked song to another page.
     Take(Page),
     Guide(Guide),
@@ -347,6 +351,7 @@ pub struct App {
     pub apart: Taken,
     pub stomps: Stomps,
     pub casting: Casting,
+    pub talking: crate::talk::Talking,
     /// The page used last in each stage.
     pub steps: [Page; STAGES.len()],
     pub decks: [Deck; 2],
@@ -462,6 +467,7 @@ impl App {
             bench: Bench::default(),
             stomps: Stomps::default(),
             casting: Casting::default(),
+            talking: Default::default(),
             steps: STAGES.map(|s| s.1[0]),
             apart: Taken::default(),
             decks: Default::default(),
@@ -767,6 +773,7 @@ impl App {
             Act::Page(p) => self.turn(p),
             Act::Step(i) => self.turn(self.steps[i]),
             Act::Cast(a) => self.cast(a),
+            Act::Talk(t) => self.talk(t),
             Act::Take(p) => self.take(p),
             Act::Guide(g) => self.guide(g),
             Act::Cue(i) => {
@@ -1288,7 +1295,7 @@ impl App {
         }
         std::thread::spawn(move || {
             use std::process::Command;
-            let folder = what == Pick::Folder;
+            let folder = matches!(what, Pick::Folder | Pick::Talk);
             let save = matches!(what, Pick::Save(_));
             let mut z = Command::new("zenity");
             z.args(["--file-selection", "--title=Sue-No-Decks"]).arg(format!("--filename={}", from.display()));
@@ -1556,6 +1563,7 @@ impl App {
             Event::Fault(f) => self.fault(f),
             Event::Apart(n) => self.apart_news(n),
             Event::Stomp(n) => self.stomp_news(n),
+            Event::Talk(n) => self.talk_news(n),
             Event::Cast(file, at, clip) => self.cast_news(file, at, clip),
             Event::Picked(_, None) => {}
             Event::Picked(Pick::Apart, Some(p)) => self.take_apart(p, true),
@@ -1580,6 +1588,7 @@ impl App {
                 }
                 self.look();
             }
+            Event::Picked(Pick::Talk, Some(p)) => self.talk_in(Some(p)),
             Event::Picked(Pick::Folder, Some(p)) => {
                 self.folder = p;
                 self.begin();

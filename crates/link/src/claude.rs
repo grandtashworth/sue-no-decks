@@ -42,6 +42,10 @@ fn tools() -> Value {
 }
 
 fn here() -> PathBuf {
+    // A Claude that sits inside a desk works that one, whatever folder it is in itself.
+    if let Some(desk) = std::env::var_os(crate::DESK) {
+        return desk.into();
+    }
     let from = std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
     Project::find(&from).unwrap_or(from)
 }

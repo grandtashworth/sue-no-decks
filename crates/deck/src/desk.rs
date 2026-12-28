@@ -81,6 +81,8 @@ pub enum Look {
         level: u8,
     },
     Row(Box<crate::bench_desk::Row>),
+    /// A line of the talk with Claude.
+    Talk(Box<crate::talk_desk::Row>),
     Grid(Box<crate::apart_desk::Grid>),
     Strip(Box<crate::apart_desk::Strip>),
     Stompbox(Box<crate::stomp_desk::Stompbox>),
@@ -272,13 +274,15 @@ impl Desk {
         let mut bar = Rect::new(8.0, 74.0, self.w - 16.0, if whole_ { 42.0 } else { 36.0 });
         let now = stage(app.page);
         let ends = 138.0f32.min(bar.w * 0.11);
-        let (first, last) = (bar.left(ends), bar.right(ends));
+        let (first, last, talk) = (bar.left(ends), bar.right(ends), bar.right(ends));
         for (i, (name, ..)) in STAGES.iter().enumerate() {
             let at = match i {
                 0 => first,
                 5 => last,
-                _ => bar.cell(i - 1, STAGES.len() - 2, 1),
+                6 => talk,
+                _ => bar.cell(i - 1, STAGES.len() - 3, 1),
             };
+            let name = if i == 6 && app.talking.calls { "CLAUDE CALLS" } else { name };
             out.push(key(at.inset(2.0), Act::Step(i), name, i == now, if i == 5 { Tone::Amber } else { Tone::Green }, false));
         }
         let note = if whole_ {
@@ -405,10 +409,16 @@ impl Desk {
                 let make = all.left(w * 0.56);
                 vec![(a, "1  RECORD (DECK A)"), (rack, "2  CLEAN IT UP"), (make, "3  MAKE MY SUNO VOICE"), (all, "OR USE IT AS IT IS")]
             }
+            Page::Claude => vec![(all, "CLAUDE CODE")],
             _ => vec![],
         };
         out.push(console);
         out.into_iter().map(|(r, name)| Plate { at: r.inset(3.0), name }).collect()
+    }
+
+    /// The glass Claude's page is behind.
+    pub fn glass(&self) -> Option<Rect> {
+        (self.page == Page::Claude).then(|| Self::room(&self.page_plates()[0]))
     }
 
     fn page(&self, app: &App, fonts: &Fonts, plates: &[Plate], out: &mut Vec<Widget>) {
@@ -435,6 +445,7 @@ impl Desk {
             });
         }
         match self.page {
+            Page::Claude => self.talk(app, fonts, at(0), out),
             Page::Start => {
                 let all = self.start();
                 // A column for each stage, in the order of the work.
@@ -1288,6 +1299,9 @@ impl Desk {
             p.jewel((strip.x + 14.0, strip.y + 10.0), 4.0, if online { ink::AMBER } else { ink::PHOSPHOR }, true);
             p.engraved(strip.x + 28.0, strip.y + 15.4, Face::Bold, PLATE, 0.8, (30, 18, 8), q.name);
         }
+        if let Some(r) = self.glass().filter(|_| app.project.is_some()) {
+            p.window(r, false);
+        }
         p.pix
     }
 
@@ -1357,12 +1371,14 @@ impl Desk {
 
     /// The part of the window a widget may touch, in pixels: room for its glow included.
     pub fn pixels(&self, w: &Widget, size: (u32, u32)) -> (u32, u32, u32, u32) {
+        // What ends on a whole pixel doesn't take one more because of the last digit.
+        const NEAR: f32 = 0.01;
         let pad = if matches!(w.look, Look::Key { .. }) { 1.5 } else { 0.0 };
         let s = self.scale;
-        let x = ((w.at.x - pad) * s).floor().max(0.0) as u32;
-        let y = ((w.at.y - pad) * s).floor().max(0.0) as u32;
-        let right = (((w.at.x + w.at.w + pad) * s).ceil() as u32).min(size.0);
-        let low = (((w.at.y + w.at.h + pad) * s).ceil() as u32).min(size.1);
+        let x = ((w.at.x - pad) * s + NEAR).floor().max(0.0) as u32;
+        let y = ((w.at.y - pad) * s + NEAR).floor().max(0.0) as u32;
+        let right = (((w.at.x + w.at.w + pad) * s - NEAR).ceil() as u32).min(size.0);
+        let low = (((w.at.y + w.at.h + pad) * s - NEAR).ceil() as u32).min(size.1);
         (x, y, right.saturating_sub(x), low.saturating_sub(y))
     }
 
@@ -1393,6 +1409,7 @@ impl Desk {
             Look::Rig(c) => self.draw_rig(p, r, c),
             Look::Shelf(i, dead) => self.draw_shelf(p, r, *i, *dead),
             Look::Stage(s) => self.draw_stage(p, r, s),
+            Look::Talk(row) => self.draw_talk(p, r, row),
             Look::Ruler { span, head, text, parts } => self.draw_ruler(p, r, *span, *head, text, parts),
             Look::Seek { title, time, at } => {
                 glass(p, r, false);
@@ -1758,10 +1775,11 @@ const VERDIGRIS: Rgb = (34, 88, 74);
 const PLUM: Rgb = (80, 38, 52);
 const OCHRE: Rgb = (116, 78, 34);
 const NAVY: Rgb = (38, 50, 82);
+const SLATE: Rgb = (52, 58, 66);
 
 /// The colour of each stage of the work, in the order of `STAGES`.
 fn enamel(stage: usize) -> Rgb {
-    [NAVY, PETROL, VERDIGRIS, PLUM, OCHRE, PETROL][stage]
+    [NAVY, PETROL, VERDIGRIS, PLUM, OCHRE, PETROL, SLATE][stage]
 }
 
 /// Whether this is something that goes down when it is pressed.
@@ -1962,6 +1980,10 @@ mod tests {
                 if i > 0 {
                     app.apart.demo();
                     app.casting.demo();
+                }
+                app.talking = Default::default();
+                if i == 2 {
+                    app.talk_demo();
                 }
                 app.sing = SING[i % 3].0;
                 app.change = CHANGES[i].0;

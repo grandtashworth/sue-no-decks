@@ -2,7 +2,7 @@
 # The real window, driven by a real mouse and keyboard, on a screen of its own (:97) with
 # throwaway settings. Never touches your display, your sign-in or your projects.
 #   tests/window.sh target/debug/sue-no-decks [folder for pictures]
-# Needs Xvfb (or XVFB=/path/to/Xvfb), xdotool, ffmpeg and python3.
+# Needs Xvfb (or XVFB=/path/to/Xvfb), xdotool, ffmpeg, ImageMagick and python3.
 set -euo pipefail
 deck=$(realpath "$1"); shots=${2:-}
 work=$(mktemp -d); mkdir -p "$work/My Song" "$work/run"; chmod 700 "$work/run"
@@ -21,9 +21,9 @@ shot() { [ -z "$shots" ] || { mkdir -p "$shots"; ffmpeg -loglevel error -y -f x1
 page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; sleep .15; }
 # A page is two keys away: its stage of the work, then the page.
 go() { case $1 in
-  songs) page 309 92; page 123 125;; guide) page 309 92; page 353 125;; make) page 309 92; page 583 125;; build) page 309 92; page 813 125;;
-  apart) page 636 92; page 123 125;; notes) page 636 92; page 353 125;; players) page 963 92; page 123 125;; pedals) page 963 92; page 353 125;;
-  cut) page 1290 92; page 143 125;; change) page 1290 92; page 412 125;; voice) page 1290 92; page 681 125;; whole) page 1523 92;; esac; }
+  songs) page 292 92; page 123 125;; guide) page 292 92; page 353 125;; make) page 292 92; page 583 125;; build) page 292 92; page 813 125;;
+  apart) page 585 92; page 123 125;; notes) page 585 92; page 353 125;; players) page 877 92; page 123 125;; pedals) page 877 92; page 353 125;;
+  cut) page 1170 92; page 143 125;; change) page 1170 92; page 412 125;; voice) page 1170 92; page 681 125;; whole) page 1523 92;; claude) page 1385 92;; esac; }
 click() { xdotool mousemove $(( 240 + $1 * 18 / 29 )) $(( 135 + $2 * 18 / 29 )) click 1; sleep .15; }
 twice() { xdotool mousemove $(( 240 + $1 * 18 / 29 )) $(( 135 + $2 * 18 / 29 )) click --repeat 2 --delay 40 1; }
 say() { # a tool for Claude, then its arguments
@@ -43,12 +43,21 @@ ffmpeg -loglevel error -f lavfi -i 'sine=330:duration=2' "$work/data/sue-no-deck
 until_ok xdotool getdisplaygeometry || fail "no screen"
 # A stand-in for the save window, which answers with a name.
 mkdir -p "$work/bin"; printf '#!/bin/sh\necho "%s"\n' "$work/My Song/my mix.mp3" > "$work/bin/zenity"; chmod +x "$work/bin/zenity"
-(cd "$work/My Song" && PATH="$work/bin:$PATH" exec "$deck") 2>"$work/err" & pid=$!
+(cd "$work/My Song" && HEARD="$work/heard" CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=x PATH="$work/bin:$PATH" exec "$deck") 2>"$work/err" & pid=$!
 until_ok xdotool search --name '^Sue-No-Decks$' || fail "no window: $(cat "$work/err")"
 xdotool windowfocus "$(xdotool search --name '^Sue-No-Decks$')" # no window manager here to do it
 sleep 1; shot 1-asks
 [ ! -e "$work/My Song/.sue-no-decks.toml" ] || fail "it made a dotfile without asking"
 xdotool search --name '^Sue-No-Decks$' getwindowgeometry | grep -q 1440x810 || fail "not three quarters of the screen"
+# Snapped to half the screen and back before the desk has caught up, as when a window is dragged along an edge.
+win=$(xdotool search --name '^Sue-No-Decks$'); import -window "$win" "$work/before.png"
+for d in .02 .06 .14 .3; do
+  for size in "960 1000" "1440 810" "960 1000" "1440 810"; do xdotool windowsize "$win" $size; sleep $d; done; sleep .8
+  kill -0 $pid || fail "it crashed when the window was snapped: $(cat "$work/err")"
+  import -window "$win" "$work/after.png"
+  off=$(compare -metric AE -fuzz 4% "$work/before.png" "$work/after.png" null: 2>&1 | cut -d' ' -f1 || true)
+  python3 -c "import sys; sys.exit(float('$off') > 5000)" || fail "the picture is broken after the window was snapped: $off pixels"
+done
 page 585 357
 until_ok test -e "$work/My Song/.sue-no-decks.toml" || fail "YES did nothing"
 until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
@@ -141,6 +150,23 @@ page 1242 296; page 1242 748; until_ok approved 's[0]["state"] == "again" and s[
 sleep .3; shot 12-players
 page 1468 748; until_ok approved 's[0]["state"] == "approved" and s[1]["state"] == "waiting"' || fail "APPROVED: $(say deck_status)"
 ! "$deck" player trumpet "$work/horn" >/dev/null 2>&1 || fail "somebody who is approved was changed"
+# Claude in the desk, played by a small script: it hears keys, F2 goes away and back, and its end is seen.
+cat > "$work/bin/claude" <<'EOF'
+#!/bin/bash
+printf 'in %s with %s for %s\n' "$PWD" "$*" "$SUE_NO_DECKS_DESK" > "$HEARD"; env | grep -c ^CLAUDE_CODE_ >> "$HEARD"; printf '\e[1mhello\e[0m\r\n'
+while read -r line; do printf '%s\n' "$line" >> "$HEARD"; printf 'you said %s\r\n' "$line"; [ "$line" != bye ] || exit 0; done
+EOF
+chmod +x "$work/bin/claude"
+go claude; until_ok has deck_status '{}' '"page": "claude"' || fail "CLAUDE did nothing"
+sleep .3; shot 12-claude-asks
+page 695 330; until_ok grep -q 'My Song with  for .*My Song' "$work/heard" || fail "NEW TALK started nothing: $(cat "$work/heard")"
+grep -qx 0 "$work/heard" || fail "Claude in the desk got the marks of another Claude"
+xdotool type --delay 8 'is it on'; xdotool key Return; until_ok grep -qx 'is it on' "$work/heard" || fail "Claude doesn't hear the keys: $(cat "$work/heard")"
+xdotool key F2; until_ok has deck_status '{}' '"page": "players"' || fail "F2 didn't go back to the page before"
+xdotool key F2; until_ok has deck_status '{}' '"page": "claude"' || fail "F2 didn't come back to Claude"
+sleep .4; shot 13-claude
+xdotool type --delay 8 'bye'; xdotool key Return; until_ok has deck_console '{}' 'Claude Code has finished' || fail "the desk didn't see Claude leave"
+page 262 330; until_ok grep -q 'with --continue' "$work/heard" || fail "GO ON doesn't go on"
 go whole; until_ok has deck_status '{}' '"page": "whole"' || fail "WHOLE DESK did nothing"
 
 click 207 1045; xdotool type --delay 5 'Hold the line'; click 328 1208 # then the CHORUS key
