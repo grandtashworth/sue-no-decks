@@ -481,7 +481,10 @@ pub fn remix(
 }
 
 /// Some of the parts of a song on other instruments, for a song that goes on playing meanwhile. They
-/// come back as one sound, as loud as these parts are in the song, with who plays what and whom to thank.
+/// come back as one sound, as loud as these parts are in the song, with who plays what and whom to
+/// thank. `near` is from when to when, in seconds: only that is played, by the same people, and the
+/// sound begins there. It is there much sooner.
+#[allow(clippy::too_many_arguments)]
 pub fn chair(
     song: &Song,
     stems: &BTreeMap<String, PathBuf>,
@@ -490,16 +493,61 @@ pub fn chair(
     music: &str,
     how: (&str, &str),
     turn: usize,
+    near: Option<(f32, f32)>,
 ) -> Result<(Clip, Vec<String>, Vec<String>), Fault> {
-    let few = Song { parts: parts.iter().filter_map(|i| song.parts.get(*i).cloned()).collect(), ..song.clone() };
-    let stems = stems.iter().filter(|s| few.parts.iter().any(|p| p.name.eq_ignore_ascii_case(s.0))).map(|(k, v)| (k.clone(), v.clone())).collect();
-    let r = perform(&Sheet { style: how.0.into(), effects: how.1.into(), ..sheet(&few, stems, music, turn) }, lines(&few), root, true, |_| {})?;
+    let mut few = Song { parts: parts.iter().filter_map(|i| song.parts.get(*i).cloned()).collect(), ..song.clone() };
+    let mut stems: BTreeMap<String, PathBuf> =
+        stems.iter().filter(|s| few.parts.iter().any(|p| p.name.eq_ignore_ascii_case(s.0))).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut s = Sheet { style: how.0.into(), effects: how.1.into(), ..sheet(&few, stems.clone(), music, turn) };
+    // Who plays is settled by all the notes, so that a stretch and the whole have the same people.
+    let who = perform(&s, lines(&few), root, false, |_| {})?;
+    s.instruments.iter_mut().zip(who.players).for_each(|(p, w)| p.with = w.with.ok());
+    let mut scrap = None;
+    if let Some((from, to)) = near {
+        for p in &mut few.parts {
+            p.notes.retain(|n| n.start >= from && n.start < to);
+            p.notes.iter_mut().for_each(|n| (n.start, n.end) = (n.start - from, n.end.min(to) - from));
+        }
+        if few.parts.iter().all(|p| p.notes.is_empty()) {
+            return Ok((Clip { frames: vec![[0.0; 2]; ((to - from) * RATE as f32) as usize] }, vec![], vec![]));
+        }
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = Scrap(std::env::temp_dir().join(format!("sue-no-decks-near-{}-{n}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).map_err(Fault::deck)?;
+        let mut done: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+        for file in stems.values_mut() {
+            if !done.contains_key(file) {
+                let new = dir.0.join(format!("{}.wav", done.len()));
+                Clip::part(file, from, to)?.save(&new)?;
+                done.insert(file.clone(), new);
+            }
+            *file = done[file].clone();
+        }
+        s.stems = stems;
+        scrap = Some(dir);
+    }
+    let r = perform(&s, lines(&few), root, true, |_| {})?;
+    drop(scrap);
     if r.tracks.is_empty() {
         let why = r.players.iter().find_map(|p| p.with.as_ref().err()).copied().unwrap_or("it has no notes");
         return Err(Fault::deck(format!("Nobody here can play that: {why}")));
     }
     let who = r.players.iter().filter_map(|p| Some(format!("{}: {}", p.name, p.with.as_ref().ok()?.split('/').nth(1)?))).collect();
-    Ok((mix(r.tracks.iter().map(|t| &t.1)), who, r.credits))
+    let mut c = mix(r.tracks.iter().map(|t| &t.1));
+    if let Some((from, to)) = near {
+        c.frames.truncate(((to - from) * RATE as f32) as usize);
+    }
+    Ok((c, who, r.credits))
+}
+
+/// A folder that is gone when it isn't needed any more.
+struct Scrap(PathBuf);
+
+impl Drop for Scrap {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 pub(crate) fn voice(name: &str) -> bool {

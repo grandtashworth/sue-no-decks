@@ -14,13 +14,15 @@ use decks_core::{Fault, Level, Origin, files, fx, mine, replay, shelf, touch};
 use decks_score::Kind;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A sound by itself, played over the song. The pads have the numbers below it.
 const TASTE: usize = 3000;
 /// What is tried has no file yet.
 const TRIED: &str = "tried";
+const SOON: &str = "soon";
 /// The most files the list shows.
 const MANY: usize = 2000;
 
@@ -66,6 +68,8 @@ pub enum Tk {
 pub enum TracksNews {
     Reel(PathBuf, Result<Reel, Fault>),
     Made(PathBuf, By, Result<(Reel, Vec<String>, Vec<String>), Fault>),
+    /// Only the stretch from here to there, which is there much sooner.
+    Soon(PathBuf, By, (f32, f32), Result<(Reel, Vec<String>, Vec<String>), Fault>),
     /// Which version of the pattern it is.
     Tried(u64, Result<(Clip, Vec<String>), Fault>),
     /// Sounds that were read, to be put down: where, and on which track, or each on its own.
@@ -81,6 +85,30 @@ pub enum Onto {
     Row,
     Track(usize),
 }
+
+/// Others who are learning a whole track. They stop when nobody waits for it any more.
+struct Lesson {
+    by: By,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Lesson {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+    }
+}
+
+/// What they know of it so far.
+struct Soon {
+    stem: PathBuf,
+    by: By,
+    span: (f32, f32),
+    reel: Arc<Reel>,
+}
+
+/// The first stretch is short, so that it is heard soon. While that plays there is time for more.
+const FIRST: f32 = 15.0;
+const NEXT: f32 = 30.0;
 
 /// A pattern as it was changed, in the place of what the song has there.
 pub struct Trial {
@@ -109,8 +137,12 @@ pub struct Tracks {
     pub reels: HashMap<PathBuf, Arc<Reel>>,
     made: Vec<(PathBuf, By, Arc<Reel>)>,
     asked: HashSet<PathBuf>,
-    /// The track that other people are just learning.
-    pub making: Option<(PathBuf, By)>,
+    /// The tracks that other people are just learning.
+    lessons: HashMap<PathBuf, Lesson>,
+    soon: Vec<Soon>,
+    hurry: Vec<(PathBuf, By)>,
+    /// Who plays a track instead of the song's own.
+    who: HashMap<PathBuf, String>,
     pub trial: Option<Trial>,
     pub trying: bool,
     pub piece: Option<usize>,
@@ -168,8 +200,28 @@ impl Tracks {
         t.by.as_ref().is_some_and(|b| self.made.iter().any(|m| Some(&m.0) == t.stem.as_ref() && m.1 == *b))
     }
 
+    fn stretches<'a>(&'a self, t: &'a Track) -> impl Iterator<Item = &'a Soon> {
+        self.soon.iter().filter(|s| t.stem.as_ref() == Some(&s.stem) && t.by.as_ref() == Some(&s.by))
+    }
+
+    /// Whether others play it at this moment, though they don't know all of it.
+    pub fn soon(&self, t: &Track, at: f32) -> bool {
+        self.stretches(t).any(|s| (s.span.0..s.span.1).contains(&at))
+    }
+
+    pub fn who(&self, t: &Track) -> &str {
+        t.stem.as_ref().and_then(|s| self.who.get(s)).map_or("OTHERS", |s| s)
+    }
+
     pub fn mix(&self) -> Mix {
         let mut t = self.table.clone();
+        for (i, track) in self.table.tracks.iter().enumerate().filter(|t| !self.learned(t.1)) {
+            for s in self.stretches(track) {
+                let file = Path::new(SOON).join(self.soon.iter().position(|x| std::ptr::eq(x, s)).unwrap_or(0).to_string());
+                let long = (s.span.1 - s.span.0).min(s.reel.seconds());
+                t.pieces.push(Piece { track: i, file, at: s.span.0, long, over: Some(s.stem.clone()), ..Default::default() });
+            }
+        }
         if let Some(n) = &self.trial
             && let Some(own) = t.tracks.iter().find(|t| t.stem.as_ref() == Some(&n.over)).cloned()
         {
@@ -182,6 +234,9 @@ impl Tracks {
         t.mix(|a| match a {
             Ask::Track(t) => self.reel(t).cloned(),
             Ask::File(f) if f == Path::new(TRIED) => self.trial.as_ref().map(|t| t.reel.clone()),
+            Ask::File(f) if f.starts_with(SOON) => {
+                f.file_name()?.to_str()?.parse().ok().and_then(|i: usize| self.soon.get(i)).map(|s| s.reel.clone())
+            }
             Ask::File(f) => self.reels.get(f).cloned(),
         })
     }
@@ -273,6 +328,21 @@ fn sounds_in(dir: &Path, name: &str, deep: usize, out: &mut Vec<(String, PathBuf
     }
 }
 
+/// Others play a track of the song, all of it or a stretch.
+fn learn(dir: &Path, stem: &Path, by: &By, near: Option<(f32, f32)>) -> Result<(Reel, Vec<String>, Vec<String>), Fault> {
+    let raw = mine::source(dir)?;
+    let how = (by.style.as_str(), by.effects.as_str());
+    let r = replay::chair(&raw.song, &raw.tracks, &parts(&raw, stem), &shelf::folder(), &by.music, how, by.turn, near)?;
+    Ok((Reel::new(&r.0), r.1, r.2))
+}
+
+/// "guitar: Electric Guitar Clean" without the first half, which the row says already.
+fn names(who: &[String]) -> String {
+    let mut all: Vec<&str> = who.iter().map(|w| w.split_once(": ").map_or(w.as_str(), |w| w.1)).collect();
+    all.dedup();
+    all.join(", ")
+}
+
 impl App {
     /// Where the table is kept in the project.
     fn table_file(&self, song: Option<&Path>) -> Option<PathBuf> {
@@ -293,6 +363,7 @@ impl App {
 
     /// Now and then: keep what was changed.
     pub fn tick_table(&mut self) {
+        self.hurry();
         if self.tracks.dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
             self.save_table();
         }
@@ -383,23 +454,74 @@ impl App {
                 });
             }
         }
-        if t.making.is_none()
-            && let Some(dir) = t.table.song.clone()
-            && let Some((stem, by)) = t.table.tracks.iter().filter(|x| !t.learned(x)).find_map(|x| Some((x.stem.clone()?, x.by.clone()?)))
-        {
-            t.making = Some((stem.clone(), by.clone()));
-            let post = self.post.clone();
+        // Whoever isn't wanted any more stops learning.
+        let wanted = |stem: &PathBuf, by: &By| t.table.tracks.iter().any(|x| x.stem.as_ref() == Some(stem) && x.by.as_ref() == Some(by));
+        t.lessons.retain(|stem, l| wanted(stem, &l.by));
+        let Some(dir) = t.table.song.clone() else { return };
+        let new: Vec<(PathBuf, By)> =
+            t.table.tracks.iter().filter(|x| !t.learned(x)).filter_map(|x| Some((x.stem.clone()?, x.by.clone()?))).collect();
+        for (stem, by) in new {
+            if t.lessons.contains_key(&stem) {
+                continue;
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            t.lessons.insert(stem.clone(), Lesson { by: by.clone(), stop: stop.clone() });
+            let (post, dir) = (self.post.clone(), dir.clone());
             std::thread::spawn(move || {
-                let work = || {
-                    let raw = mine::source(&dir)?;
-                    let how = (by.style.as_str(), by.effects.as_str());
-                    let r = replay::chair(&raw.song, &raw.tracks, &parts(&raw, &stem), &shelf::folder(), &by.music, how, by.turn)?;
-                    Ok((Reel::new(&r.0), r.1, r.2))
-                };
-                let r = work();
-                post(Event::Tracks(TracksNews::Made(stem, by, r)));
+                // Somebody who tries one after another doesn't want all of each. And one at a time.
+                static ONE: Mutex<()> = Mutex::new(());
+                std::thread::sleep(Duration::from_millis(2500));
+                let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                if !stop.load(Relaxed) {
+                    let r = learn(&dir, &stem, &by, None);
+                    post(Event::Tracks(TracksNews::Made(stem, by, r)));
+                }
             });
         }
+        self.hurry();
+    }
+
+    /// Until others know all of a track, they play the stretch where the song is, and then the next.
+    fn hurry(&mut self) {
+        if self.tracks.fixed || self.tracks.lessons.is_empty() {
+            return;
+        }
+        let (line, runs) = (self.song_line().0, self.player.as_ref().is_some_and(|p| p.deck == WHOLE));
+        let (long, t) = (self.tracks.long(), &mut self.tracks);
+        let Some(dir) = t.table.song.clone() else { return };
+        let mut ask = vec![];
+        for x in t.table.tracks.iter().filter(|x| !t.learned(x)) {
+            let (Some(stem), Some(by)) = (&x.stem, &x.by) else { continue };
+            if t.hurry.iter().any(|h| h.0 == *stem && h.1 == *by) {
+                continue;
+            }
+            // How far they can play on from here.
+            let mut to = line;
+            while let Some(s) = t.stretches(x).find(|s| s.span.0 <= to + 0.01 && s.span.1 > to + 0.01) {
+                to = s.span.1;
+            }
+            if to == line {
+                ask.push((stem.clone(), by.clone(), (line, line + FIRST)));
+            } else if runs && to - line < FIRST && to < long {
+                ask.push((stem.clone(), by.clone(), (to, to + NEXT)));
+            }
+        }
+        for (stem, by, span) in ask {
+            t.hurry.push((stem.clone(), by.clone()));
+            let (post, dir) = (self.post.clone(), dir.clone());
+            std::thread::spawn(move || {
+                let r = learn(&dir, &stem, &by, Some(span));
+                post(Event::Tracks(TracksNews::Soon(stem, by, span, r)));
+            });
+        }
+    }
+
+    /// The names of the tracks that others are learning.
+    pub fn learning(&self) -> Option<String> {
+        let t = &self.tracks;
+        let all: Vec<&str> =
+            t.table.tracks.iter().filter(|x| x.stem.as_ref().is_some_and(|s| t.lessons.contains_key(s))).map(|x| x.name.as_str()).collect();
+        (!all.is_empty()).then(|| all.join(", "))
     }
 
     /// Something about it is different: hear it at once, in the same place.
@@ -520,10 +642,11 @@ impl App {
             }
             TracksNews::Made(stem, by, r) => {
                 let t = &mut self.tracks;
-                if t.making.take_if(|m| m.0 == stem && m.1 == by).is_none() {
+                if t.lessons.get(&stem).is_none_or(|l| l.by != by) {
                     // Another song is on the table by now.
                     return;
                 }
+                t.lessons.remove(&stem);
                 match r {
                     Err(f) => {
                         t.table.tracks.iter_mut().filter(|x| x.stem.as_ref() == Some(&stem) && x.by.as_ref() == Some(&by)).for_each(|x| x.by = None);
@@ -537,10 +660,41 @@ impl App {
                         }
                         t.made.push((stem.clone(), by.clone(), reel.into()));
                         t.table.tracks.iter_mut().filter(|x| x.stem.as_ref() == Some(&stem)).for_each(|x| x.thanks = thanks.clone());
-                        self.say(Origin::Deck, Level::Good, format!("In the song now: {}", who.join(", ")));
+                        t.soon.retain(|s| s.stem != stem);
+                        t.who.insert(stem.clone(), names(&who));
+                        self.say(Origin::Deck, Level::Good, format!("All through the song now: {}", who.join(", ")));
                     }
                 }
                 self.heard_table();
+            }
+            TracksNews::Soon(stem, by, span, r) => {
+                let t = &mut self.tracks;
+                t.hurry.retain(|h| *h != (stem.clone(), by.clone()));
+                if t.lessons.get(&stem).is_none_or(|l| l.by != by) {
+                    return;
+                }
+                match r {
+                    Err(f) => {
+                        t.lessons.remove(&stem);
+                        t.table.tracks.iter_mut().filter(|x| x.stem.as_ref() == Some(&stem)).for_each(|x| x.by = None);
+                        self.fault(f);
+                    }
+                    Ok((reel, who, thanks)) => {
+                        // Those of before aren't heard any more, and the last few are enough.
+                        t.soon.retain(|s| s.stem != stem || s.by == by);
+                        if t.soon.iter().filter(|s| s.stem == stem).count() > 3 {
+                            let i = t.soon.iter().position(|s| s.stem == stem).unwrap_or(0);
+                            t.soon.remove(i);
+                        }
+                        if !who.is_empty() {
+                            t.who.insert(stem.clone(), names(&who));
+                            t.table.tracks.iter_mut().filter(|x| x.stem.as_ref() == Some(&stem)).for_each(|x| x.thanks = thanks.clone());
+                        }
+                        t.soon.push(Soon { stem, by, span, reel: reel.into() });
+                    }
+                }
+                self.heard_table();
+                self.hurry();
             }
             TracksNews::Tried(v, r) => {
                 self.tracks.trying = false;
@@ -719,6 +873,11 @@ impl App {
 
     fn choices(&self, turn: usize) -> By {
         let a = &self.apart;
+        if self.page == Page::Apart && !a.one {
+            // Only what is on show counts: the picked instrument's settings.
+            let by = self.tracks.track.and_then(|i| self.tracks.table.tracks.get(i)).and_then(|t| t.by.clone());
+            return By { turn, ..by.unwrap_or_default() };
+        }
         By { music: a.music().into(), style: a.style.into(), effects: a.effects.into(), turn }
     }
 
@@ -928,9 +1087,8 @@ impl App {
         let some = t.chosen.len();
         if t.wanted || t.reading() > 0 {
             (2, format!("Reading the tracks.. {} to go.{}", t.reading(), if t.wanted { " It plays by itself." } else { "" }))
-        } else if let Some((stem, _)) = &t.making {
-            let name = t.table.tracks.iter().find(|t| t.stem.as_ref() == Some(stem)).map_or("", |t| &t.name);
-            (3, format!("Others are learning {name}. The song goes on, and they come in when they know it: up to half a minute."))
+        } else if let Some(name) = self.learning() {
+            (3, format!("Others are learning {name}. They come in where the song is now, and know all of it a little later."))
         } else if some > 0 {
             (1, format!("{some} picked. ADD puts them down at the line, or drag them onto the tracks."))
         } else if t.table.tracks.is_empty() {
@@ -1082,6 +1240,7 @@ mod tests {
             let from = Instant::now();
             while !ok(a) {
                 assert!(from.elapsed() < Duration::from_secs(60), "{what} never came");
+                a.tick();
                 if let Ok(e) = rx.recv_timeout(Duration::from_millis(5)) {
                     a.hear(e);
                 }
@@ -1106,10 +1265,21 @@ mod tests {
         assert!(a.tracks.table.pieces.iter().all(|p| p.over.is_some() && p.file.is_file()));
         let went = a.song_line().0 - at - start.elapsed().as_secs_f32();
         assert!(runs(&a) && went.abs() < 0.3, "the song went on meanwhile: {went}");
-        a.tracks.track = a.tracks.table.tracks.iter().position(|t| t.kind == Some(Kind::Bass));
-        a.table(Tk::Others);
-        wait(&mut a, "the whole bass by others", &|a| a.tracks.making.is_none());
-        assert!(runs(&a) && a.tracks.learned(&a.tracks.table.tracks[a.tracks.track.unwrap()]));
+        a.apart.one = false;
+        // The slowest there is. Two presses: the first one isn't waited for.
+        let i = a.tracks.table.tracks.iter().position(|t| t.kind == Some(Kind::Guitar)).unwrap();
+        a.apart(crate::apart::Apart::Swap(i));
+        a.apart(crate::apart::Apart::Swap(i));
+        let on = move |a: &App| a.tracks.soon(&a.tracks.table.tracks[i], a.song_line().0) || a.tracks.learned(&a.tracks.table.tracks[i]);
+        wait(&mut a, "others play the guitar where the song is", &on);
+        let gone = std::cell::Cell::new(0);
+        wait(&mut a, "and all of it", &|a| {
+            // The desk looks after it many times a second.
+            gone.set(gone.get() + usize::from(!on(a)));
+            a.tracks.lessons.is_empty()
+        });
+        assert_eq!(gone.get(), 0, "the song's own guitar came back in between");
+        assert!(runs(&a) && a.tracks.learned(&a.tracks.table.tracks[i]));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

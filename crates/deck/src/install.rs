@@ -61,6 +61,8 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize
     if demo {
         fill(&mut app);
     }
+    // On TAKE APART: one loop large instead of everybody.
+    app.apart.one = step > 0;
     app.guide(crate::guide::Guide::Step(step));
     if let Some(p) = crate::pages::PAGES.get(page) {
         app.turn(p.0);

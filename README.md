@@ -142,7 +142,7 @@ A recording is a set of patterns, each with its place in time. TAKE APART splits
 
 ![The whole song on tracks](docs/tracks.jpg)
 
-The song's tracks are added up while they play, so most of what you change is in the next tenth of a second: MUTE, SOLO, levels, and clips you add, drag or cut. Notes that nobody has played yet have to be played first: a changed pattern takes about a second, a whole instrument through a whole song from a few seconds to half a minute. The song goes on meanwhile, and the new sound comes in at the same place by itself. None of it uses Suno or costs anything.
+The song's tracks are added up while they play, so most of what you change is in the next tenth of a second: MUTE, SOLO, levels, and clips you add, drag or cut. Notes that nobody has played yet have to be played first: a changed pattern takes about a second, another instrument comes in after about five, where the song is just then, and learns the rest of it while you listen. None of it uses Suno or costs anything.
 
 The whole song is there as a script too: every note of every player as text, which you or an AI can change. OPEN THE SCRIPT, save it, press REGENERATE, and it is played that way. TIME puts it in 6/8 or another beat. How to read it: [docs/song-script.md](docs/song-script.md).
 

@@ -49,6 +49,15 @@ type Line = (Option<(String, Origin)>, Level, String);
 /// Everything needed to draw a control. If it hasn't changed, it isn't drawn again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Look {
+    /// An instrument of the song, and who plays it.
+    Who {
+        name: String,
+        who: String,
+        picked: bool,
+        other: bool,
+    },
+    /// What it plays just now.
+    Loops(Box<crate::loops_desk::Loops>),
     /// `tag` is the price, on keys that reach Suno.
     Key {
         label: String,
@@ -198,6 +207,7 @@ pub struct Desk {
     /// How the sound on each deck looks. Working it out goes through the whole sound.
     pub peaks: RefCell<[(u64, usize, Vec<f32>); 2]>,
     /// Each line of the song without the moving line on it, and what it was drawn from.
+    pub loops_kept: RefCell<std::collections::HashMap<usize, (crate::loops_desk::Loops, Pixmap)>>,
     pub tracks_kept: RefCell<std::collections::HashMap<usize, (crate::tracks_desk::Row, Pixmap)>>,
     pub rows: RefCell<[Option<(crate::bench_desk::Row, Pixmap)>; decks_core::song::LANES.len()]>,
 }
@@ -216,6 +226,7 @@ impl Desk {
             scale,
             peaks: RefCell::default(),
             rows: RefCell::default(),
+            loops_kept: RefCell::default(),
             tracks_kept: RefCell::default(),
         }
     }
@@ -342,12 +353,14 @@ impl Desk {
             let to = STAGES[now + 1].0;
             out.push(key(r.right(230.0f32.min(r.w * 0.2)).inset(2.0), Act::Step(now + 1), &format!("ON TO {to} >"), false, Tone::Green, false));
         }
+        // The pages keep their size whether something is heard or not.
+        let wide = r.w * 0.17;
         if app.sounding() {
             out.push(key(r.right(170.0f32.min(r.w * 0.16)).inset(2.0), Act::Hush, "STOP THE SOUND", false, Tone::Red, false));
         }
         let pages = STAGES[now].1;
         if pages.len() > 1 {
-            let mut keys = r.left(r.w * 0.17 * pages.len() as f32);
+            let mut keys = r.left(wide * pages.len() as f32);
             keys.w = keys.w.min(self.w);
             for (i, p) in pages.iter().enumerate() {
                 let name = PAGES.iter().find(|x| x.0 == *p).map_or("", |x| x.1);
@@ -401,15 +414,15 @@ impl Desk {
             }
             Page::Apart => {
                 let mut left = all.left(w * 0.54);
-                let song = left.bottom(h * 0.235);
+                let song = left.bottom(h * 0.225);
                 let songs = left.left(w * 0.30);
                 let found = left;
-                let remix = all.bottom(h * 0.215);
+                let remix = all.bottom(h * 0.225);
                 vec![
                     (songs, "1  PICK A SONG"),
                     (found, "2  PICK A PATTERN"),
                     (all, "3  HEAR IT, CHANGE IT, USE IT"),
-                    (remix, "WHO PLAYS IT: THIS PATTERN, OR EVERYBODY"),
+                    (remix, "WHO PLAYS IT, AND HOW"),
                     (song, "THE WHOLE SONG"),
                 ]
             }
@@ -1444,6 +1457,8 @@ impl Desk {
             Look::Track(t) => self.draw_track(w.act, p, r, t),
             Look::Times(t) => self.draw_times(p, r, t),
             Look::Level(at, text) => self.draw_level(p, r, *at, text),
+            Look::Who { name, who, picked, other } => self.draw_who(p, r, name, who, *picked, *other),
+            Look::Loops(l) => self.draw_loops(w.act, p, r, l),
             Look::Grid(g) => self.draw_grid(p, r, g),
             Look::Strip(s) => self.draw_strip(p, r, s),
             Look::Stompbox(s) => self.draw_stompbox(p, r, s),
@@ -1835,7 +1850,7 @@ fn enamel(stage: usize) -> Rgb {
 
 /// Whether this is something that goes down when it is pressed.
 pub fn moves(l: &Look) -> bool {
-    matches!(l, Look::Key { .. } | Look::Rig(_) | Look::Shelf(..) | Look::Song { .. } | Look::Card { .. })
+    matches!(l, Look::Who { .. } | Look::Key { .. } | Look::Rig(_) | Look::Shelf(..) | Look::Song { .. } | Look::Card { .. })
 }
 
 /// A key that is held down: in the shadow of the ones around it.
@@ -2030,6 +2045,7 @@ mod tests {
                 app.tracks = Default::default();
                 if i > 0 {
                     app.apart.demo();
+                    app.apart.one = i == 2;
                     app.tracks.demo();
                     app.casting.demo();
                 }

@@ -14,6 +14,7 @@ mod explain;
 mod guide;
 mod guide_desk;
 mod install;
+mod loops_desk;
 mod material;
 mod pace;
 mod pages;
@@ -526,6 +527,16 @@ impl Shell {
                 let t = ((self.mouse.0 - w.at.x) / w.at.w).clamp(0.0, 1.0);
                 if let Some((_, long)) = self.app.apart.picture {
                     self.app.play_whole(t * long);
+                }
+            }
+            Act::Apart(Apart::Loop(i)) => {
+                self.app.act(w.act);
+                if twice {
+                    let (from, long) = loops_desk::window(&self.app);
+                    let t = from + ((self.mouse.0 - w.at.x) / w.at.w).clamp(0.0, 1.0) * long;
+                    if let Some(n) = loops_desk::loop_at(&self.app, i, t) {
+                        self.app.act(Act::Apart(Apart::Pick(n)));
+                    }
                 }
             }
             Act::Grid => {

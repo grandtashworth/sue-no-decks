@@ -4,6 +4,22 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-28
+
+### Added
+
+- **Everybody at once.** On TAKE APART, panel 3 shows every instrument of the song with the notes and loops it plays just now, eight bars at a time, and turns over by itself as the song goes on. Double-click a loop to see it large and change it.
+- **Click an instrument and swap it.** Each one has a SWAP key, and the settings below are for the one that is picked. Others play the stretch where the song is within a few seconds, and learn the rest while you listen. Before, a guitar took up to half a minute to come in. The same goes for ALL TRACKS and SWAP ALL.
+
+### Changed
+
+- The list of patterns says how many there are and that the wheel shows more, and NOW stands beside those that are heard.
+
+### Fixed
+
+- The page keys became narrower and jumped as soon as something played.
+- The panels of TAKE APART end at the same height, and long labels have room.
+
 ## [0.25.0] - 2026-12-28
 
 ### Added

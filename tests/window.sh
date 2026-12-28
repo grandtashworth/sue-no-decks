@@ -125,8 +125,9 @@ long=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/My Song
 python3 -c "import sys; sys.exit(not 45 < $long < 130)" || fail "the saved song is $long s long"
 # Taking apart: a pattern of a song from before, one square pressed, saved beside the first one.
 go apart; until_ok has deck_status '{}' '"page": "apart"' || fail "TAKE APART did nothing"
-page 200 257; until_ok has deck_status '{}' 'PLAY it' || fail "a song on the shelf didn't open: $(say deck_status | grep next)"
-page 1052 502; page 1139 627
+page 200 257; until_ok has deck_status '{}' 'see what everybody plays' || fail "a song on the shelf didn't open: $(say deck_status | grep next)"
+page 1404 230; until_ok has deck_status '{}' 'PLAY it' || fail "ONE LOOP: $(say deck_status | grep next)"
+page 1052 494; page 1142 620
 until_ok grep -q 'kick .*|X\.x\.X' "$apart/BEAT 1 MINE 1.txt" || fail "the changed pattern: $(cat "$apart"/*.txt; say deck_console | tail -4)"
 [ -s "$apart/BEAT 1 MINE 1.gp5" ] && [ -s "$apart/BEAT 1 MINE 1.mid" ] || fail "no tab or MIDI of the pattern"
 ! grep -q 'x' "$apart/BEAT 1.txt" || fail "the first pattern was changed"

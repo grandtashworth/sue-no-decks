@@ -5,6 +5,7 @@ use crate::app::{Act, App, Field};
 use crate::bench_desk::{MINT, PINK, SKY, VIOLET};
 use crate::desk::{Desk, Look, Tone, Widget, glass, key, speed_line};
 use crate::paint::{Face, Fonts, Painter, Rect, blend, ink};
+use crate::tracks::Tk;
 use decks_core::pattern::{Pattern, row};
 use decks_score::{BAR, Kind};
 use std::sync::Arc;
@@ -116,10 +117,11 @@ impl Desk {
             (Apart::Stay, "KEEP IT IN THE SONG", app.tracks.trial.is_some(), app.tracks.trial.is_none()),
             (Apart::Table, "ALL TRACKS..", false, none),
         ];
-        for (i, (act, label, lit, dead)) in keys.into_iter().enumerate() {
-            out.push(key(row.cell(i, 6, 1).inset(2.0), Act::Apart(act), label, lit, Tone::Green, dead));
+        let mut left = row;
+        for ((act, label, lit, dead), w) in keys.into_iter().zip([0.17, 0.14, 0.14, 0.16, 0.23, 0.16]) {
+            out.push(key(left.left(row.w * w).inset(2.0), Act::Apart(act), label, lit, Tone::Green, dead));
         }
-        let mut side = r.left(118.0);
+        let mut side = r.left(142.0);
         r.left(4.0);
         let time = if long > 0.0 { format!("{} OF {}", clock(at), clock(long)) } else { "-".into() };
         out.push(Widget {
@@ -224,7 +226,7 @@ impl Desk {
     fn apart_found(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
         let a = &app.apart;
         let title = a.open.as_ref().map_or(String::new(), |o| o.title.clone());
-        out.push(words(r.top(26.0), title));
+        let head = r.top(26.0);
         let dead = a.open.is_none() || a.job.is_some();
         let time = crate::apart::TIMES[a.time];
         let row = r.bottom(38.0);
@@ -235,15 +237,18 @@ impl Desk {
         r.bottom(6.0);
         let lines = (r.h / 24.0).max(1.0) as usize;
         let from = a.scroll.1.min(a.patterns.len().saturating_sub(lines));
+        // The bass and the guitars are further down, and nobody would know.
+        let more = a.patterns.len() > lines;
+        let title = crate::desk::cut(&title, if more { 24 } else { 50 });
+        out.push(words(head, if more { format!("{title}: {}-{} of {}, wheel for more", from + 1, from + lines, a.patterns.len()) } else { title }));
         for i in 0..lines {
             let at = r.cell(i, 1, lines);
             out.push(match a.patterns.get(from + i) {
                 Some((_, p)) => {
                     let times = p.places.len().max(1);
                     let facts = format!("{} BAR{} {times:>2}x", p.bars, if p.bars == 1 { " " } else { "S" });
-                    // The blank keeps room for the word PLAY, so nothing jumps when it comes on.
-                    let look =
-                        Look::Song { title: p.name.clone(), facts, hear: " ", picked: a.picked == Some(from + i), playing: app.heard(from + i) };
+                    let facts = if app.heard(from + i) { format!("NOW  {facts}") } else { facts };
+                    let look = Look::Song { title: p.name.clone(), facts, hear: "", picked: a.picked == Some(from + i), playing: false };
                     Widget { at, act: Act::Apart(Apart::Pick(from + i)), look }
                 }
                 None => words(at, if i == 0 && a.open.is_some() { "No patterns were found in this one." } else { "" }),
@@ -253,6 +258,15 @@ impl Desk {
 
     fn apart_hear(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
         let a = &app.apart;
+        let mut views = r.top(36.0);
+        let half = views.left(views.w * 0.5);
+        let name = a.shown().map_or("ONE LOOP".into(), |p| format!("ONE LOOP: {}", p.name));
+        out.push(key(half.inset(2.0), Act::Apart(Apart::View(true)), "EVERYBODY, AS IT PLAYS", !a.one, Tone::Green, false));
+        out.push(key(views.inset(2.0), Act::Apart(Apart::View(false)), &crate::desk::cut(&name, 34), a.one, Tone::Green, a.shown().is_none()));
+        r.top(4.0);
+        if !a.one {
+            return self.everybody(app, r, out);
+        }
         let Some(p) = a.shown() else {
             return out.push(words(r, "Pick a pattern. It shows as a grid here: a row for each drum or note, a square for each step. You can click the squares to change it."));
         };
@@ -262,8 +276,8 @@ impl Desk {
         let use_it = [
             (Apart::Pad, "PUT IT ON A PAD", false),
             (Apart::Save, "SAVE MY VERSION", !a.changed()),
-            (Apart::Tab, "OPEN AS TAB", p.kind == Kind::Voice),
-            (Apart::Sheet, "OPEN AS SHEET MUSIC", false),
+            (Apart::Tab, "AS TAB", p.kind == Kind::Voice),
+            (Apart::Sheet, "AS SHEET MUSIC", false),
         ];
         for (i, (act, label, dead)) in use_it.into_iter().enumerate() {
             put(last.cell(i, 4, 1), act, label, false, dead);
@@ -309,21 +323,33 @@ impl Desk {
     fn apart_remix(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
         let a = &app.apart;
         let mut row = r.top(44.0);
+        // With everybody on show it is about the picked instrument, else about the loop.
+        let t = &app.tracks;
+        let pick = t.track.filter(|i| app.can_swap(*i));
+        let by = pick.and_then(|i| t.table.tracks[i].by.clone()).unwrap_or_default();
+        let none = !a.one && pick.is_none();
         let dead = a.open.is_none() || a.job.is_some();
         let mut set = |mut row: Rect, down, up, name, value: &str| {
-            out.push(key(row.left(38.0).inset(2.0), Act::Apart(down), "<", false, Tone::Green, false));
-            out.push(key(row.right(38.0).inset(2.0), Act::Apart(up), ">", false, Tone::Green, false));
+            out.push(key(row.left(38.0).inset(2.0), down, "<", false, Tone::Green, none));
+            out.push(key(row.right(38.0).inset(2.0), up, ">", false, Tone::Green, none));
             out.push(Widget { at: row.inset(2.0), act: Act::Nothing, look: Look::Readout { name, value: value.into(), tone: Tone::Green } });
         };
-        let any = |v: &'static str, or| if v.is_empty() { or } else { v };
-        set(row.left(row.w * 0.5), Apart::Music(false), Apart::Music(true), "INSTRUMENTS FOR", any(a.music(), "ANY"));
-        set(row, Apart::Style(false), Apart::Style(true), "PLAYED LIKE", any(a.style, "AS THE MUSIC"));
+        fn any<'a>(v: &'a str, or: &'a str) -> &'a str {
+            if v.is_empty() { or } else { v }
+        }
+        let act = |one: fn(bool) -> Apart, all: fn(bool) -> Tk, up| if a.one { Act::Apart(one(up)) } else { Act::Tracks(all(up)) };
+        let (music, style, effects) = if a.one { (a.music(), a.style, a.effects) } else { (&*by.music, &*by.style, &*by.effects) };
+        let m = |up| act(Apart::Music, Tk::Music, up);
+        set(row.left(row.w * 0.5), m(false), m(true), "INSTRUMENTS FOR", any(music, "ANY"));
+        let m = |up| act(Apart::Style, Tk::Style, up);
+        set(row, m(false), m(true), "PLAYED LIKE", any(style, "AS THE MUSIC"));
         let mut row = r.top(44.0);
-        set(row.left(row.w * 0.5), Apart::Effects(false), Apart::Effects(true), "EFFECTS", any(a.effects, "AS THE MUSIC"));
+        let m = |up| act(Apart::Effects, Tk::Effects, up);
+        set(row.left(row.w * 0.5), m(false), m(true), "EFFECTS", any(effects, "AS THE MUSIC"));
         out.push(key(row.cell(0, 2, 1).inset(2.0), Act::Apart(Apart::All), "SWAP ALL, LIVE", false, Tone::Green, dead));
         out.push(key(row.cell(1, 2, 1).inset(2.0), Act::Apart(Apart::Remix), "MAKE A FILE", false, Tone::Green, dead));
         if r.h > 20.0 {
-            out.push(words(r, "< and > change the picked pattern at once. SWAP ALL does the rest, while the song plays."));
+            out.push(words(r, "< and > change what is picked above. SWAP ALL does the rest, while the song plays."));
         }
     }
 

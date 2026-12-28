@@ -31,7 +31,7 @@ crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes d
 crates/link   Claude's way in: a socket per project, and the stdio MCP server
 crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs, and what to do next), desk.rs (layout, drawing),
               guide.rs (STEP BY STEP), guide_desk.rs (what that looks like),
-              apart.rs (taking a song apart), apart_desk.rs (what that looks like), pace.rs (the speed of decks and patterns),
+              apart.rs (taking a song apart), apart_desk.rs (what that looks like), loops_desk.rs (every instrument at once, as the song goes on), pace.rs (the speed of decks and patterns),
               tracks.rs (the song on tracks, and what plays it), tracks_desk.rs (what that looks like),
               bench.rs (building a song from pads), bench_desk.rs (what that looks like),
               casting.rs (the page where players are approved), casting_desk.rs (what that looks like),

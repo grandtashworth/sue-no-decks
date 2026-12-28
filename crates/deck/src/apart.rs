@@ -5,6 +5,7 @@ use crate::bench::New;
 use crate::pages::Page;
 use crate::patterns;
 use crate::sound::Player;
+use crate::tracks::Tk;
 use decks_core::audio::{Clip, RATE};
 use decks_core::mine::{self, Shelved};
 use decks_core::music::{self, Track};
@@ -30,6 +31,12 @@ pub enum Apart {
     Take,
     Stop,
     Pick(usize),
+    /// Everybody at once, or one loop large.
+    View(bool),
+    /// An instrument of the song: its name, what it plays, and others in its place.
+    Who(usize),
+    Loop(usize),
+    Swap(usize),
     Play,
     /// The whole song, from where it was.
     Song,
@@ -116,6 +123,10 @@ pub struct Taken {
     pub open: Option<Shelved>,
     pub patterns: Vec<(PathBuf, Pattern)>,
     pub picked: Option<usize>,
+    /// One loop is shown large, and not everybody at once.
+    pub one: bool,
+    /// What each track of the song plays, by its name.
+    pub notes: std::collections::HashMap<String, crate::loops_desk::Notes>,
     /// The picked one, with the changes made to it.
     pub now: Option<Pattern>,
     /// What it was, and whether other instruments played it.
@@ -184,7 +195,36 @@ impl Taken {
             "name: BASS RIFF 1\nkind: bass\nbpm: 98\nplayed at: 12.2-17.1, 22.0-26.9\nG1 |......X-....x...|................|\nE1 |X--x.x....X-..x.|X--x.x..X---....|\nD1 |................|............X---|",
         ];
         self.patterns = texts.iter().filter_map(|t| Some((PathBuf::new(), Pattern::read(t).ok()?))).collect();
+        self.demo_notes();
         self.show(1);
+    }
+
+    /// The loops again and again, so there is something to see.
+    fn demo_notes(&mut self) {
+        let mut notes: std::collections::HashMap<&str, Vec<decks_score::Note>> = Default::default();
+        for (_, p) in &mut self.patterns {
+            let (long, step) = (p.beats() as f32 * 60.0 / p.bpm, 60.0 / p.bpm / p.steps as f32);
+            let bar = 0.612 * 4.0;
+            let bars = (0..80).filter(|i| match p.name.as_str() {
+                "DRUMS BEAT 1" => i % 4 != 3,
+                "DRUMS FILL 1" => i % 4 == 3,
+                _ => i % 2 == 0,
+            });
+            p.places = bars.map(|i| 0.4 + i as f32 * bar).map(|t| (t, t + long)).collect();
+            // What the guitar and the singer do is near enough to the bass for a picture.
+            let to: &[(&str, u8)] = if p.name.starts_with("DRUMS") { &[("DRUMS", 0)] } else { &[("BASS", 0), ("GUITAR", 12), ("VOCALS", 24)] };
+            for (name, up) in to {
+                notes.entry(name).or_default().extend(p.places.iter().flat_map(|x| {
+                    p.hits.iter().map(move |h| decks_score::Note {
+                        start: x.0 + (h.at as f32 + f32::from(*up) * 0.25) * step,
+                        end: x.0 + (h.at + h.len) as f32 * step + f32::from(*up) * 0.02,
+                        pitch: h.pitch + up,
+                        loud: h.loud,
+                    })
+                }));
+            }
+        }
+        self.notes = notes.into_iter().map(|(k, v)| (k.into(), crate::loops_desk::Notes(Arc::new(v)))).collect();
     }
 
     pub fn stop(&mut self) {
@@ -242,6 +282,17 @@ impl App {
         let a = &self.apart;
         if let Some(j) = &a.job {
             return (1, format!("{}. You can go on with something else meanwhile.", j.step));
+        }
+        if !a.one && a.open.is_some() && !self.table_waits() {
+            let says = if let Some(name) = self.learning() {
+                format!("Others are learning {name}. They come in where the song is now, and know all of it a little later.")
+            } else if self.hears(WHOLE) {
+                "Click an instrument, then SWAP or TRY OTHERS: you hear it in the song in a few seconds. Double-click a loop to change its notes."
+                    .into()
+            } else {
+                "PLAY THE SONG and see what everybody plays. SWAP puts others in the place of an instrument.".into()
+            };
+            return (3, says);
         }
         if a.now.is_some() {
             return (
@@ -321,6 +372,7 @@ impl App {
         (a.open, a.scroll.1) = (Some(s), 0);
         a.other = false;
         a.show(0);
+        a.one = false;
         (a.picture, a.song_at) = (None, 0.0);
         self.player.take_if(|p| p.deck == TAPE || p.deck == WHOLE);
         if self.apart.fixed {
@@ -328,6 +380,7 @@ impl App {
         }
         let (post, dir) = (self.post.clone(), self.apart.open.as_ref().map(|o| o.dir.clone()).unwrap_or_default());
         self.lay_table(Some(&dir));
+        self.read_notes(&dir);
         std::thread::spawn(move || {
             let r = whole(&dir).map(|c| {
                 let step = c.frames.len().div_ceil(STROKES).max(1);
@@ -337,6 +390,18 @@ impl App {
             });
             post(Event::Apart(ApartNews::Picture(dir, r)));
         });
+    }
+
+    /// What everybody plays, on the tracks they are on.
+    fn read_notes(&mut self, dir: &std::path::Path) {
+        self.apart.notes.clear();
+        // A song that can't be read said so already.
+        let Ok(raw) = mine::source(dir) else { return };
+        for t in &self.tracks.table.tracks {
+            let on = |p: &&decks_score::Part| t.name.split(" + ").any(|n| p.name.eq_ignore_ascii_case(n));
+            let all = raw.song.parts.iter().filter(on).flat_map(|p| p.notes.iter().copied()).collect();
+            self.apart.notes.insert(t.name.clone(), crate::loops_desk::Notes(Arc::new(all)));
+        }
     }
 
     fn hears(&self, deck: usize) -> bool {
@@ -710,7 +775,18 @@ impl App {
                     self.play_whole(self.apart.song_at);
                 }
             }
+            Apart::View(all) => self.apart.one = !all,
+            Apart::Who(i) | Apart::Loop(i) => self.table(Tk::Track(i)),
+            Apart::Swap(i) => {
+                self.table(Tk::Track(i));
+                let had = self.tracks.table.tracks.get(i).is_some_and(|t| t.by.is_some());
+                self.table(if had { Tk::Another } else { Tk::Others });
+                if !self.hears(WHOLE) && !self.table_waits() {
+                    self.play_whole(self.apart.song_at);
+                }
+            }
             Apart::Pick(i) => {
+                self.apart.one = true;
                 if self.apart.picked == Some(i) {
                     return;
                 }
@@ -800,7 +876,7 @@ impl App {
 
     /// What the space bar does here: stop what plays, else play the pattern.
     pub fn apart_space(&self) -> Apart {
-        if self.hears(WHOLE) || self.table_waits() { Apart::Song } else { Apart::Play }
+        if self.hears(WHOLE) || self.table_waits() || !self.apart.one { Apart::Song } else { Apart::Play }
     }
 
     /// Leave the song where it is, to go on from there.
@@ -894,6 +970,11 @@ pub fn about(app: &App, a: Apart) -> String {
         Apart::Save => "Saves your version beside the first one, with tab, sheet music and MIDI. KEEP IT IN THE SONG puts it in the song.",
         Apart::Tab => "Opens the pattern as guitar tab, in TuxGuitar if you have it. Saves your changes first.",
         Apart::Sheet => "Opens the pattern as sheet music, in MuseScore if you have it. Saves your changes first.",
+        Apart::View(true) => "Shows every instrument of the song at once, with the loops they play as it goes on.",
+        Apart::View(false) => "Shows the picked loop large, to change its notes.",
+        Apart::Who(_) => "Picks this instrument. The keys below change who plays it, all through the song.",
+        Apart::Loop(_) => "What this instrument plays now. Click to pick it. Double-click a loop to see it large and change its notes.",
+        Apart::Swap(_) => "Puts others in the place of this instrument, all through the song, while it plays. Each press gives others. AS IN THE SONG brings the first one back.",
         Apart::Back => "Five seconds back in the song.",
         Apart::On => "Five seconds on in the song.",
         Apart::Round if app.tracks.round.is_some() => "Stops going round, and plays on.",
