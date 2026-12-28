@@ -12,6 +12,7 @@ cargo clippy --all-targets -- -D warnings     # CI fails on any warning
 cargo fmt
 target/debug/sue-no-decks --snapshot /tmp/a.png --size 2880x1620 --demo   # look at the desk without a window
 tests/window.sh target/debug/sue-no-decks [shots/]    # real mouse and keyboard, on Xvfb :97
+tests/live.sh target/debug/sue-no-decks               # a pedal stepped on while a sound plays, recorded from a made-up sound card
 tests/ear.sh target/release/sue-no-decks-ear ~/.local/share/sue-no-decks/models/htdemucs-6s.onnx [folder/]    # how well it hears. AGAIN=1 with the same folder skips the slow half
 claude plugin validate plugin
 ```
@@ -21,7 +22,7 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), touch.rs (how notes are glued together, by instrument and by style), fx.rs (effects, the stage that puts a player near or far, and measuring a sound to match it), pedals.rs (boxes to stack, and finding the stack that sounds like a song), hear.rs (hears in a song's own track which notes are struck and how long they are held), replay.rs (plays a whole song again from a song sheet), rewrite.rs (a song as a script, and a changed script as a song), listen.rs (reads a line out of its track, and how sure a note is), pattern.rs (beats, fills and riffs: found, written as text, played), jury.rs (which instruments go together: judges that measure, complain and vote), mine.rs (the shelves of songs taken apart), music.rs (the person's own collection), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
+crates/core   recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), touch.rs (how notes are glued together, by instrument and by style), fx.rs (effects, the stage that puts a player near or far, and measuring a sound to match it), pedals.rs (boxes to stack, and finding the stack that sounds like a song), live.rs (a board that can be changed while a sound goes through it), hear.rs (hears in a song's own track which notes are struck and how long they are held), replay.rs (plays a whole song again from a song sheet), rewrite.rs (a song as a script, and a changed script as a song), listen.rs (reads a line out of its track, and how sure a note is), pattern.rs (beats, fills and riffs: found, written as text, played), jury.rs (which instruments go together: judges that measure, complain and vote), mine.rs (the shelves of songs taken apart), music.rs (the person's own collection), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
 crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML; script.rs (every note as text), proof.rs (the rules of music). No audio, no window
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
@@ -55,6 +56,8 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Say whose tip it is**: Suno's, ours, or other people's. Brackets and style words are hints to Suno, never promises.
 - **The style changes, the notes don't.** `touch::plan` decides how each note is played, `touch::play` joins the recordings. Notes from a real performance keep their time and loudness. After a change make the same pattern in all styles (`pattern FILE.txt --style ALL`) and listen.
 - **A pedal does one thing.** Every dial goes from 0 to 10, a board can be written down and read again, and names are jokes, never a trademark. `pedals::fit` measures (`print`), it never guesses.
+- **Every box is one machine for both.** `pedals::unit` and `fx::unit` keep their own memory, so a whole file and a sound that is playing go through the same code. Never work something out from the whole sound inside one.
+- **What a person steps on is heard at once.** `sound::pump` works a little ahead of the sound card, whose own thread never waits. After a change there run `tests/live.sh`, also with every processor busy.
 - **A judge measures one thing and says why.** Before believing a judge in `jury.rs`, check it another way on real recordings: TUNER once called every real string sharp.
 - **A replay is held against the song's own tracks**, never against taste: `replay.rs` fits squeeze, room, tone, width and level to them. A sheet that names its own `effects` is left alone.
 - **The rules of music don't know if a score is right.** A true score and a wrong one get the same mark. Only `rewrite::check` with the recording tells them apart, and `mend` harms notes that were right, so it never runs by itself.

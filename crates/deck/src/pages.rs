@@ -105,6 +105,8 @@ impl App {
         if page == Page::Pedals {
             self.open_boards();
             self.tune();
+            self.pick_up();
+            self.wire();
         }
         if page != Page::Pedals {
             crate::stomp::silence(self);

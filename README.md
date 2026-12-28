@@ -36,7 +36,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
 | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
 | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
-| **PEDALS** | stack pedals and amplifiers, match them to the sound of a song, and place each player near or far | free |
+| **PEDALS** | step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
 | **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
 | **MY VOICE** | record, clean it up, make a Suno voice | free to record |
 
@@ -144,7 +144,9 @@ EFFECTS is what the sounds go through: pedals, amplifier, echo, room. Left at AS
 
 ![Pedals on a board](docs/pedals.png)
 
-On PEDALS each box does one thing and the sound goes through them from left to right. Choose what goes through (deck A, a pattern from TAKE APART, or one of the players of BUILD A SONG), press PLAY, and turn the dials while it goes round. WITHOUT and THE SONG are for comparing.
+On PEDALS each box does one thing and the sound goes through them from left to right. Step on one while something plays and you hear it at once, in the middle of a note. The same goes for its switch, its dials, the order of the boxes and where the player stands. If something plays when you open the page, it goes on and the pedals are for that: deck A or B, a song in MY SONGS, a whole song in TAKE APART, a pattern, or one player of BUILD A SONG while all the others play on. WITHOUT and THE SONG are for comparing.
+
+Pedals are only heard on this page. Nothing is changed in a file until you press TO DECK B or PUT IT ON A PAD. The players of BUILD A SONG keep theirs in the song.
 
 MATCH THE SONG finds pedals for a pattern by itself. It measures how a note unfolds in the song, from the bite of the pick to the tone that stays, and looks for boxes and dials that do the same. It says how far off it still is, in dB. That is a start, not a copy: the rest is for your ears.
 

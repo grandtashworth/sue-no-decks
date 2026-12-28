@@ -312,12 +312,25 @@ impl Song {
     }
 
     pub fn render(&self, sounds: &Sounds) -> Clip {
+        let mut c = self.play(|pad| sounds.get(&pad));
+        c.frames.iter_mut().for_each(|f| *f = f.map(rounded));
+        c
+    }
+
+    /// One player without their pedals and place, and everybody else as they are. Together they are the
+    /// song, once the first one has gone through the pedals.
+    pub fn apart(&self, sounds: &Sounds, player: usize) -> [Clip; 2] {
+        let theirs = |pad: usize| Song::player(pad) == player;
+        [self.play(|p| sounds.get(&(DRY + p)).or(sounds.get(&p)).filter(|_| theirs(p))), self.play(|p| sounds.get(&p).filter(|_| !theirs(p)))]
+    }
+
+    fn play<'a>(&self, sound: impl Fn(usize) -> Option<&'a Arc<Clip>>) -> Clip {
         let place = |beat: usize| frames(beat as f32, self.bpm);
         let mut out = vec![[0f32; 2]; place(self.end())];
         // Short enough not to be heard, long enough not to click.
         let soft = RATE as usize / 250;
         for b in self.blocks.iter().filter(|b| !self.quiet.contains(&b.lane)) {
-            let Some(s) = sounds.get(&b.pad).filter(|s| !s.is_empty()) else { continue };
+            let Some(s) = sound(b.pad).filter(|s| !s.is_empty()) else { continue };
             let Some((_, _, beats)) = self.pad(b.pad) else { continue };
             for t in (0..b.beats).step_by(beats.max(1)) {
                 let (from, to) = (place(b.at + t), place((b.at + t + beats).min(b.end())));
@@ -332,11 +345,13 @@ impl Song {
                 }
             }
         }
-        // Many loud sounds add up to more than full. The top is rounded off, not chopped.
-        let round = |v: f32| if v.abs() < 0.7 { v } else { v.signum() * (0.7 + 0.28 * ((v.abs() - 0.7) / 0.28).tanh()) };
-        out.iter_mut().for_each(|f| *f = [round(f[0]), round(f[1])]);
         Clip { frames: out }
     }
+}
+
+/// Many loud sounds add up to more than full. The top is rounded off, not chopped.
+pub fn rounded(v: f32) -> f32 {
+    if v.abs() < 0.7 { v } else { v.signum() * (0.7 + 0.28 * ((v.abs() - 0.7) / 0.28).tanh()) }
 }
 
 /// How many beats a sound is at this speed, and whether it is near enough to be fitted to them.
@@ -440,6 +455,11 @@ mod tests {
             let gap = (0..own.end()).step_by(4).find(|at| !own.blocks.iter().any(|b| b.at <= *at && b.end() > *at && b.pad == 9));
             assert_eq!(gap, None, "seed {seed}");
         }
+        // One player and all the others are the whole song.
+        let [one, rest] = s.apart(&sounds, 1);
+        let off = |(m, (a, b)): (&[f32; 2], (&[f32; 2], &[f32; 2]))| (m[0] - rounded(a[0] + b[0])).abs();
+        assert!(one.peaks(1)[0] > 0.05 && rest.peaks(1)[0] > 0.05);
+        assert!(mix.frames.iter().zip(one.frames.iter().zip(&rest.frames)).map(off).fold(0.0, f32::max) < 1e-5);
         // Every lane off is silence.
         s.quiet = (0..LANES.len()).collect();
         assert_eq!(s.render(&sounds).peaks(1)[0], 0.0);

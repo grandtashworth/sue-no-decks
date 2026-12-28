@@ -14,6 +14,7 @@ pub mod ledger;
 pub mod library;
 pub mod limits;
 pub mod listen;
+pub mod live;
 pub mod mine;
 pub mod mood;
 pub mod music;

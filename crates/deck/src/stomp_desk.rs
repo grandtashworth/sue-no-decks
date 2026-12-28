@@ -4,7 +4,7 @@
 use crate::app::{Act, App};
 use crate::desk::{Desk, Look, Tone, Widget, glass, key};
 use crate::paint::{Face, Painter, Rect, Rgb, blend, ink};
-use crate::stomp::{FROM, Hear, Stomp};
+use crate::stomp::{FROM, Hear, OWN, PATTERN, Stomp};
 use decks_core::pedals::{MODELS, MOST, Sort};
 use decks_core::song::PLAYERS;
 
@@ -94,8 +94,8 @@ pub fn who_at(app: &App, r: Rect, at: (f32, f32)) -> Option<usize> {
         return None;
     }
     let (d, name) = all.iter().map(|a| (near(spot(r, a.1, a.2)), a.0)).min_by(|a, b| a.0.total_cmp(&b.0))?;
-    let from = PLAYERS.iter().position(|p| *p == name)? + 2;
-    (d < 20.0 && app.stomps.from >= 2).then_some(from)
+    let from = PLAYERS.iter().position(|p| *p == name)? + OWN;
+    (d < 20.0 && app.stomps.from >= OWN).then_some(from)
 }
 
 impl Desk {
@@ -124,7 +124,7 @@ impl Desk {
         );
         put(r.left(w * 0.15), Stomp::Hear(Hear::With), "WITH PEDALS", s.hear == Hear::With, false);
         put(r.left(w * 0.13), Stomp::Hear(Hear::Without), "WITHOUT", s.hear == Hear::Without, false);
-        let pattern = s.from == 1;
+        let pattern = s.from == PATTERN;
         put(r.left(w * 0.13), Stomp::Hear(Hear::Song), "THE SONG", s.hear == Hear::Song, !pattern);
         let fits = pattern && app.apart.shown().is_some_and(|p| crate::stomp::can_match(p.kind));
         let label = if s.matching.is_some() { "STOP LOOKING" } else { "MATCH THE SONG" };
@@ -143,8 +143,8 @@ impl Desk {
             (Stomp::Keep, "SAVE THIS BOARD", bare),
             (Stomp::Undo, "UNDO", !s.can_undo()),
             (Stomp::Clear, "CLEAR", idle),
-            (Stomp::Deck, "TO DECK B", false),
-            (Stomp::Pad, "PUT IT ON A PAD", s.from > 1),
+            (Stomp::Deck, if s.from == 1 { "TO DECK A" } else { "TO DECK B" }, false),
+            (Stomp::Pad, "PUT IT ON A PAD", s.from > 1 && s.from != PATTERN),
         ];
         for (i, (a, label, dead)) in keys.into_iter().enumerate() {
             put(top.cell(i, 5, 1), a, label, false, dead);

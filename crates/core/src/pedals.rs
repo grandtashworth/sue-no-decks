@@ -8,7 +8,7 @@
 
 use crate::Fault;
 use crate::audio::{Biquad, Clip, Frame, RATE};
-use crate::fx::{self, Effect};
+use crate::fx::{self, Effect, Unit};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
@@ -249,14 +249,19 @@ impl Rig {
             run(&mut f, &b, gap);
         }
         if let Some(z) = self.back {
-            fx::stage(&mut f, &[z], RATE as usize, true, fx::wet_at);
-            // Whoever walks away gets softer, though less than they would outside.
-            let g = db(-0.9 * (z - 3.0));
-            f.iter_mut().for_each(|f| *f = [f[0] * g, f[1] * g]);
+            place(z)(&mut f);
         }
         aside(&mut f, self.side);
         Clip { frames: f.split_off(f.len() - n) }
     }
+}
+
+/// Somebody who stands this far back.
+pub(crate) fn place(z: f32) -> Unit {
+    let (mut spot, wet) = (fx::Spot::new(z, true), fx::wet_at(z));
+    // Whoever walks away gets softer, though less than they would outside.
+    let g = db(-0.9 * (z - 3.0));
+    Box::new(move |x| x.iter_mut().for_each(|f| *f = spot.step(*f, z, wet).map(|v| v * g)))
 }
 
 /// From one side to the other, as loud everywhere.
@@ -274,7 +279,21 @@ pub fn aside(f: &mut [Frame], side: f32) {
 }
 
 /// How loud a signal is inside, whatever it was recorded at.
-const LINE: f32 = 0.1;
+pub(crate) const LINE: f32 = 0.1;
+
+/// Far below what can be heard, and never nothing at all: with numbers that fade towards zero for
+/// ever a processor is many times slower.
+pub(crate) fn hiss(frames: &mut [Frame], n: &mut u32) {
+    frames.iter_mut().for_each(|f| {
+        *n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let hiss = (*n >> 16) as f32 * 3e-19 - 1e-14;
+        *f = [f[0] + hiss, f[1] + hiss];
+    });
+}
+
+pub(crate) fn level(f: &mut [Frame], g: f32) {
+    f.iter_mut().for_each(|f| *f = [f[0] * g, f[1] * g]);
+}
 
 /// Send a sound through a board. It comes out as loud as it went in, so what changes is the sound.
 /// `gap` is the time of an echo in step with the song, in seconds.
@@ -283,30 +302,36 @@ pub fn run(frames: &mut [Frame], board: &Board, gap: f32) {
         return;
     }
     let own = loud(frames).max(1e-7);
-    let level = |f: &mut [Frame], g: f32| f.iter_mut().for_each(|f| *f = [f[0] * g, f[1] * g]);
     level(frames, LINE / own);
-    // Far below what can be heard, and never nothing at all: with numbers that fade towards zero for
-    // ever a processor is many times slower.
-    let mut n = 1u32;
-    frames.iter_mut().for_each(|f| {
-        n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let hiss = (n >> 16) as f32 * 3e-19 - 1e-14;
-        *f = [f[0] + hiss, f[1] + hiss];
+    hiss(frames, &mut 1);
+    board.iter().for_each(|p| {
+        hand_on(p, frames, gap);
     });
-    board.iter().for_each(|p| hand_on(p, frames, gap));
     level(frames, own / LINE);
 }
 
+/// How loud this is by itself, and how much each box of the board has to be turned up or down to
+/// hand on as much as it was given.
+pub(crate) fn gains(mut frames: Vec<Frame>, board: &Board, gap: f32) -> (f32, Vec<f32>) {
+    let own = loud(&frames);
+    level(&mut frames, LINE / own.max(1e-7));
+    hiss(&mut frames, &mut 1);
+    (own, board.iter().map(|p| hand_on(p, &mut frames, gap)).collect())
+}
+
 /// One box of a chain. Each is set so that it hands on about what it was given, as one does on a
-/// real board.
-fn hand_on(p: &Pedal, frames: &mut [Frame], gap: f32) {
-    if p.on {
-        step(p, frames, gap);
-        if p.model.sort != Sort::Space {
-            let g = LINE / loud(frames).max(1e-7);
-            frames.iter_mut().for_each(|f| *f = [f[0] * g, f[1] * g]);
-        }
+/// real board. Says how much that took.
+fn hand_on(p: &Pedal, frames: &mut [Frame], gap: f32) -> f32 {
+    if !p.on {
+        return 1.0;
     }
+    step(p, frames, gap);
+    if p.model.sort == Sort::Space {
+        return 1.0;
+    }
+    let g = LINE / loud(frames).max(1e-7);
+    level(frames, g);
+    g
 }
 
 /// The same for a loop: what rings at its end goes on at its start.
@@ -330,45 +355,58 @@ fn db(v: f32) -> f32 {
     10f32.powf(v / 20.0)
 }
 
-fn bells(x: &mut [Frame], all: &[(f32, f32, f32)]) {
+fn bells(all: &[(f32, f32, f32)]) -> impl FnMut(&mut [Frame]) + Send + use<> {
     let mut all: Vec<Biquad> = all.iter().filter(|b| b.1.abs() > 0.2).map(|b| Biquad::bell(b.0, b.1, b.2)).collect();
-    x.iter_mut().for_each(|f| all.iter_mut().for_each(|b| b.run(f)));
+    move |x| x.iter_mut().for_each(|f| all.iter_mut().for_each(|b| b.run(f)))
 }
 
 /// Everything above falls away, `n` times over.
-fn dull(x: &mut [Frame], hz: f32, n: usize) {
+fn dull(hz: f32, n: usize) -> impl FnMut(&mut [Frame]) + Send {
     let (k, mut z) = (pole(hz).min(0.999), vec![[0f32; 2]; n]);
-    for f in x {
-        for z in &mut z {
-            for s in 0..2 {
-                z[s] += (f[s] - z[s]) * k;
+    move |x| {
+        for f in x {
+            for z in &mut z {
+                for s in 0..2 {
+                    z[s] += (f[s] - z[s]) * k;
+                }
+                *f = *z;
             }
-            *f = *z;
         }
     }
 }
 
 /// Everything below falls away.
-fn thin(x: &mut [Frame], hz: f32) {
+fn thin(hz: f32) -> impl FnMut(&mut [Frame]) + Send {
     let (k, mut z) = (pole(hz), [0f32; 2]);
-    for f in x {
-        for s in 0..2 {
-            z[s] += (f[s] - z[s]) * k;
-            f[s] -= z[s];
+    move |x| {
+        for f in x {
+            for s in 0..2 {
+                z[s] += (f[s] - z[s]) * k;
+                f[s] -= z[s];
+            }
         }
     }
 }
 
-/// Distort, in the middle or on both sides if they differ. `each` makes a new stage with its own memory.
-fn bend<F: FnMut(f32) -> f32>(x: &mut [Frame], mut each: impl FnMut() -> F) {
-    let two = x.iter().any(|f| (f[0] - f[1]).abs() > 1e-6);
-    for s in 0..=usize::from(two) {
-        let mut one: Vec<f32> = x.iter().map(|f| f[s] / LINE).collect();
-        over(&mut one, each());
-        x.iter_mut().zip(one).for_each(|(f, v)| f[s] = v * LINE);
-    }
-    if !two {
-        x.iter_mut().for_each(|f| f[1] = f[0]);
+/// Distort, in the middle or on both sides if they differ. It comes out `LATE` frames later.
+fn bend<F: FnMut(f32) -> f32 + Clone + Send>(each: F) -> impl FnMut(&mut [Frame]) + Send {
+    let mut left = (Over::new(), each);
+    // The other side is only worked out once there is one. Until then it was the same as this one.
+    let mut right: Option<(Over, F)> = None;
+    let mut one = Vec::new();
+    move |x| {
+        if right.is_none() && x.iter().any(|f| (f[0] - f[1]).abs() > 1e-6) {
+            right = Some(left.clone());
+        }
+        for (s, o) in [Some(&mut left), right.as_mut()].into_iter().flatten().enumerate() {
+            one.clear();
+            one.extend(x.iter().map(|f| f[s] / LINE));
+            o.0.run(&mut one, &mut o.1);
+            x.iter_mut().zip(&one).for_each(|(f, v)| f[s] = v * LINE);
+        }
+        if right.is_none() {
+            x.iter_mut().for_each(|f| f[1] = f[0]);
+        }
     }
 }
 
@@ -390,183 +428,222 @@ fn valve(x: f32) -> f32 {
     x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
 }
 
-fn amp(x: &mut [Frame], d: &[f32], v: &Valves) {
+fn amp(d: &[f32], v: Valves) -> Unit {
     let at = |i: usize| d.get(i).copied().unwrap_or(5.0);
     // Treble before the valves and bass after them, or the lows turn to mud.
-    thin(x, v.tight);
-    bells(x, &[(v.tones[1] * 1.6, 3.0 + (at(2) - 5.0) * 0.6, 0.5)]);
+    let mut thin = thin(v.tight);
+    let mut first = bells(&[(v.tones[1] * 1.6, 3.0 + (at(2) - 5.0) * 0.6, 0.5)]);
     let gain = at(0) / 10.0 * v.most;
     let (half, lean) = (db(gain / 2.0), v.lean);
-    bend(x, || {
-        let (dc, soft) = (quick(35.0), quick(9000.0));
-        let (mut z, mut s) = ([0f32; 2], [0f32; 2]);
-        // Two valves and a power stage, each with its share.
-        move |v| {
-            let a = valve(v * half + lean) - valve(lean);
-            z[0] += (a - z[0]) * dc;
-            s[0] += (a - z[0] - s[0]) * soft;
-            let b = valve(s[0] * half * 1.4 - lean * 0.7) + valve(lean * 0.7);
-            z[1] += (b - z[1]) * dc;
-            s[1] += (b - z[1] - s[1]) * soft;
-            valve(s[1] * 1.3)
-        }
+    let (dc, soft) = (quick(35.0), quick(9000.0));
+    let (mut z, mut s) = ([0f32; 2], [0f32; 2]);
+    // Two valves and a power stage, each with its share.
+    let mut bend = bend(move |v| {
+        let a = valve(v * half + lean) - valve(lean);
+        z[0] += (a - z[0]) * dc;
+        s[0] += (a - z[0] - s[0]) * soft;
+        let b = valve(s[0] * half * 1.4 - lean * 0.7) + valve(lean * 0.7);
+        z[1] += (b - z[1]) * dc;
+        s[1] += (b - z[1] - s[1]) * soft;
+        valve(s[1] * 1.3)
     });
-    bells(x, v.own);
-    bells(x, &[(v.tones[0], (at(1) - 5.0) * 2.2, 0.7), (v.tones[1], (at(2) - 5.0) * 1.8, 0.7), (v.tones[2], (at(3) - 5.0) * 2.0, 0.6)]);
+    let mut own = bells(v.own);
+    let mut tones = bells(&[(v.tones[0], (at(1) - 5.0) * 2.2, 0.7), (v.tones[1], (at(2) - 5.0) * 1.8, 0.7), (v.tones[2], (at(3) - 5.0) * 2.0, 0.6)]);
+    Box::new(move |x| {
+        thin(x);
+        first(x);
+        bend(x);
+        own(x);
+        tones(x);
+    })
 }
 
+/// A whole sound through one box.
 fn step(p: &Pedal, x: &mut [Frame], gap: f32) {
+    let strong = if p.model.sort == Sort::Wreck || p.model.work == Work::Wah { fx::strong(x) } else { LINE };
+    let mut u = unit(p, gap, strong, 0);
+    if !matches!(p.model.sort, Sort::Drive | Sort::Amp) {
+        return u(x);
+    }
+    // What comes out late is moved back.
+    let mut long = Vec::with_capacity(x.len() + LATE);
+    long.extend_from_slice(x);
+    long.resize(x.len() + LATE, [0.0; 2]);
+    u(&mut long);
+    x.copy_from_slice(&long[LATE..]);
+}
+
+/// A box that is ready to be played through, as it is set now. `strong`: how loud the sound is that
+/// comes in, where it plays. `start`: how many frames have gone by, for everything that turns.
+pub(crate) fn unit(p: &Pedal, gap: f32, strong: f32, start: usize) -> Unit {
     let d = |i: usize| p.dials.get(i).copied().unwrap_or(5.0);
     let k = |i: usize| d(i) / 10.0;
+    // Those that are among the effects too. All the way down they do nothing.
+    let effect = |e: Effect| fx::unit(e, k(0), gap, strong, start).filter(|_| k(0) > 0.0).unwrap_or(Box::new(|_| {}));
     match p.model.work {
         Work::Hug => {
             let (fast, down) = (pole(400.0 * 2f32.powf(-k(1) * 6.0)), pole(2.5));
             let (mut env, hold) = (0f32, k(0) * 0.95);
-            for f in x {
-                let a = f[0].abs().max(f[1].abs()) / LINE;
-                env += (a - env) * if a > env { fast } else { down };
-                // Up to 30 dB for a string that is dying away, but never for the noise after it.
-                let door = (env / 0.012).min(1.0);
-                let g = (1.0 / env.max(0.032)).powf(hold) * door * door;
-                *f = [f[0] * g, f[1] * g];
-            }
+            Box::new(move |x| {
+                for f in x {
+                    let a = f[0].abs().max(f[1].abs()) / LINE;
+                    env += (a - env) * if a > env { fast } else { down };
+                    // Up to 30 dB for a string that is dying away, but never for the noise after it.
+                    let door = (env / 0.012).min(1.0);
+                    let g = (1.0 / env.max(0.032)).powf(hold) * door * door;
+                    *f = [f[0] * g, f[1] * g];
+                }
+            })
         }
         Work::Hush => {
             let (up, down, line) = (pole(400.0), pole(2.0 + 22.0 * k(0)), 0.02 + 0.12 * k(0));
-            let (mut env, mut open) = (0f32, 0f32);
-            for f in x {
-                let a = f[0].abs().max(f[1].abs()) / LINE;
-                env += (a - env) * if a > env { up } else { pole(12.0) };
-                let to = if env > line { 1.0 } else { 0.0 };
-                open += (to - open) * if to > open { up } else { down };
-                *f = [f[0] * open, f[1] * open];
-            }
+            let (mut env, mut open, fall) = (0f32, 0f32, pole(12.0));
+            Box::new(move |x| {
+                for f in x {
+                    let a = f[0].abs().max(f[1].abs()) / LINE;
+                    env += (a - env) * if a > env { up } else { fall };
+                    let to = if env > line { 1.0 } else { 0.0 };
+                    open += (to - open) * if to > open { up } else { down };
+                    *f = [f[0] * open, f[1] * open];
+                }
+            })
         }
         Work::Sliders => {
             let all: Vec<_> =
                 [100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0, 6400.0].iter().enumerate().map(|(i, hz)| (*hz, (d(i) - 5.0) * 3.0, 1.2)).collect();
-            bells(x, &all);
+            Box::new(bells(&all))
         }
         Work::Cellar => {
             // Every other wave turned over, as the old ones did it.
             let (mut low, mut was, mut flip, mut z) = ([0f32; 2], false, 1f32, [0f32; 2]);
-            let (a, b) = (pole(180.0), pole(260.0));
-            for f in x {
-                let m = (f[0] + f[1]) * 0.5;
-                low[0] += (m - low[0]) * a;
-                low[1] += (low[0] - low[1]) * a;
-                let up = low[1] > if was { -0.004 } else { 0.004 };
-                if up && !was {
-                    flip = -flip;
+            let (a, b, much) = (pole(180.0), pole(260.0), k(0) * 2.0);
+            Box::new(move |x| {
+                for f in x {
+                    let m = (f[0] + f[1]) * 0.5;
+                    low[0] += (m - low[0]) * a;
+                    low[1] += (low[0] - low[1]) * a;
+                    let up = low[1] > if was { -0.004 } else { 0.004 };
+                    if up && !was {
+                        flip = -flip;
+                    }
+                    was = up;
+                    z[0] += (low[1].abs() * 2.6 * flip - z[0]) * b;
+                    z[1] += (z[0] - z[1]) * b;
+                    *f = [f[0] + z[1] * much, f[1] + z[1] * much];
                 }
-                was = up;
-                z[0] += (low[1].abs() * 2.6 * flip - z[0]) * b;
-                z[1] += (z[0] - z[1]) * b;
-                *f = [f[0] + z[1] * k(0) * 2.0, f[1] + z[1] * k(0) * 2.0];
-            }
+            })
         }
         Work::Green => {
             let g = db(12.0 + 28.0 * k(0));
-            bend(x, || {
-                let (cut, mut z) = (quick(720.0), 0f32);
-                // Only what is above the middle is driven. The rest goes past, clean.
-                move |v| {
-                    z += (v - z) * cut;
-                    v + valve((v - z) * g * 0.4) * 1.6
-                }
+            let (cut, mut z) = (quick(720.0), 0f32);
+            // Only what is above the middle is driven. The rest goes past, clean.
+            let mut bend = bend(move |v| {
+                z += (v - z) * cut;
+                v + valve((v - z) * g * 0.4) * 1.6
             });
-            dull(x, 900.0 * 2f32.powf(k(1) * 3.2), 1);
+            let mut dull = dull(900.0 * 2f32.powf(k(1) * 3.2), 1);
+            Box::new(move |x| {
+                bend(x);
+                dull(x);
+            })
         }
         Work::Vermin => {
             let g = db(8.0 + 52.0 * k(0));
-            thin(x, 70.0);
-            bells(x, &[(1000.0, 6.0, 0.4)]);
-            bend(x, || {
-                let (soft, mut z) = (quick(5000.0), 0f32);
-                move |v| {
-                    z += (v * g - z) * soft;
-                    // Two diodes to the ground: a hard edge.
-                    let a = z * 0.7;
-                    a / (1.0 + a.abs().powi(4)).powf(0.25)
-                }
+            let (mut thin, mut bells) = (thin(70.0), bells(&[(1000.0, 6.0, 0.4)]));
+            let (soft, mut z) = (quick(5000.0), 0f32);
+            let mut bend = bend(move |v| {
+                z += (v * g - z) * soft;
+                // Two diodes to the ground: a hard edge.
+                let a = z * 0.7;
+                a / (1.0 + a.abs().powi(4)).powf(0.25)
             });
-            dull(x, 12_000.0 * 2f32.powf(-k(1) * 4.4), 1);
+            let mut dull = dull(12_000.0 * 2f32.powf(-k(1) * 4.4), 1);
+            Box::new(move |x| {
+                thin(x);
+                bells(x);
+                bend(x);
+                dull(x);
+            })
         }
         Work::Muffin => {
             let g = db(10.0 + 22.0 * k(0));
-            bend(x, || {
-                let (soft, dc) = (quick(2600.0), quick(60.0));
-                let (mut s, mut z) = ([0f32; 2], [0f32; 2]);
-                move |v| {
-                    let mut v = v;
-                    for i in 0..2 {
-                        z[i] += (v - z[i]) * dc;
-                        s[i] += ((v - z[i]) * g - s[i]) * soft;
-                        v = valve(s[i]);
-                    }
-                    v
+            let (soft, dc) = (quick(2600.0), quick(60.0));
+            let (mut s, mut z) = ([0f32; 2], [0f32; 2]);
+            let mut bend = bend(move |v| {
+                let mut v = v;
+                for i in 0..2 {
+                    z[i] += (v - z[i]) * dc;
+                    s[i] += ((v - z[i]) * g - s[i]) * soft;
+                    v = valve(s[i]);
                 }
+                v
             });
             // One dial between all lows and all highs, and nothing in the middle for either.
             let (a, b, mut low, mut high) = (pole(400.0), pole(1500.0), [0f32; 2], [0f32; 2]);
             let t = k(1);
-            for f in x {
-                for s in 0..2 {
-                    low[s] += (f[s] - low[s]) * a;
-                    high[s] += (f[s] - high[s]) * b;
-                    f[s] = low[s] * (1.0 - t) * 1.6 + (f[s] - high[s]) * t * 1.6;
+            Box::new(move |x| {
+                bend(x);
+                for f in x {
+                    for s in 0..2 {
+                        low[s] += (f[s] - low[s]) * a;
+                        high[s] += (f[s] - high[s]) * b;
+                        f[s] = low[s] * (1.0 - t) * 1.6 + (f[s] - high[s]) * t * 1.6;
+                    }
                 }
-            }
+            })
         }
         Work::Stockholm => {
             let g = db(14.0 + 40.0 * k(2));
-            thin(x, 60.0);
-            bend(x, || {
-                let (soft, dc, half) = (quick(6500.0), quick(90.0), g.sqrt());
-                let (mut s, mut z) = ([0f32; 2], [0f32; 2]);
-                move |v| {
-                    let mut v = v;
-                    for i in 0..2 {
-                        z[i] += (v - z[i]) * dc;
-                        s[i] += ((v - z[i] * 0.8) * half * 1.4 - s[i]) * soft;
-                        v = valve(s[i] + 0.1) - 0.0997;
-                    }
-                    v
+            let mut thin = thin(60.0);
+            let (soft, dc, half) = (quick(6500.0), quick(90.0), g.sqrt());
+            let (mut s, mut z) = ([0f32; 2], [0f32; 2]);
+            let mut bend = bend(move |v| {
+                let mut v = v;
+                for i in 0..2 {
+                    z[i] += (v - z[i]) * dc;
+                    s[i] += ((v - z[i] * 0.8) * half * 1.4 - s[i]) * soft;
+                    v = valve(s[i] + 0.1) - 0.0997;
                 }
+                v
             });
             // Its dials are what it is known for: one hump far below, two beside each other above.
-            bells(x, &[(87.0, 20.0 * (k(0) - 0.3), 1.2), (960.0, 17.0 * (k(1) - 0.3), 1.4), (1280.0, 17.0 * (k(1) - 0.3), 1.4)]);
-            dull(x, 6500.0, 1);
+            let mut bells = bells(&[(87.0, 20.0 * (k(0) - 0.3), 1.2), (960.0, 17.0 * (k(1) - 0.3), 1.4), (1280.0, 17.0 * (k(1) - 0.3), 1.4)]);
+            let mut dull = dull(6500.0, 1);
+            Box::new(move |x| {
+                thin(x);
+                bend(x);
+                bells(x);
+                dull(x);
+            })
         }
         Work::Fuzz => {
             let g = db(10.0 + 45.0 * k(0));
-            bend(x, || {
-                let (dc, mut z) = (quick(30.0), 0f32);
-                move |v| {
-                    let a = v * g;
-                    // Far more room one way than the other, and it starves on small signals.
-                    let y = if a > 0.0 { valve(a * 1.4) } else { valve((a * 0.5 + 0.05).min(0.0)) * 0.55 };
-                    z += (y - z) * dc;
-                    y - z
-                }
+            let (dc, mut z) = (quick(30.0), 0f32);
+            let mut bend = bend(move |v| {
+                let a = v * g;
+                // Far more room one way than the other, and it starves on small signals.
+                let y = if a > 0.0 { valve(a * 1.4) } else { valve((a * 0.5 + 0.05).min(0.0)) * 0.55 };
+                z += (y - z) * dc;
+                y - z
             });
-            dull(x, 4500.0, 1);
+            let mut dull = dull(4500.0, 1);
+            Box::new(move |x| {
+                bend(x);
+                dull(x);
+            })
         }
         Work::Twin => amp(
-            x,
             &p.dials,
-            &Valves { most: 20.0, tight: 50.0, lean: 0.12, tones: [100.0, 420.0, 3000.0], own: &[(420.0, -4.0, 0.7), (3500.0, 3.0, 0.7)] },
+            Valves { most: 20.0, tight: 50.0, lean: 0.12, tones: [100.0, 420.0, 3000.0], own: &[(420.0, -4.0, 0.7), (3500.0, 3.0, 0.7)] },
         ),
-        Work::Tea => amp(x, &p.dials, &Valves { most: 34.0, tight: 90.0, lean: 0.25, tones: [120.0, 700.0, 2600.0], own: &[(2300.0, 4.0, 0.8)] }),
+        Work::Tea => amp(&p.dials, Valves { most: 34.0, tight: 90.0, lean: 0.25, tones: [120.0, 700.0, 2600.0], own: &[(2300.0, 4.0, 0.8)] }),
         Work::Martial => amp(
-            x,
             &p.dials,
-            &Valves { most: 46.0, tight: 110.0, lean: 0.2, tones: [110.0, 650.0, 2600.0], own: &[(650.0, 2.0, 0.6), (2600.0, 2.0, 0.8)] },
+            Valves { most: 46.0, tight: 110.0, lean: 0.2, tones: [110.0, 650.0, 2600.0], own: &[(650.0, 2.0, 0.6), (2600.0, 2.0, 0.8)] },
         ),
         Work::Wreck => amp(
-            x,
             &p.dials,
-            &Valves { most: 60.0, tight: 130.0, lean: 0.14, tones: [95.0, 550.0, 3000.0], own: &[(120.0, 3.0, 0.8), (550.0, -3.0, 0.7)] },
+            Valves { most: 60.0, tight: 130.0, lean: 0.14, tones: [95.0, 550.0, 3000.0], own: &[(120.0, 3.0, 0.8), (550.0, -3.0, 0.7)] },
         ),
         Work::Four | Work::Lonely | Work::Fridge => {
             let (cut, thump, own, from): (f32, f32, &[(f32, f32, f32)], f32) = match p.model.work {
@@ -574,45 +651,47 @@ fn step(p: &Pedal, x: &mut [Frame], gap: f32) {
                 Work::Lonely => (110.0, 150.0, &[(500.0, 1.5, 0.8), (2300.0, 5.0, 0.9)], 3600.0),
                 _ => (35.0, 75.0, &[(350.0, -2.0, 0.8), (1500.0, 2.0, 0.8)], 1900.0),
             };
-            thin(x, cut);
-            bells(x, own);
-            bells(x, &[(thump, (k(0) - 0.3) * 14.0, 1.1)]);
+            let (mut thin, mut own, mut deep) = (thin(cut), bells(own), bells(&[(thump, (k(0) - 0.3) * 14.0, 1.1)]));
             // Four times: a loudspeaker falls off like a cliff.
-            dull(x, from * 2f32.powf(k(1) * 1.5), 4);
+            let mut dull = dull(from * 2f32.powf(k(1) * 1.5), 4);
+            Box::new(move |x| {
+                thin(x);
+                own(x);
+                deep(x);
+                dull(x);
+            })
         }
-        Work::Wah => fx::run(x, &vec![(Effect::Wah, k(0) * 5.0)], gap),
-        Work::Phase => fx::phaser(x, 0.2 + 0.8 * k(1), 0.08 * 2f32.powf(k(0) * 5.5)),
-        Work::Flange => fx::drift(x, 0.0008, 0.0008 + 0.0065 * k(1), 0.05 * 2f32.powf(k(0) * 6.0), 0.75 * k(2), 0.65),
-        Work::Chorus => fx::drift(x, 0.012, 0.0015 + 0.006 * k(1), 0.2 * 2f32.powf(k(0) * 4.5), 0.0, 0.2 + 0.5 * k(1)),
-        Work::Twitch => {
-            let hz = 1.5 * 2f32.powf(k(0) * 3.0);
-            for (i, f) in x.iter_mut().enumerate() {
-                let g = 1.0 - k(1) * 0.5 * (1.0 + (TAU * (hz * i as f32 / RATE as f32).fract()).sin());
-                *f = [f[0] * g, f[1] * g];
-            }
-        }
-        Work::Myself => fx::run(x, &vec![(Effect::Wide, k(0) * 5.0)], gap),
-        Work::TapeEcho => fx::repeats(x, gap, 0.75 * k(0), 0.65 * k(1), 7000.0 * 2f32.powf(-k(2) * 3.0), true),
+        Work::Wah => effect(Effect::Wah),
+        Work::Phase => fx::phaser(0.2 + 0.8 * k(1), 0.08 * 2f32.powf(k(0) * 5.5), start),
+        Work::Flange => fx::drift(0.0008, 0.0008 + 0.0065 * k(1), 0.05 * 2f32.powf(k(0) * 6.0), 0.75 * k(2), 0.65, start),
+        Work::Chorus => fx::drift(0.012, 0.0015 + 0.006 * k(1), 0.2 * 2f32.powf(k(0) * 4.5), 0.0, 0.2 + 0.5 * k(1), start),
+        Work::Twitch => fx::tremble(k(1) * 0.5, 1.5 * 2f32.powf(k(0) * 3.0), start),
+        Work::Myself => effect(Effect::Wide),
+        Work::TapeEcho => fx::repeats(gap, 0.75 * k(0), 0.65 * k(1), 7000.0 * 2f32.powf(-k(2) * 3.0), true),
         Work::Repay => {
             let time = if d(0) < 5.0 { 0.07 + (gap - 0.07).max(0.0) * k(0) * 2.0 } else { gap * (1.0 + (k(0) - 0.5) * 2.0) };
-            fx::repeats(x, time, 0.75 * k(1), 0.65 * k(2), 11_000.0, false);
+            fx::repeats(time, 0.75 * k(1), 0.65 * k(2), 11_000.0, false)
         }
-        Work::Cupboard => fx::run(x, &vec![(Effect::Room, k(0) * 5.0)], gap),
-        Work::Doubt => {
-            let w = fx::space(x, 1.0 + 4.0 * k(1), 0.8 + 0.8 * k(1), 4200.0);
-            fx::add(x, &w, 0.6 * k(0));
-        }
+        Work::Cupboard => effect(Effect::Room),
+        Work::Doubt => fx::Space::new(1.0 + 4.0 * k(1), 0.8 + 0.8 * k(1), 4200.0).unit(0.6 * k(0)),
         Work::Spring => {
-            let mut w = fx::space(x, 1.4, 0.35, 2600.0);
+            let mut room = fx::Space::new(1.4, 0.35, 2600.0);
             // Springs boing: they pass a narrow middle on, and shake.
-            thin(&mut w, 300.0);
-            bells(&mut w, &[(1100.0, 6.0, 1.6), (2100.0, 5.0, 2.0)]);
-            fx::drift(&mut w, 0.002, 0.0015, 3.1, 0.5, 0.6);
-            fx::add(x, &w, 0.6 * k(0));
+            let (mut thin, mut bells) = (thin(300.0), bells(&[(1100.0, 6.0, 1.6), (2100.0, 5.0, 2.0)]));
+            let mut shake = fx::drift(0.002, 0.0015, 3.1, 0.5, 0.6, start);
+            let (g, mut w) = (0.6 * k(0), Vec::new());
+            Box::new(move |x| {
+                w.clear();
+                w.extend(x.iter().map(|f| room.step(*f)));
+                thin(&mut w);
+                bells(&mut w);
+                shake(&mut w);
+                x.iter_mut().zip(&w).for_each(|(f, w)| *f = [f[0] + w[0] * g, f[1] + w[1] * g]);
+            })
         }
-        Work::Tape => fx::run(x, &vec![(Effect::Tape, k(0) * 5.0)], gap),
-        Work::Bits => fx::run(x, &vec![(Effect::Crush, k(0) * 5.0)], gap),
-        Work::Radio => fx::run(x, &vec![(Effect::Radio, k(0) * 5.0)], gap),
+        Work::Tape => effect(Effect::Tape),
+        Work::Bits => effect(Effect::Crush),
+        Work::Radio => effect(Effect::Radio),
     }
 }
 
@@ -631,53 +710,59 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     s.iter().sum()
 }
 
-/// Run something at four times the rate. A distorted tone makes overtones far above what can be
+/// Going up to four times the rate and down again takes this many frames.
+const LATE: usize = HALF * 2 - 1;
+const BLOCK: usize = 1024;
+
+/// Runs something at four times the rate. A distorted tone makes overtones far above what can be
 /// heard, and at the usual rate those fold back down as a ringing that belongs to no note.
-fn over(x: &mut [f32], mut each: impl FnMut(f32) -> f32) {
-    let table: [f32; TAPS] = std::array::from_fn(|i| {
-        let t = (i as f32 + 0.5 - (TAPS / 2) as f32) / OVER as f32;
-        let sinc = if t.abs() < 1e-6 { 1.0 } else { (PI * t * 0.92).sin() / (PI * t * 0.92) };
-        sinc * (0.5 + 0.5 * (PI * t / HALF as f32).cos())
-    });
-    let sum: f32 = table.iter().sum::<f32>() / OVER as f32;
-    // One row for each of the places between two samples.
-    let rows: [[f32; HALF * 2]; OVER] = std::array::from_fn(|k| std::array::from_fn(|j| table[(HALF * 2 - 1 - j) * OVER + k] / sum));
-    let down = table.map(|t| t / sum / OVER as f32);
-    const BLOCK: usize = 1024;
-    let n = x.len();
-    // Both ways together are this much late, so that much is read ahead.
-    const LATE: usize = HALF * 2 - 1;
-    let mut old = vec![0f32; HALF * 2 - 1 + BLOCK];
-    let mut fast = vec![0f32; TAPS - 1 + BLOCK * OVER];
-    let mut out = [0f32; BLOCK];
-    let mut from = 0;
-    while from < n + LATE {
-        let m = BLOCK.min(n + LATE - from);
-        for i in 0..m {
-            old[HALF * 2 - 1 + i] = x.get(from + i).copied().unwrap_or(0.0);
+#[derive(Clone)]
+struct Over {
+    /// One row for each of the places between two samples.
+    rows: [[f32; HALF * 2]; OVER],
+    down: [f32; TAPS],
+    old: Vec<f32>,
+    fast: Vec<f32>,
+}
+
+impl Over {
+    fn new() -> Over {
+        let table: [f32; TAPS] = std::array::from_fn(|i| {
+            let t = (i as f32 + 0.5 - (TAPS / 2) as f32) / OVER as f32;
+            let sinc = if t.abs() < 1e-6 { 1.0 } else { (PI * t * 0.92).sin() / (PI * t * 0.92) };
+            sinc * (0.5 + 0.5 * (PI * t / HALF as f32).cos())
+        });
+        let sum: f32 = table.iter().sum::<f32>() / OVER as f32;
+        Over {
+            rows: std::array::from_fn(|k| std::array::from_fn(|j| table[(HALF * 2 - 1 - j) * OVER + k] / sum)),
+            down: table.map(|t| t / sum / OVER as f32),
+            old: vec![0f32; HALF * 2 - 1 + BLOCK],
+            fast: vec![0f32; TAPS - 1 + BLOCK * OVER],
         }
-        for i in 0..m {
-            let w = &old[i..i + HALF * 2];
-            for (k, row) in rows.iter().enumerate() {
-                fast[TAPS - 1 + i * OVER + k] = each(dot(w, row));
+    }
+
+    /// It comes out `LATE` frames later.
+    fn run(&mut self, x: &mut [f32], mut each: impl FnMut(f32) -> f32) {
+        let (old, fast) = (&mut self.old, &mut self.fast);
+        for x in x.chunks_mut(BLOCK) {
+            let m = x.len();
+            old[HALF * 2 - 1..HALF * 2 - 1 + m].copy_from_slice(x);
+            for i in 0..m {
+                let w = &old[i..i + HALF * 2];
+                for (k, row) in self.rows.iter().enumerate() {
+                    fast[TAPS - 1 + i * OVER + k] = each(dot(w, row));
+                }
             }
-        }
-        for (i, o) in out[..m].iter_mut().enumerate() {
-            let w = &fast[i * OVER + OVER - 1..i * OVER + OVER - 1 + TAPS];
-            *o = dot(w, &down);
-        }
-        for (i, o) in out[..m].iter().enumerate() {
-            if from + i >= LATE {
-                x[from + i - LATE] = *o;
+            for (i, o) in x.iter_mut().enumerate() {
+                *o = dot(&fast[i * OVER + OVER - 1..i * OVER + OVER - 1 + TAPS], &self.down);
             }
+            old.copy_within(m..m + HALF * 2 - 1, 0);
+            fast.copy_within(m * OVER..m * OVER + TAPS - 1, 0);
         }
-        old.copy_within(m..m + HALF * 2 - 1, 0);
-        fast.copy_within(m * OVER..m * OVER + TAPS - 1, 0);
-        from += m;
     }
 }
 
-fn loud(x: &[Frame]) -> f32 {
+pub(crate) fn loud(x: &[Frame]) -> f32 {
     let all: Vec<f32> = x.chunks(2400).map(|c| c.iter().map(|v| (v[0] * v[0] + v[1] * v[1]) * 0.5).sum::<f32>() / c.len() as f32).collect();
     let top = all.iter().copied().fold(0f32, f32::max);
     let on: Vec<f32> = all.into_iter().filter(|v| *v > top * 0.01).collect();
@@ -846,7 +931,9 @@ pub fn fit(dry: &[Frame], song: &[Frame], strokes: &[f32], bass: bool, floor: f3
     // From box `i` on, when what comes out of the ones before it is known.
     let after = |x: &[Frame], b: &Board, i: usize| {
         let mut x = x.to_vec();
-        b[i..].iter().for_each(|p| hand_on(p, &mut x, 0.3));
+        for p in &b[i..] {
+            hand_on(p, &mut x, 0.3);
+        }
         print(&x, &at[..most]).map_or(99.0, |p| p.unlike(&want)) + 0.03 * b.len() as f32
     };
     let some = &cut[..most * n];
@@ -1071,8 +1158,11 @@ mod tests {
     fn four_times_the_rate_changes_nothing_by_itself() {
         let x: Vec<f32> = (0..9600).map(|i| (i as f32 * 0.13).sin()).collect();
         let mut y = x.clone();
-        over(&mut y, |v| v);
-        let off = x.iter().zip(&y).skip(200).take(9000).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        y.extend([0.0; LATE]);
+        // In uneven pieces, as a sound card asks for them.
+        let mut o = Over::new();
+        y.chunks_mut(1500).for_each(|y| o.run(y, |v| v));
+        let off = x.iter().zip(&y[LATE..]).skip(200).take(9000).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
         assert!(off < 0.03, "{off}");
     }
 

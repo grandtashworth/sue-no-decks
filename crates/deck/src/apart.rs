@@ -340,6 +340,7 @@ impl App {
             Ok(p) => self.player = Some(p),
             Err(f) => self.fault(f),
         }
+        self.wire();
     }
 
     /// Where in the song it is now, in seconds, and whether that is being heard.

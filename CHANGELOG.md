@@ -4,6 +4,23 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
+Step on a pedal while it plays.
+
+### Added
+
+- Pedals are live. Step on one, press its switch, turn a dial, move a box or walk the player back, and you hear it in what is playing, about a fifth of a second later. Echoes ring on and nothing clicks.
+- On PEDALS you can send through: deck A or B, the song that plays in MY SONGS, a whole song from TAKE APART, a pattern, or one player of BUILD A SONG while the rest of the song plays on. Whatever plays when you open the page goes on and is chosen.
+- WITHOUT switches between the bare sound and the pedals in the middle of a note.
+- `tests/live.sh` steps on a pedal in the real window and listens at the other end.
+
+### Changed
+
+- Nothing has to be made ready after a change on PEDALS any more, and a deck plays to its end there instead of 12 seconds.
+- Pedals are only heard on PEDALS. On every other page a deck or a song plays as it is in its file. TO DECK B keeps the sound with the pedals.
+- A sound that goes to a deck or a pad with pedals on it is never louder than full.
+
 ## [0.18.1] - 2026-12-27
 
 ### Changed

@@ -600,6 +600,7 @@ impl App {
 
     /// Regular housekeeping. Returns when it next needs to run.
     pub fn tick(&mut self) -> Duration {
+        self.wire();
         if let Some(p) = self.player.take_if(|p| p.done()) {
             if let Some(k) = self.decks.get_mut(p.deck) {
                 // Back to where it can be heard again.
@@ -998,7 +999,7 @@ impl App {
     }
 
     /// Play from the line: to the end of the cut when only the cut is wanted, else to the end.
-    fn roll(&mut self, d: usize, cut: bool) -> Result<(), Fault> {
+    pub fn roll(&mut self, d: usize, cut: bool) -> Result<(), Fault> {
         let k = &self.decks[d];
         let end = if cut { k.selection().end } else { k.clip.frames.len() };
         let from = if k.at >= end { 0 } else { k.at };

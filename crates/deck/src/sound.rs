@@ -4,12 +4,287 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use decks_core::{
     Fault,
     audio::{Clip, Frame, RATE},
+    live::{self, Levels, Live},
+    pedals::Rig,
+    song,
 };
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// What a sound goes through while it plays.
+#[derive(Clone)]
+pub struct Through {
+    pub rig: Rig,
+    /// Seconds between echoes that are in step.
+    pub gap: f32,
+    /// Off: the bare sound, to compare.
+    pub on: bool,
+    /// Of a song with many players: the one with the pedals, and all the others.
+    pub parts: Option<[Arc<Clip>; 2]>,
+}
+
+impl Through {
+    fn same(&self, o: &Through) -> bool {
+        self.rig == o.rig && self.gap == o.gap && self.on == o.on && same_parts(&self.parts, &o.parts)
+    }
+}
+
+fn same_parts(a: &Option<[Arc<Clip>; 2]>, b: &Option<[Arc<Clip>; 2]>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(&a[0], &b[0]) && Arc::ptr_eq(&a[1], &b[1]),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+/// Between the thread that works out what the pedals do and the sound card's own, which must never wait.
+struct Pipe {
+    frames: Vec<AtomicU64>,
+    /// Where in the sound each of them is.
+    places: Vec<AtomicUsize>,
+    /// How many were put in and taken out, ever.
+    made: AtomicUsize,
+    used: AtomicUsize,
+    /// The sound card is asked to say where the pipe takes over, and says so here, plus one.
+    ask: AtomicBool,
+    start: AtomicUsize,
+    /// Wait for the pipe in silence, because nothing was heard yet.
+    hold: AtomicBool,
+    /// The most frames the sound card wanted at once.
+    most: AtomicUsize,
+    end: AtomicBool,
+    want: Mutex<Through>,
+}
+
+/// More than enough for any sound card.
+const PIPE: usize = 32_768;
+const PIECE: usize = 256;
+/// From the bare sound to the one with pedals, and back.
+const FADE: usize = RATE as usize / 80;
+
+impl Pipe {
+    fn new() -> Arc<Pipe> {
+        Arc::new(Pipe {
+            frames: (0..PIPE).map(|_| AtomicU64::new(0)).collect(),
+            places: (0..PIPE).map(|_| AtomicUsize::new(0)).collect(),
+            made: AtomicUsize::new(0),
+            used: AtomicUsize::new(0),
+            ask: AtomicBool::new(false),
+            start: AtomicUsize::new(0),
+            hold: AtomicBool::new(false),
+            most: AtomicUsize::new(0),
+            end: AtomicBool::new(false),
+            want: Mutex::new(Through { rig: Rig::default(), gap: 0.4, on: false, parts: None }),
+        })
+    }
+
+    fn take(&self) -> Option<(Frame, usize)> {
+        let k = self.used.load(Relaxed);
+        if k == self.made.load(Acquire) {
+            return None;
+        }
+        let v = self.frames[k % PIPE].load(Relaxed);
+        let at = self.places[k % PIPE].load(Relaxed);
+        self.used.store(k + 1, Release);
+        Some(([f32::from_bits((v >> 32) as u32), f32::from_bits(v as u32)], at))
+    }
+
+    fn ready(&self) -> usize {
+        self.made.load(Acquire) - self.used.load(Relaxed)
+    }
+
+    /// Leave out up to so many. Says how many it were.
+    fn skip(&self, n: usize) -> usize {
+        let n = n.min(self.ready());
+        self.used.fetch_add(n, Release);
+        n
+    }
+
+    fn put(&self, all: &[Frame], at: &[usize]) {
+        let k = self.made.load(Relaxed);
+        for (i, (f, at)) in all.iter().zip(at).enumerate() {
+            self.frames[(k + i) % PIPE].store(u64::from(f[0].to_bits()) << 32 | u64::from(f[1].to_bits()), Relaxed);
+            self.places[(k + i) % PIPE].store(*at, Relaxed);
+        }
+        self.made.store(k + all.len(), Release);
+    }
+}
+
+type Tape = Arc<Mutex<(Arc<Clip>, usize)>>;
+
+/// What the sound card's own thread does. It never waits and never lets go of a sound.
+struct Head {
+    now: (Arc<Clip>, usize),
+    tape: Tape,
+    round: Arc<AtomicBool>,
+    pipe: Arc<Pipe>,
+    pos: Arc<AtomicUsize>,
+    /// How many more frames it plays by itself before those in the pipe begin.
+    until: usize,
+    /// It plays from the pipe.
+    joined: bool,
+    /// Frames it played by itself since then. The same ones in the pipe are too late.
+    owed: usize,
+    i: usize,
+    first: usize,
+    from: usize,
+    /// The desk's rate, and the card's.
+    slow: (u64, u64),
+    ch: usize,
+}
+
+impl Head {
+    fn fill(&mut self, out: &mut [f32]) {
+        // If it is being changed this moment, the old one does once more.
+        if let Ok(t) = self.tape.try_lock() {
+            self.now.clone_from(&t);
+        }
+        let (part, last) = &self.now;
+        let (w, first, round) = (&self.pipe, self.first, self.round.load(Relaxed));
+        let many = out.len() / self.ch;
+        // The first time it often takes far more than ever after.
+        w.most.store(many.max(w.most.load(Relaxed) * 7 / 8), Relaxed);
+        let held = w.hold.load(Relaxed);
+        if self.until == usize::MAX && w.ask.load(Acquire) {
+            self.until = if held { 0 } else { many + RATE as usize / 50 };
+            let long = last.saturating_sub(first).max(1);
+            let at = self.i + self.until;
+            let at = if round { at % long } else { at.min(long) };
+            w.start.store(first + at + 1, Release);
+        }
+        let bare = |i: &mut usize| {
+            if first + *i >= *last && round {
+                *i = 0;
+            }
+            *i += 1;
+            part.frames[..*last].get(first + *i - 1).copied().unwrap_or_default()
+        };
+        // From one to the other, once there is enough in the pipe that it won't run dry at once.
+        let mut mix = None;
+        if !self.joined {
+            self.owed -= w.skip(self.owed);
+        }
+        if !self.joined && self.until == 0 && self.owed == 0 && w.ready() >= many.max(FADE) {
+            (self.joined, mix) = (true, Some(0).filter(|_| !held));
+        }
+        for o in out.chunks_mut(self.ch) {
+            o.fill(0.0);
+            let f = if self.joined {
+                // Nothing there: a short silence, and nothing is lost.
+                let Some((f, at)) = w.take() else { continue };
+                let was = mix.filter(|n| *n < FADE).map(|n| (bare(&mut self.i), n as f32 / FADE as f32));
+                self.i = at.saturating_sub(first) + 1;
+                mix = mix.map(|n| n + 1);
+                was.map_or(f, |(b, t)| std::array::from_fn(|k| b[k] * (1.0 - t) + f[k] * t))
+            } else if held {
+                continue;
+            } else {
+                if self.until == 0 {
+                    self.owed += 1;
+                } else if self.until != usize::MAX {
+                    self.until -= 1;
+                }
+                bare(&mut self.i)
+            };
+            if self.ch == 1 {
+                o[0] = (f[0] + f[1]) / 2.0;
+            } else {
+                o[..2].copy_from_slice(&f);
+            }
+        }
+        self.pos.store(self.from + (self.i as u64 * self.slow.0 / self.slow.1) as usize, Relaxed);
+    }
+}
+
+/// Send what plays through the pedals, always a little ahead of what is heard. `first`: where the
+/// sound begins again if it goes round.
+fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
+    let now = || pipe.want.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let sound = || tape.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (mut want, (mut clip, mut last)) = (now(), sound());
+    let mut parts = want.parts.clone();
+    // What goes through the pedals.
+    let main = |parts: &Option<[Arc<Clip>; 2]>, all: &Arc<Clip>| parts.as_ref().map_or(all.clone(), |p| p[0].clone());
+    let mut it = main(&parts, &clip);
+    // A short look is enough to begin with. A better one is taken while it plays.
+    let near = pipe.start.load(Acquire).saturating_sub(1).max(first);
+    let from = near.min(it.frames.len());
+    let some = live::some(&it.frames[from..(from + RATE as usize * 20).min(it.frames.len())], 1.5);
+    let mut live = Live::new(&Levels::of(some, &want.rig, want.gap), &want.rig, want.gap);
+    let mut set = want.clone();
+    let (send, news) = std::sync::mpsc::channel::<Levels>();
+    let (mut looking, mut look) = (false, true);
+
+    pipe.ask.store(true, Release);
+    let mut at = loop {
+        match pipe.start.load(Acquire) {
+            _ if pipe.end.load(Relaxed) => return,
+            0 => std::thread::sleep(Duration::from_millis(1)),
+            n => break n - 1,
+        }
+    };
+    // How much of what comes out went through the pedals.
+    let mut much = f32::from(want.on);
+    let (mut wet, mut dry, mut places) = ([[0f32; 2]; PIECE], [[0f32; 2]; PIECE], [0usize; PIECE]);
+    while !pipe.end.load(Relaxed) {
+        // Twice what the card takes at once, and never less than it takes a busy computer to get back here.
+        let ahead = (pipe.most.load(Relaxed) * 2).clamp(RATE as usize / 25, PIPE - PIECE);
+        if pipe.made.load(Relaxed) - pipe.used.load(Acquire) >= ahead {
+            std::thread::sleep(Duration::from_millis(3));
+            continue;
+        }
+        want = now();
+        let new = sound();
+        if !Arc::ptr_eq(&new.0, &clip) || new.1 != last {
+            (clip, last) = new;
+            look = true;
+        }
+        // From one player to another by way of the song as it is, which is too short to notice.
+        let same = same_parts(&parts, &want.parts);
+        if !same && much == 0.0 {
+            parts = want.parts.clone();
+        }
+        let other = main(&parts, &clip);
+        look |= !Arc::ptr_eq(&other, &it);
+        it = other;
+        if (set.rig != want.rig || set.gap != want.gap) && want.on && live.settled() {
+            live.set(&want.rig, want.gap);
+            (set, look) = (want.clone(), true);
+        }
+        while let Ok(l) = news.try_recv() {
+            live.level(&l);
+            looking = false;
+        }
+        if look && !looking {
+            (look, looking) = (false, true);
+            let (send, it, rig, gap) = (send.clone(), it.clone(), set.rig.clone(), set.gap);
+            std::thread::spawn(move || {
+                let _ = send.send(Levels::of(live::some(&it.frames, 5.0), &rig, gap));
+            });
+        }
+        for i in 0..PIECE {
+            if at >= last && round.load(Relaxed) {
+                at = first.min(last);
+            }
+            places[i] = at;
+            let here = at < last;
+            let get = |c: &Clip| c.frames.get(at).copied().filter(|_| here).unwrap_or_default();
+            (wet[i], dry[i]) = (get(&it), get(&clip));
+            at += usize::from(here);
+        }
+        live.run(&mut wet);
+        for i in 0..PIECE {
+            let to = f32::from(want.on && same);
+            much += (to - much).clamp(-1.0 / FADE as f32, 1.0 / FADE as f32);
+            let other = parts.as_ref().and_then(|p| p[1].frames.get(places[i])).copied().unwrap_or_default();
+            dry[i] = std::array::from_fn(|k| dry[i][k] * (1.0 - much) + song::rounded(wet[i][k] + other[k]) * much);
+        }
+        pipe.put(&dry, &places);
+    }
+}
 
 pub struct Player {
     pub deck: usize,
@@ -17,7 +292,7 @@ pub struct Player {
     pos: Arc<AtomicUsize>,
     lost: Arc<AtomicBool>,
     /// What is playing, and where it ends. It can be changed as it plays.
-    tape: Arc<Mutex<(Arc<Clip>, usize)>>,
+    tape: Tape,
     /// Round and round, until it is stopped.
     round: Arc<AtomicBool>,
     /// The sound card runs at the desk's own rate.
@@ -27,6 +302,11 @@ pub struct Player {
     old: Option<Arc<Clip>>,
     /// Where it was when last looked at, and since when.
     seen: (usize, Instant),
+    /// Where and when it began.
+    born: (usize, Instant),
+    pipe: Arc<Pipe>,
+    piped: bool,
+    first: usize,
     _stream: cpal::Stream,
 }
 
@@ -56,41 +336,75 @@ impl Player {
         };
         let (pos, lost) = (Arc::new(AtomicUsize::new(from)), Arc::new(AtomicBool::new(false)));
         let round = Arc::new(AtomicBool::new(false));
-        let again = round.clone();
         let tape = Arc::new(Mutex::new((part, last)));
-        let (p, l, t) = (pos.clone(), lost.clone(), tape.clone());
-        let mut now = (Arc::new(Clip::default()), 0);
-        let mut i = 0usize;
-        let wanted = cpal::StreamConfig { channels: ch as u16, sample_rate: cpal::SampleRate(rate), buffer_size: cpal::BufferSize::Default };
-        let stream = device.build_output_stream(
-            &wanted,
-            move |out: &mut [f32], _| {
-                // Never wait here: if it is being changed this moment, the old one does once more.
-                if let Ok(t) = t.try_lock() {
-                    now.clone_from(&t);
-                }
-                let (part, last) = &now;
-                for o in out.chunks_mut(ch) {
-                    if first + i >= *last && again.load(Relaxed) {
-                        i = 0;
-                    }
-                    let f = part.frames[..*last].get(first + i).copied().unwrap_or_default();
-                    o.fill(0.0);
-                    if ch == 1 {
-                        o[0] = (f[0] + f[1]) / 2.0
-                    } else {
-                        o[..2].copy_from_slice(&f)
-                    }
-                    i += 1;
-                }
-                p.store(from + (i as u64 * u64::from(RATE) / u64::from(rate)) as usize, Relaxed);
-            },
-            move |_| l.store(true, Relaxed),
-            None,
-        );
+        let pipe = Pipe::new();
+        let stream = {
+            let mut head = Head {
+                now: (Arc::new(Clip::default()), 0),
+                tape: tape.clone(),
+                round: round.clone(),
+                pipe: pipe.clone(),
+                pos: pos.clone(),
+                until: usize::MAX,
+                joined: false,
+                owed: 0,
+                i: 0,
+                first,
+                from,
+                slow: (u64::from(RATE), u64::from(rate)),
+                ch,
+            };
+            let l = lost.clone();
+            // A tenth of a second is kept ready, and that is most of how late a pedal is heard. With half
+            // of it the sound had holes in it now and then, on a computer that was busy.
+            let wanted = cpal::StreamConfig { channels: ch as u16, sample_rate: cpal::SampleRate(rate), buffer_size: cpal::BufferSize::Default };
+            device.build_output_stream(&wanted, move |out: &mut [f32], _| head.fill(out), move |_| l.store(true, Relaxed), None)
+        };
         let stream = stream.map_err(|e| bad(&e))?;
         stream.play().map_err(|e| bad(&e))?;
-        Ok(Player { deck, end, pos, lost, tape, round, direct: rate == RATE, old: None, seen: (from, Instant::now()), _stream: stream })
+        Ok(Player {
+            deck,
+            end,
+            pos,
+            lost,
+            tape,
+            round,
+            direct: rate == RATE,
+            old: None,
+            seen: (from, Instant::now()),
+            born: (from, Instant::now()),
+            pipe,
+            piped: false,
+            first,
+            _stream: stream,
+        })
+    }
+
+    /// Send it through pedals from now on, or through others, or through none. It is heard within a
+    /// tenth of a second, in the middle of a note if need be.
+    pub fn through(&mut self, t: Through) {
+        // An empty board too, so that the first pedal is heard as soon as the second.
+        if !self.piped && !t.on {
+            return;
+        }
+        {
+            let mut w = self.pipe.want.lock().unwrap_or_else(|e| e.into_inner());
+            if self.piped && w.same(&t) {
+                return;
+            }
+            // Letting go of the old parts is done here, not where the sound is made.
+            let _old = std::mem::replace(&mut *w, t);
+        }
+        if !std::mem::replace(&mut self.piped, true) {
+            self.pipe.hold.store(self.at() == self.born.0 && self.born.1.elapsed() < Duration::from_millis(30), Relaxed);
+            let (pipe, tape, round, first) = (self.pipe.clone(), self.tape.clone(), self.round.clone(), self.first);
+            std::thread::spawn(move || pump(&pipe, &tape, &round, first));
+        }
+    }
+
+    /// What it goes through now.
+    pub fn board(&self) -> Option<Through> {
+        self.pipe.want.lock().ok().filter(|_| self.piped).map(|w| w.clone())
     }
 
     /// The same, but over and over from where it began.
@@ -118,7 +432,9 @@ impl Player {
         if at != self.seen.0 {
             self.seen = (at, Instant::now());
         }
-        !self.done() && self.seen.1.elapsed() > Duration::from_millis(400)
+        // The first time through pedals takes a moment to get ready.
+        let long = if self.piped && self.pipe.start.load(Relaxed) == 0 { 3000 } else { 400 };
+        !self.done() && self.seen.1.elapsed() > Duration::from_millis(long)
     }
 
     /// What is playing, if it can be used again as it is.
@@ -132,7 +448,11 @@ impl Player {
         let round = self.round.load(Relaxed);
         let from = if round { 0 } else { self.at() };
         let p = Player::start(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, self.end)?;
-        Ok(if round { p.around() } else { p })
+        let mut p = if round { p.around() } else { p };
+        if let Some(t) = self.board() {
+            p.through(t);
+        }
+        Ok(p)
     }
 
     pub fn at(&self) -> usize {
@@ -140,6 +460,12 @@ impl Player {
     }
     pub fn done(&self) -> bool {
         self.at() >= self.end && !self.round.load(Relaxed) || self.lost.load(Relaxed)
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.pipe.end.store(true, Relaxed);
     }
 }
 
@@ -296,6 +622,82 @@ mod tests {
         assert_eq!(pick(&[0.1, 0.2, 0.3], 0), [0.1, 0.2]);
         assert_eq!(pick(&[0.1, 0.2, 0.3], 3), [0.3, 0.3]);
         assert_eq!(pick(&[0.1], 0), [0.1, 0.1]);
+    }
+
+    /// A sound card that isn't there takes a piece whenever a real one would. A pedal is stepped on, let
+    /// go of, and stepped on again, while a sound goes round.
+    #[test]
+    fn a_pedal_is_heard_while_it_plays() {
+        const TAKE: usize = 1024;
+        let clip = Arc::new(Clip {
+            frames: (0..RATE as usize).map(|i| [(i as f32 * std::f32::consts::TAU * 110.0 / RATE as f32).sin() * 0.2; 2]).collect(),
+        });
+        let end = clip.frames.len();
+        for held in [false, true] {
+            let (tape, pipe, round, pos) =
+                (Arc::new(Mutex::new((clip.clone(), end))), Pipe::new(), Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+            let mut head = Head {
+                now: (Arc::new(Clip::default()), 0),
+                tape: tape.clone(),
+                round: round.clone(),
+                pipe: pipe.clone(),
+                pos: pos.clone(),
+                until: usize::MAX,
+                joined: false,
+                owed: 0,
+                i: 0,
+                first: 0,
+                from: 0,
+                slow: (1, 1),
+                ch: 2,
+            };
+            let set = |board: &str, on: bool| {
+                *pipe.want.lock().unwrap() = Through { rig: Rig { board: board.into(), ..Rig::default() }, gap: 0.4, on, parts: None }
+            };
+            let (mut all, mut places) = (Vec::new(), Vec::new());
+            let start = Instant::now();
+            let mut play = |blocks: usize| {
+                for _ in 0..blocks {
+                    let mut out = [0f32; TAKE * 2];
+                    head.fill(&mut out);
+                    all.extend(out.chunks(2).map(|f| f[0]));
+                    places.push(pos.load(Relaxed));
+                    let due = Duration::from_secs_f32(all.len() as f32 / RATE as f32);
+                    std::thread::sleep(due.saturating_sub(start.elapsed()));
+                }
+            };
+            if !held {
+                play(12);
+            }
+            set("VERMIN 8 3", true);
+            pipe.hold.store(held, Relaxed);
+            let (p, t, r) = (pipe.clone(), tape.clone(), round.clone());
+            let work = std::thread::spawn(move || pump(&p, &t, &r, 0));
+            play(24);
+            set("VERMIN 8 3", false);
+            play(24);
+            set("VERMIN 2 9 > SPROING 5", true);
+            play(24);
+            pipe.end.store(true, Relaxed);
+            work.join().unwrap();
+            // Through a pedal even the first frame isn't quite nothing.
+            let silent = if held { all.iter().position(|v| *v != 0.0).unwrap_or(0) } else { 0 };
+            let all = &all[silent..];
+            // Where it is no longer the bare sound, by the wave that should be there.
+            let bare = |i: usize| (all[i] - clip.frames[i % end][0]).abs() < 1e-3;
+            let steps: Vec<bool> = (0..all.len() / 480).map(|k| (k * 480..k * 480 + 480).all(bare)).collect();
+            let turns: Vec<usize> = (1..steps.len()).filter(|i| steps[*i] != steps[i - 1]).map(|i| i * 480 + silent).collect();
+            let pressed: &[usize] = if held { &[24, 48] } else { &[12, 36, 60] };
+            assert_eq!(turns.len(), pressed.len(), "held {held}: {turns:?}");
+            for (t, p) in turns.iter().zip(pressed) {
+                let late = (*t as f32 - (p * TAKE) as f32) / RATE as f32;
+                assert!((-0.011..0.5).contains(&late), "heard after {late} s");
+                println!("held {held}: heard after {late:.3} s");
+            }
+            assert_eq!(steps[0], !held, "a sound that starts with pedals has them from its first moment");
+            assert!(all.windows(2).all(|w| (w[1] - w[0]).abs() < 0.12), "it clicks");
+            assert!(places.windows(2).any(|w| w[1] < w[0]), "it goes round");
+        }
     }
 
     /// Needs a sound server, so it only runs when asked: `cargo test -p sue-no-decks -- --ignored`.
