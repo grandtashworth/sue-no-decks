@@ -392,7 +392,13 @@ impl Turn {
 /// too soon is counted twice, and very quick counts are thinned out.
 pub fn count_in(many: usize, gap: f32) -> Clip {
     let (many, gap) = (many.max(1), gap.clamp(0.05, 2.0));
-    let every = if gap >= 0.24 { 1 } else { if many.is_multiple_of(3) { 3 } else { 2 } };
+    let every = if gap >= 0.24 {
+        1
+    } else if many.is_multiple_of(3) {
+        3
+    } else {
+        2
+    };
     let bars = if many as f32 * gap < 1.4 { 2 } else { 1 };
     let at = |k: usize| (k as f32 * gap * RATE as f32) as usize;
     let mut f = vec![[0f32; 2]; at(many * bars)];
