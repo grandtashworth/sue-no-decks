@@ -1574,6 +1574,7 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
                     style,
                     bpm: sheet.grid.then_some(sheet.bpm).filter(|b| *b > 0.0),
                     swung: false,
+                    bar: crate::meter::Meter::named(&sheet.time).unwrap_or_default().quarters(),
                     free: sheet.score.is_none(),
                     dirty: amplified || name.to_lowercase().contains("distort"),
                     seed,

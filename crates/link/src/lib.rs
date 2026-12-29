@@ -1,5 +1,8 @@
 //! One socket per project folder. One JSON line in, one JSON line back.
 
+// The list of tools is one long piece of JSON.
+#![recursion_limit = "256"]
+
 pub mod claude;
 
 use decks_core::Fault;

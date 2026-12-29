@@ -183,10 +183,34 @@ struct Head {
     /// The desk's rate, and the card's.
     slow: (u64, u64),
     ch: usize,
+    /// What is counted before it begins, and how much of that is still to come.
+    lead: Arc<Clip>,
+    left: Arc<AtomicUsize>,
 }
 
 impl Head {
     fn fill(&mut self, out: &mut [f32]) {
+        let left = self.left.load(Relaxed);
+        if left == 0 {
+            return self.song(out);
+        }
+        let n = left.min(out.len() / self.ch);
+        let from = self.lead.frames.len() - left;
+        let (count, rest) = out.split_at_mut(n * self.ch);
+        for (o, f) in count.chunks_mut(self.ch).zip(&self.lead.frames[from..]) {
+            o.fill(0.0);
+            o[0] = f[0];
+            if self.ch > 1 {
+                o[1] = f[1];
+            }
+        }
+        self.left.store(left - n, Relaxed);
+        if !rest.is_empty() {
+            self.song(rest);
+        }
+    }
+
+    fn song(&mut self, out: &mut [f32]) {
         // If it is being changed this moment, the old one does once more.
         if let Ok(t) = self.tape.try_lock() {
             if let (Sound::Mix(_), Sound::Mix(_), false) = (&self.now.0, &t.0, self.now.0.same(&t.0)) {
@@ -372,20 +396,29 @@ pub struct Player {
     pipe: Arc<Pipe>,
     piped: bool,
     first: usize,
+    left: Arc<AtomicUsize>,
+    rate: u32,
+    /// Kept here, so that the sound card's thread is never the last to let go of it.
+    _lead: Arc<Clip>,
     _stream: cpal::Stream,
 }
 
 impl Player {
     pub fn start(deck: usize, clip: &Arc<Clip>, from: usize, end: usize) -> Result<Player, Fault> {
-        Player::begin(deck, &Sound::Clip(clip.clone()), from, end)
+        Player::begin(deck, &Sound::Clip(clip.clone()), from, end, None)
+    }
+
+    /// The same after something that is counted first. Where it is stays at `from` until then.
+    pub fn after(deck: usize, clip: &Arc<Clip>, from: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
+        Player::begin(deck, &Sound::Clip(clip.clone()), from, end, lead)
     }
 
     /// The same for tracks.
-    pub fn mix(deck: usize, mix: &Arc<Mix>, from: usize, end: usize) -> Result<Player, Fault> {
-        Player::begin(deck, &Sound::Mix(mix.clone()), from, end)
+    pub fn mix(deck: usize, mix: &Arc<Mix>, from: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
+        Player::begin(deck, &Sound::Mix(mix.clone()), from, end, lead)
     }
 
-    fn begin(deck: usize, clip: &Sound, from: usize, end: usize) -> Result<Player, Fault> {
+    fn begin(deck: usize, clip: &Sound, from: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
         let device = cpal::default_host().default_output_device().ok_or_else(|| Fault::deck("No speakers or headphones found"))?;
         let bad = |e: &dyn std::fmt::Display| Fault::deck(format!("Can't play: {e}"));
         let config = device.default_output_config().map_err(|e| bad(&e))?;
@@ -413,6 +446,12 @@ impl Player {
         let round = Arc::new(AtomicBool::new(false));
         let tape = Arc::new(Mutex::new((part, last)));
         let pipe = Pipe::new();
+        let mut lead = lead.unwrap_or_default();
+        if rate != RATE {
+            lead.frames = decks_core::audio::resample(&lead.frames, f64::from(RATE) / f64::from(rate));
+        }
+        let (lead, left) = (Arc::new(lead), Arc::new(AtomicUsize::new(0)));
+        left.store(lead.frames.len(), Relaxed);
         let stream = {
             let mut head = Head {
                 now: (Sound::Clip(Arc::default()), 0),
@@ -429,6 +468,8 @@ impl Player {
                 from,
                 slow: (u64::from(RATE), u64::from(rate)),
                 ch,
+                lead: lead.clone(),
+                left: left.clone(),
             };
             let (l, d) = (lost.clone(), late.clone());
             // A tenth of a second is kept ready, and that is most of how late a pedal is heard. With half
@@ -463,6 +504,9 @@ impl Player {
             pipe,
             piped: false,
             first,
+            left,
+            rate,
+            _lead: lead,
             _stream: stream,
         })
     }
@@ -483,7 +527,9 @@ impl Player {
             let _old = std::mem::replace(&mut *w, t);
         }
         if !std::mem::replace(&mut self.piped, true) {
-            self.pipe.hold.store(self.at() == self.born.0 && self.born.1.elapsed() < Duration::from_millis(30), Relaxed);
+            self.pipe
+                .hold
+                .store(self.left.load(Relaxed) == 0 && self.at() == self.born.0 && self.born.1.elapsed() < Duration::from_millis(30), Relaxed);
             let (pipe, tape, round, first) = (self.pipe.clone(), self.tape.clone(), self.round.clone(), self.first);
             std::thread::spawn(move || pump(&pipe, &tape, &round, first));
         }
@@ -524,7 +570,8 @@ impl Player {
     /// The sound card has asked for nothing for a while. After it was once kept waiting, some sound
     /// servers never go on by themselves.
     pub fn stuck(&mut self) -> bool {
-        let at = self.at();
+        // Counting is going on too.
+        let at = self.at() + self.left.load(Relaxed);
         if at != self.seen.0 {
             self.seen = (at, Instant::now());
         }
@@ -538,12 +585,17 @@ impl Player {
         let clip = if self.direct { self.tape.lock().map(|t| t.0.clone()).ok() } else { None };
         let round = self.round.load(Relaxed);
         let from = if round { self.first } else { self.at() };
-        let p = Player::begin(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, self.end)?;
+        let p = Player::begin(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, self.end, None)?;
         let mut p = if round { p.around() } else { p };
         if let Some(t) = self.board() {
             p.through(t);
         }
         Ok(p)
+    }
+
+    /// How many seconds are still counted before it begins.
+    pub fn counting(&self) -> f32 {
+        self.left.load(Relaxed) as f32 / self.rate as f32
     }
 
     /// How long the sound card says it takes from `at` until that is heard, in seconds.
@@ -747,6 +799,8 @@ mod tests {
                 from: 0,
                 slow: (1, 1),
                 ch: 2,
+                lead: Arc::default(),
+                left: Arc::default(),
             };
             let set = |board: &str, on: bool| {
                 *pipe.want.lock().unwrap() = Through { rig: Rig { board: board.into(), ..Rig::default() }, gap: 0.4, on, parts: None }

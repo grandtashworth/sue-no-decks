@@ -239,7 +239,7 @@ impl App {
                 (Some(p), None) => Some(p),
                 (_, m) => {
                     let m = m.unwrap_or_default();
-                    Some((from, m, self.bench.song.apart(&self.bench.sounds, from - OWN).map(Arc::new)))
+                    Some((from, m, self.bench.song.apart(self.bench.first.as_ref().unwrap_or(&self.bench.sounds), from - OWN).map(Arc::new)))
                 }
             };
             parts = self.stomps.parts.as_ref().map(|p| p.2.clone());

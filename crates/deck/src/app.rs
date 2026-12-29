@@ -44,6 +44,8 @@ pub enum Event {
     Picked(Pick, Option<PathBuf>),
     /// The pads' sounds, made for this song.
     Sounds(decks_core::song::Song, decks_core::song::Sounds, Vec<Fault>),
+    /// Only those that are heard first. The rest is on its way.
+    First(decks_core::song::Song, decks_core::song::Sounds),
     /// New sounds for pads, and the speed of the song they came from.
     Pads(Result<(Option<f32>, Vec<New>), Fault>),
     Apart(ApartNews),
@@ -1706,6 +1708,7 @@ impl App {
             Event::Picked(Pick::Save(d), Some(p)) => self.save_as(d, p),
             Event::Picked(w @ (Pick::Chop | Pick::Pad), Some(p)) => self.fill_pads(p, w == Pick::Chop),
             Event::Sounds(song, sounds, faults) => self.tuned(song, sounds, faults),
+            Event::First(song, sounds) => self.first_heard(song, sounds),
             Event::Pads(r) => {
                 self.new_pads(r);
                 self.look();

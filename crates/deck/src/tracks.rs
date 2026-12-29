@@ -43,6 +43,8 @@ pub enum Tk {
     Save,
     /// Every track in a file of its own, for another program.
     Each,
+    /// Count in whoever records.
+    Count,
     /// Sing or play while the song goes on.
     Rec,
     /// The table without a song, and back.
@@ -88,7 +90,7 @@ pub enum TracksNews {
     Fit(Piece, Result<(PathBuf, Reel), Fault>),
     Shelf(bool, Vec<(String, PathBuf)>),
     /// The lanes of a song from the pads, when its beats fall, and whose sounds they are.
-    Built(Result<Vec<(String, PathBuf, Reel, bool)>, Fault>, Vec<f32>, Vec<String>),
+    Built(Result<Vec<(String, PathBuf, Reel, bool)>, Fault>, (Vec<f32>, Vec<f32>), Vec<String>),
     Each(Result<(PathBuf, usize, f32), Fault>),
     Taste(PathBuf, Result<Clip, Fault>),
 }
@@ -188,12 +190,18 @@ pub struct Tracks {
     /// Play as soon as all is read.
     wanted: bool,
     take: Option<Take>,
+    /// Record without a bar of clicks first.
+    no_count: bool,
     /// The tracks are being written to files.
     pub writing: bool,
     fixed: bool,
 }
 
 impl Tracks {
+    pub fn count(&self) -> bool {
+        !self.no_count
+    }
+
     /// How many seconds the song has.
     pub fn long(&self) -> f32 {
         let own = self.table.tracks.iter().filter_map(|t| self.reels.get(t.stem.as_ref()?)).map(|r| r.seconds());
@@ -593,7 +601,12 @@ impl App {
         let from = if from + RATE as usize / 10 > end { 0 } else { from };
         // Whoever sings does it once.
         let round = t.round.is_some() && t.take.is_none();
-        match Player::mix(WHOLE, &m, from, end) {
+        // Whoever sings is counted in.
+        let lead = (t.count() && t.take.is_some()).then(|| {
+            let (many, gap) = t.table.bar_at(from as f32 / RATE as f32);
+            decks_core::meter::count_in(many, gap)
+        });
+        match Player::mix(WHOLE, &m, from, end, lead) {
             Ok(p) => self.player = Some(if round { p.around() } else { p }),
             Err(f) => self.fault(f),
         }
@@ -991,6 +1004,7 @@ impl App {
             Tk::Rec => self.sing(),
             Tk::Play if self.recorder.is_some() => self.stop_recording(),
             Tk::Each => self.each_track(),
+            Tk::Count => self.tracks.no_count ^= true,
             Tk::Play => {
                 if runs {
                     self.apart.song_at = line;
@@ -1135,9 +1149,9 @@ impl App {
             return self.fault(Fault::deck("Open a project first"));
         };
         let (song, sounds, thanks, post) = (self.bench.song.clone(), self.bench.sounds.clone(), self.bench.song.credits(), self.post.clone());
-        let beat = 60.0 / song.bpm;
+        let clock = song.clock();
         self.lay_table(None);
-        self.apart.song_at = self.bench.at * beat;
+        self.apart.song_at = clock.at(self.bench.at) as f32;
         self.turn(Page::Tracks);
         std::thread::spawn(move || {
             let make = || {
@@ -1152,7 +1166,8 @@ impl App {
                 }
                 Ok(out)
             };
-            let beats = (0..=song.end()).map(|i| i as f32 * beat).collect();
+            let at = |i: usize| clock.at(i as f32) as f32;
+            let beats = ((0..=song.end()).map(at).collect(), song.bars(song.end() + 1).into_iter().map(at).collect());
             post(Event::Tracks(TracksNews::Built(make(), beats, thanks)));
         });
     }
@@ -1224,8 +1239,10 @@ impl App {
         t.ahead.sort_by(f32::total_cmp);
         // Where in the song the first moment of the recording is.
         let begins = t.ahead.get(t.ahead.len() / 2).map_or(t.from, |a| a - LATE);
-        let early = frame(t.from - begins).min(clip.frames.len());
-        let at = begins.max(t.from);
+        // Many songs begin with a word before the bar, so the last beat of the count is kept.
+        let first = if self.tracks.count() { (t.from - self.tracks.table.bar_at(t.from).1).max(0.0) } else { t.from };
+        let early = frame(first - begins).min(clip.frames.len());
+        let at = begins.max(first);
         clip.frames.drain(..early);
         // One microphone on the first of two inputs would only be in the left ear.
         let side = |k: usize| clip.frames.iter().fold(0f32, |m, f| m.max(f[k].abs()));
@@ -1379,6 +1396,7 @@ pub fn about(app: &App, a: Tk) -> String {
         Tk::Zoom(false) => "Shows more of the song.",
         Tk::Snap => "Where a clip lands when you drag it: on the nearest BEAT of the song, the nearest BAR, or exactly where you let go. SHIFT is always exact.",
         Tk::Save => "Saves what you hear, all tracks together, as WAV, FLAC or MP3. The tracks stay as they are.",
+        Tk::Count => "Lit: a bar of clicks before the song begins when you record, in its own time and at its own speed, so you know when to come in. The clicks aren't in the song. Sing from the beat before it if the words do.",
         Tk::Each => "Writes every track you hear to a WAV of its own, all equally long and as loud as here, into a folder in your project. Any music program can take them. Reaper opens the .rpp file beside them.",
         Tk::Rec if app.on_tape().is_some() => "Stops, and keeps what you sang or played on a track of its own.",
         Tk::Rec => "Plays the song from the line and records your microphone or line in with it. Each time is a new TAKE on its own track. Mark a stretch in the times above and it stops there by itself. Wear headphones, or the song is recorded too.",

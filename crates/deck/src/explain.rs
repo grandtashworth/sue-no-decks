@@ -120,7 +120,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Row(_) => {
             here("Drag a block to move it, or its right edge for longer or shorter. SHIFT gives finer steps. Double-click adds the last pad.")
         }
-        Act::Ruler => here("Click to go to this place in the song. The numbers count bars."),
+        Act::Ruler => here("Click to go to this place in the song, or on a part to change it with the keys above. The numbers count bars."),
         Act::Make(m) => here(match m {
             Make::Play => "Plays the song from the line, or pauses it. You can go on changing it while it plays. The space bar does the same.",
             Make::Start => "Plays the song from the beginning.",
@@ -151,6 +151,31 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Make::Undo => "Takes back the last change to the song. CTRL+Z does the same.",
             Make::Slower | Make::Faster => {
                 "The speed of the song. Beats and loops follow it and keep their pitch. A sound that isn't a whole number of beats stays as it is."
+            }
+            Make::Name(_) => {
+                "What this part is called. The keys in this row change the part with the bright name: the one the line is in, or the one you changed last. Click on a part to go there."
+            }
+            Make::Meter(_) => {
+                "The time signature of this part: how many beats there are in a bar. 3/4 is a waltz, 6/8 and 12/8 roll along in threes, 5/4 and 7/8 limp. The band plays it again that way. The part keeps its number of bars, and all after it moves along. While it plays you hear it in a moment."
+            }
+            Make::Pace(_) => {
+                "How fast this part goes, in beats a minute. The rest of the song stays as it is. SLOWER and FASTER above change all of it."
+            }
+            Make::PaceEnd(_) => {
+                "Gets faster or slower on the way, bit by bit, until it has this speed where the part ends. STAYS: it doesn't change."
+            }
+            Make::Loud(_) => {
+                "How loud this part is played, from a WHISPER to VERY LOUD, with its sign in written music. The players do it with their hands, so soft is also darker and loud is also brighter."
+            }
+            Make::LoudEnd(_) => "Gets louder or softer on the way, bit by bit, until it is this loud where the part ends. STAYS: it doesn't change.",
+            Make::Touch(_) => {
+                "STACCATO: short notes with air between them. LEGATO: every note held until the next, and grown out of it. ACCENTED: hit hard where the foot taps. The drums only follow ACCENTED."
+            }
+            Make::NewPart => "A new part begins at the bar nearest to the line. Then it can have its own time, speed, loudness and touch.",
+            Make::JoinPart => "Takes this border away: the part goes on just like the one before it. The blocks stay.",
+            Make::Count => "Lit: a bar of clicks before the song plays, in the time and at the speed of the part it begins in.",
+            Make::Hand(_) => {
+                "What the strings are struck with. FINGERS, PICK and SLAP pick a bass that somebody recorded that way. PALM MUTED is for the guitars too. WHAT SUITS leaves it to the kind of music."
             }
             Make::Again => "Takes every block away. The pads stay, and UNDO brings the song back.",
             Make::ToTracks => {

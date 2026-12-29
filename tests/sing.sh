@@ -41,7 +41,7 @@ until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
 picture() { [ -z "$keep" ] || { mkdir -p "$keep"; ffmpeg -loglevel error -y -f x11grab -video_size 1920x1080 -i "$DISPLAY" -frames:v 1 "$keep/$1.png"; }; }
 page 585 92; page 123 125; sleep 1; page 245 258; sleep 1   # TAKE APART, and the song
 page 353 125; sleep 1; picture tracks                       # ALL TRACKS
-page 460 310; sleep 5; picture singing                      # RECORD OVER IT
+page 460 310; sleep 1; picture ready; sleep 6; picture singing   # RECORD OVER IT, after a bar of clicks
 page 460 310; sleep 1; picture sung                         # STOP REC
 file="$work/My Song/tracks/Harbour.json"
 until_ok grep -q '"TAKE 1"' "$file" || fail "no take was kept: $(say deck_console | tail -5)"
@@ -59,8 +59,8 @@ assert max(map(abs, off)) < 15, "the take isn't where it was sung"
 P
 page 1500 310; until_ok ls "$work/My Song/for other programs/Harbour - every track/open in Reaper.rpp" || fail "SAVE EACH TRACK: $(say deck_console | tail -5)"
 ls "$work/My Song/for other programs/Harbour - every track"
-page 292 92; page 813 125; sleep .5; page 355 522           # BUILD A SONG: SURPRISE ME
-until_ok has deck_build '{}' '"blocks"'; sleep 3; page 1010 522; sleep 1
+page 292 92; page 813 125; sleep .5; page 327 505           # BUILD A SONG: SURPRISE ME
+until_ok has deck_build '{}' '"blocks"'; sleep 3; page 1073 505; sleep 1
 until_ok grep -q '"DRUMS"' "$work/My Song/tracks/no song.json" || { picture built; fail "TO ALL TRACKS: $(say deck_console | tail -5)"; }
 picture built
 echo "sing: ok"

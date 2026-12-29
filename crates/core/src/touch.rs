@@ -7,7 +7,7 @@ use crate::audio::{Frame, RATE};
 use crate::pressure::{self, Felt};
 use decks_score::Note;
 use std::f32::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// What a player can do with a note once it sounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl Hand {
 }
 
 /// A way of playing. Everything from 0 to 1 unless it says so.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub name: &'static str,
     /// The second half of a beat comes late: 1 is a triplet.
@@ -169,6 +169,20 @@ pub const STYLES: [Style; 24] = [
     style("STRAIGHT",      [0.0,   0.0,  0.0,  0.0], [ 0.0, 1.00, 0.00, 0.0, 0.0, 0.00, 0.00, 0.00, 0.00]),
 ];
 
+/// The same style with air between the notes: nothing joined, nothing left to ring.
+pub fn apart(s: &'static Style) -> &'static Style {
+    static ALL: LazyLock<Vec<Style>> =
+        LazyLock::new(|| STYLES.iter().map(|s| Style { long: 0.95, join: 0.0, slide: 0.0, shake: 0.0, ring: 0.0, ..s.clone() }).collect());
+    STYLES.iter().position(|o| o.name == s.name).filter(|_| !s.straight()).map_or(s, |i| &ALL[i])
+}
+
+/// The same style with every note held until the next, and growing out of the one before.
+pub fn joined(s: &'static Style) -> &'static Style {
+    static ALL: LazyLock<Vec<Style>> =
+        LazyLock::new(|| STYLES.iter().map(|s| Style { long: 1.0, join: 1.0, mute: 0.0, ring: s.ring.max(0.6), ..s.clone() }).collect());
+    STYLES.iter().position(|o| o.name == s.name).filter(|_| !s.straight()).map_or(s, |i| &ALL[i])
+}
+
 pub fn named(name: &str) -> Option<&'static Style> {
     STYLES.iter().find(|s| s.name.eq_ignore_ascii_case(name.trim()))
 }
@@ -220,6 +234,8 @@ pub struct How {
     pub bpm: Option<f32>,
     /// Swing is in the notes already.
     pub swung: bool,
+    /// Quarter notes in a bar.
+    pub bar: f32,
     /// Loudness, length and small extra notes are up to the player. If not, the notes come from a
     /// real performance, and only what is between them is ours.
     pub free: bool,
@@ -257,7 +273,7 @@ pub fn next_hand(now: &str, up: bool) -> &'static str {
 }
 
 /// What a note is played from, where somebody recorded that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Take {
     Long,
     /// Stopped at once: a hand on the strings, a bow that bounces.
@@ -395,7 +411,7 @@ pub fn plan(notes: &[Note], hand: Hand, how: &How) -> Vec<Stroke> {
             let on = if *beat < 0.0 {
                 0.0
             } else if part < 0.06 {
-                if (*beat + 0.02).rem_euclid(4.0) < 0.06 { 1.0 } else { 0.5 }
+                if (*beat + 0.02).rem_euclid(how.bar) < 0.06 { 1.0 } else { 0.5 }
             } else if (part - 0.5).abs() < 0.2 {
                 -0.5
             } else {
@@ -924,6 +940,7 @@ mod tests {
             style: named(style).unwrap(),
             bpm: free.then_some(120.0),
             swung: false,
+            bar: 4.0,
             free,
             dirty: false,
             seed: 5,
@@ -960,6 +977,7 @@ mod tests {
             style: named("ROMANTIC").unwrap(),
             bpm: None,
             swung: false,
+            bar: 4.0,
             free: false,
             dirty: false,
             seed: 5,

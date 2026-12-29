@@ -135,17 +135,21 @@ impl Desk {
         let mut row = r.top(38.0);
         let w = row.w;
         let tape = app.on_tape();
-        let rec = tape.map_or("RECORD OVER IT".into(), |t| format!("STOP REC {}", clock(t.0)));
-        out.push(key(row.left(w * 0.2).inset(2.0), Act::Tracks(Tk::Rec), &rec, tape.is_some(), Tone::Red, false));
+        let wait = app.player.as_ref().filter(|_| tape.is_some()).map_or(0.0, |p| p.counting());
+        let rec = tape.map_or("RECORD OVER IT".into(), |t| {
+            if wait > 0.0 { format!("GET READY.. {}", wait.ceil()) } else { format!("STOP REC {}", clock(t.0)) }
+        });
+        out.push(key(row.left(w * 0.17).inset(2.0), Act::Tracks(Tk::Rec), &rec, tape.is_some(), Tone::Red, false));
         let mic = app.mics.get(app.mic);
         let name = mic.map_or("NONE FOUND".into(), |m| cut(&m.name.replace(" Analog Stereo", "").to_uppercase(), 24));
-        out.push(key(row.left(w * 0.27).inset(2.0), Act::Mic, &format!("INPUT: {name}"), false, Tone::Green, tape.is_some()));
+        out.push(key(row.left(w * 0.25).inset(2.0), Act::Mic, &format!("INPUT: {name}"), false, Tone::Green, tape.is_some()));
         let ch = if app.channel == 0 { "CHANNELS 1+2".into() } else { format!("CHANNEL {}", app.channel) };
-        out.push(key(row.left(w * 0.14).inset(2.0), Act::Channel, &ch, false, Tone::Green, mic.is_none() || tape.is_some()));
+        out.push(key(row.left(w * 0.13).inset(2.0), Act::Channel, &ch, false, Tone::Green, mic.is_none() || tape.is_some()));
+        out.push(key(row.left(w * 0.12).inset(2.0), Act::Tracks(Tk::Count), "COUNT IN", t.count(), Tone::Green, tape.is_some()));
         // As loud as it can be is 0.
         let level = tape.map_or("NOT RECORDING".into(), |t| if t.1 < 0.001 { "SILENT".into() } else { format!("{:.0} dB", 20.0 * t.1.log10()) });
         let tone = if tape.is_some_and(|t| t.1 > 0.98) { Tone::Red } else { Tone::Green };
-        out.push(Widget { at: row.left(w * 0.18).inset(2.0), act: Act::Nothing, look: Look::Readout { name: "MICROPHONE", value: level, tone } });
+        out.push(Widget { at: row.left(w * 0.16).inset(2.0), act: Act::Nothing, look: Look::Readout { name: "MICROPHONE", value: level, tone } });
         out.push(key(row.inset(2.0), Act::Tracks(Tk::Each), if t.writing { "WRITING.." } else { "SAVE EACH TRACK" }, t.writing, Tone::Green, none));
         // Who plays the picked track.
         let how = r.bottom(42.0);
@@ -208,7 +212,7 @@ impl Desk {
             return out.push(words(r, "Nothing here yet. Click sounds in the list on the left, as many as you like, and press EACH ON ITS OWN TRACK. Or open a song in TAKE APART: its instruments come here by themselves."));
         }
         let shown = t.table.tracks.len().min(lines).max(6.min(lines));
-        let bars: Vec<f32> = t.table.beats.iter().step_by(decks_score::BAR).copied().filter(|b| (view.0..view.0 + view.1).contains(b)).collect();
+        let bars: Vec<f32> = t.table.bar_times().into_iter().filter(|b| (view.0..view.0 + view.1).contains(b)).collect();
         // Not so many that they hide what is on them.
         let every = bars.len().div_ceil(60).max(1);
         let bars: Vec<f32> = bars.into_iter().step_by(every).collect();

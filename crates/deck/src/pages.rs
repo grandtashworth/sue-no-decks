@@ -283,7 +283,7 @@ impl App {
                 } else if b.ghost.is_some() {
                     say(2, "Let go where you want it.")
                 } else if self.running() {
-                    say(2, "It's playing. Move blocks, press pads and switch lines off while you listen.")
+                    say(2, "It's playing. Move blocks, press pads, and change the part's TIME, SPEED or LOUDNESS while you listen.")
                 } else if b.song.blocks.is_empty() && b.held.is_none() {
                     say(1, "Press a pad to hear it. CHOP A SONG turns one of yours into pads. Or press SURPRISE ME.")
                 } else if b.song.blocks.is_empty() {

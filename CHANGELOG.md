@@ -4,6 +4,27 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-29
+
+### Added
+
+- **Every part of a song has its own time, speed, loudness and touch.** A row of keys on BUILD A SONG changes the part the line is in, also while it plays:
+  - TIME: ten time signatures, from 4/4 and 3/4 to 6/8, 5/4 and 7/8. Drums, bass and chords are played again in it, the part keeps its number of bars, and all after it moves along.
+  - SPEED HERE, and BY ITS END for a part that gets faster or slower on the way.
+  - LOUDNESS from WHISPER to VERY LOUD, and BY ITS END for getting louder or softer. The players do it with their hands: soft is darker, loud is brighter.
+  - TOUCH: STACCATO, LEGATO or ACCENTED.
+  - NEW PART and JOIN PART put a border at the line or take it away.
+- **COUNT IN**: a bar of clicks in the time and at the speed of the part that follows. On BUILD A SONG when you want it, and on ALL TRACKS before you record, unless you switch it off. The clicks aren't in the song or the take.
+- STRUCK WITH: the strings with fingers, a pick, a slapping thumb or a muting hand, played by a bass that was recorded that way.
+- Claude can set all of it (`parts`, `struck_with` and `count_in` in `deck_build`).
+
+### Changed
+
+- SURPRISE ME builds a song with a shape: a soft beginning, a build that grows, a loud last chorus and an end that slows down.
+- Blocks land on bars of the time signature, and the lines on BUILD A SONG and ALL TRACKS are its bars.
+- What rings at the end of a block rings out instead of being cut or starting over.
+- A song begins after a second or two. What comes later in it is made while it plays.
+
 ## [0.29.0] - 2026-12-29
 
 ### Added

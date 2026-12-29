@@ -113,7 +113,8 @@ pub enum Look {
         span: usize,
         head: u32,
         text: String,
-        parts: Vec<(usize, String)>,
+        parts: Vec<crate::bench_desk::Tag>,
+        bars: Vec<usize>,
     },
     Note(Option<Note>),
     /// What to do now.
@@ -391,7 +392,7 @@ impl Desk {
                 all.top(46.0);
                 vec![(all.left(w * 0.62), "1  ANSWER ONE QUESTION AT A TIME"), (all, "2  YOUR SONG SO FAR")]
             }
-            Page::Build => vec![(all.top(h * 0.475), "1  PLAY THE PADS"), (all, "2  DRAG THEM DOWN HERE TO BUILD YOUR SONG")],
+            Page::Build => vec![(all.top(h * 0.445), "1  PLAY THE PADS"), (all, "2  DRAG THEM DOWN HERE TO BUILD YOUR SONG")],
             Page::Songs => vec![(all.left(w * 0.68), "1  PICK A SONG"), (all, "2  WHAT DO YOU WANT TO DO?")],
             Page::Change => {
                 let songs = all.left(w * 0.52);
@@ -1466,7 +1467,7 @@ impl Desk {
             Look::Shelf(i, dead) => self.draw_shelf(p, r, *i, *dead),
             Look::Stage(s) => self.draw_stage(p, r, s),
             Look::Talk(row) => self.draw_talk(p, r, row),
-            Look::Ruler { span, head, text, parts } => self.draw_ruler(p, r, *span, *head, text, parts),
+            Look::Ruler { span, head, text, parts, bars } => self.draw_ruler(p, r, (*span, bars), *head, text, parts),
             Look::Seek { title, time, at } => {
                 glass(p, r, false);
                 let cw = p.fonts.advance(Face::Text, 13.0 * self.scale) / self.scale;
@@ -1585,6 +1586,15 @@ impl Desk {
             }
             Look::Wave { deck, version, name, mark, head, tape, active, note } => {
                 self.draw_wave(app, p, r, *deck, *version, name, *mark, *head, *tape, *active, note)
+            }
+            // A low and wide one: the name beside the value, not above it.
+            Look::Readout { name, value, tone } if r.h < 33.0 && r.w > 130.0 => {
+                glass(p, r, false);
+                let side = p.fonts.width(Face::Text, 10.5, 0.3, name) + 12.0;
+                p.text(r.x + 7.0, r.y + r.h / 2.0 + 3.8, Face::Text, 10.5, 0.3, ink::DIM, name);
+                let at = Rect::new(r.x + side, r.y + 3.0, r.w - side - 5.0, r.h - 6.0);
+                let (x, y, size, _) = p.middle(at, Face::Bold, 15.0, 0.8, value);
+                p.neon(x, y, Face::Bold, size, 0.8, tone.ink().0, value);
             }
             Look::Readout { name, value, tone } => {
                 glass(p, r, false);

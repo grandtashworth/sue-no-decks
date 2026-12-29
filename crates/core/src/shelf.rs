@@ -242,6 +242,34 @@ impl Shelf {
         out
     }
 
+    /// Whether there is an instrument in this folder.
+    pub fn has(&self, dir: &str) -> bool {
+        self.0.iter().any(|s| matches!(s.kind, Kind::Note(_)) && s.tags.rsplit_once('/').is_some_and(|t| t.0 == dir))
+    }
+
+    /// Every pitch in a folder once. For what an instrument does besides playing long notes.
+    pub fn beside(&self, dir: &str, luck: usize) -> Vec<(i32, Clip)> {
+        let mut all: std::collections::BTreeMap<i32, Vec<&Sound>> = Default::default();
+        for s in &self.0 {
+            if let (Kind::Note(n), Some((d, _))) = (s.kind, s.tags.rsplit_once('/'))
+                && d == dir
+            {
+                all.entry(n.into()).or_default().push(s);
+            }
+        }
+        // As with the long ones, a recording every three half notes will do.
+        let mut last = i32::MIN;
+        all.into_iter()
+            .filter(|(k, _)| {
+                *k >= last.saturating_add(3) && {
+                    last = *k;
+                    true
+                }
+            })
+            .filter_map(|(k, l)| Some((k, tidy(Clip::load(&l[luck % l.len()].path).ok()?, true)?)))
+            .collect()
+    }
+
     /// One of a kind, suited to the music if there is one. Beside `near`, if that has one too, so
     /// a drum kit is mostly one kit.
     pub fn pick<'a>(&'a self, kind: Kind, like: &str, near: Option<&str>, mood: &str, luck: usize) -> Option<(&'a Sound, Clip)> {

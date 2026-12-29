@@ -3,7 +3,8 @@
 
 use crate::audio::{Clip, Frame, RATE, resample};
 use crate::fx;
-use crate::kit::{KIT, Tape};
+use crate::kit::{self, Tape};
+use crate::meter::{Meter, Touch, Turn};
 use crate::mood::Mood;
 use crate::pressure;
 use crate::real::{self, Font};
@@ -14,7 +15,7 @@ use crate::touch::{self, Hand, How, Sound, Style};
 use std::collections::{BTreeSet, HashMap};
 use std::f32::consts::TAU;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub struct Luck(u64);
 
@@ -55,6 +56,14 @@ pub struct Band {
     font: Option<Font>,
     /// The bass, the chords and the lead, a note every few steps, where there is a recording of them.
     real: [Vec<(i32, Clip)>; 3],
+    /// The same instruments played short, and pulled off the neck, where somebody recorded that.
+    short: [Vec<(i32, Clip)>; 3],
+    pop: [Vec<(i32, Clip)>; 3],
+    /// What strings are struck with, by a name from `touch::HANDS`.
+    hand: &'static str,
+    /// The usual speed of the song, and how loud each sound comes out at that.
+    pace: f32,
+    levels: Mutex<HashMap<usize, f32>>,
     /// Which recorded instruments play the bass, the chords and the lead.
     who: [i32; 3],
     /// Which sounds of the person's own are in it.
@@ -214,14 +223,24 @@ fn hand(program: i32) -> Hand {
 /// A note every few steps, and the ones between made out of the nearest.
 struct Few<'a> {
     from: &'a [(i32, Clip)],
-    ready: HashMap<i32, Arc<Vec<Frame>>>,
+    short: &'a [(i32, Clip)],
+    pop: &'a [(i32, Clip)],
+    ready: HashMap<(i32, touch::Take), Arc<Vec<Frame>>>,
 }
 
-impl touch::Sounds for Few<'_> {
-    fn get(&mut self, key: i32, _: f32, _: touch::Take) -> Option<Sound> {
-        let (own, c) = self.from.iter().min_by_key(|l| (l.0 - key).abs())?;
-        let wave = self.ready.entry(key).or_insert_with(|| Arc::new(resample(&c.frames, 2f64.powf(f64::from(key - own) / 12.0))));
-        Some(Sound { wave: wave.clone(), hard: pressure::USUAL, shakes: false, short: false })
+impl<'a> touch::Sounds for Few<'a> {
+    fn get(&mut self, key: i32, _: f32, take: touch::Take) -> Option<Sound> {
+        let near = |l: &'a [(i32, Clip)]| l.iter().min_by_key(|l| (l.0 - key).abs()).filter(|l| (l.0 - key).abs() < 6);
+        let other = match take {
+            touch::Take::Short => near(self.short),
+            touch::Take::Pop => near(self.pop),
+            _ => None,
+        };
+        let short = other.is_some() && take == touch::Take::Short;
+        let (own, c) = other.or_else(|| self.from.iter().min_by_key(|l| (l.0 - key).abs()))?;
+        let take = if other.is_some() { take } else { touch::Take::Long };
+        let wave = self.ready.entry((key, take)).or_insert_with(|| Arc::new(resample(&c.frames, 2f64.powf(f64::from(key - own) / 12.0))));
+        Some(Sound { wave: wave.clone(), hard: pressure::USUAL, shakes: false, short })
     }
 }
 
@@ -232,13 +251,27 @@ impl Band {
         self
     }
 
+    /// At another speed than its kind of music usually has.
+    pub fn paced(mut self, bpm: f32) -> Band {
+        self.pace = bpm;
+        self
+    }
+
     /// Sent through other effects than usual.
     pub fn through(mut self, effects: &str) -> Band {
         self.rack = fx::known(effects).unwrap_or_default();
         self
     }
 
-    pub fn new(r: &'static Recipe, weird: usize, mood: Option<&'static Mood>, seed: u32, shelf: &Shelf, font: Option<(Font, PathBuf)>) -> Band {
+    pub fn new(
+        r: &'static Recipe,
+        weird: usize,
+        mood: Option<&'static Mood>,
+        seed: u32,
+        shelf: &Shelf,
+        font: impl FnOnce() -> Option<(Font, PathBuf)>,
+        hand: &str,
+    ) -> Band {
         let mut l = Luck::new(seed);
         let minor = l.next(100) < mood.map_or(r.minor, |m| m.minor) as usize;
         let mut turns: Vec<_> = r.turns.iter().filter(|t| t.0 == minor).collect();
@@ -301,13 +334,34 @@ impl Band {
         let low = if weird > 2 { "" } else { mood.map_or(bassist(r.name), |m| m.bass) };
         // A chord is held by three or four of these at once, and the tune goes highest.
         let heavy = if chords == Voice::Drive { 0 } else { 12 };
+        // Who chose the hand gets a bass that was played with it.
+        let hand = touch::HANDS.iter().find(|h| h.0 == hand).map_or("", |h| h.0);
+        let low = match hand {
+            "FINGERS" => "bass/finger|swagbass|fashionbass|meatbass/bass/pizz",
+            "PICK" => "bass/pick",
+            "SLAP" => "slap bass/bass/slap",
+            "PALM MUTED" => "bass/pick|growlybass/bass/notes",
+            _ => low,
+        };
+        let mut beside: [[Vec<(i32, Clip)>; 2]; 3] = Default::default();
+        let mut k = 0;
         let real =
             [(low, true, 28..=54), (player(who[1]), false, 40 + heavy..=62 + heavy), (player(who[2]), false, 57..=88)].map(|(like, any, reach)| {
                 let set = shelf.instrument(like, any, reach, l.next(1 << 20));
                 credits.extend(set.first().and_then(|n| shelf::credit(&n.1.path)));
                 used.extend(set.first().map(|n| n.1.tags.clone()));
+                if let Some((dir, _)) = set.first().and_then(|n| n.1.tags.rsplit_once('/')) {
+                    let up = dir.rsplit_once('/').map_or("", |d| d.0).to_string();
+                    beside[k] = [&["stac", "staccato", "mute", "muted"][..], &["pop"]].map(|names| {
+                        let like = names.iter().map(|n| format!("{up}/{n}")).find(|d| shelf.has(d));
+                        like.map_or(vec![], |d| shelf.beside(&d, seed as usize))
+                    });
+                }
+                k += 1;
                 set.into_iter().map(|(n, _, c)| (n, c)).collect::<Vec<_>>()
             });
+        // It is big, so only where somebody has nothing else to play on.
+        let font = if real.iter().any(Vec::is_empty) { font() } else { None };
         let font = font.map(|(f, path)| {
             let name = || path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             credits.insert(
@@ -315,7 +369,14 @@ impl Band {
             );
             f
         });
+        let [a, b, c] = beside;
+        let ([s0, p0], [s1, p1], [s2, p2]) = (a, b, c);
         Band {
+            short: [s0, s1, s2],
+            pop: [p0, p1, p2],
+            hand,
+            pace: f32::from(r.bpm.1),
+            levels: Mutex::default(),
             real,
             credits,
             font,
@@ -344,6 +405,11 @@ impl Band {
         if self.minor { "A MINOR" } else { "A MAJOR" }
     }
 
+    /// An ordinary bar, and none of the others have a second half that comes late.
+    fn at(&self, m: Meter, s: usize) -> f32 {
+        if m.unit == 8 { s as f32 / 4.0 } else { self.step(s) }
+    }
+
     fn swings(&self) -> bool {
         matches!(self.r.name, "BLUES" | "JAZZ" | "REGGAE")
     }
@@ -358,11 +424,11 @@ impl Band {
 
     fn hit(&self, t: &mut Tape, i: usize, beat: f32, loud: f32) {
         match (&self.drums[i], i) {
-            (Some(c), 0) => t.clip(beat, c, 0.85 * loud, 0.0, 1.0),
-            (Some(c), 1) => t.clip(beat, c, 0.62 * loud, 0.0, 1.0),
-            (Some(c), 2 | 3) => t.clip(beat, c, 0.24 * loud, 0.25, 1.0),
-            (Some(c), 4) => t.clip(beat, c, 0.34 * loud, -0.2, 1.0),
-            (Some(c), _) => t.clip(beat, c, 0.6 * loud, -0.3, 1.0),
+            (Some(c), 0) => t.clip(beat, c, 0.85 * loud, 0.0, 1.0, "kick"),
+            (Some(c), 1) => t.clip(beat, c, 0.62 * loud, 0.0, 1.0, "snare"),
+            (Some(c), 2 | 3) => t.clip(beat, c, 0.24 * loud, 0.25, 1.0, "hat"),
+            (Some(c), 4) => t.clip(beat, c, 0.34 * loud, -0.2, 1.0, "crash"),
+            (Some(c), _) => t.clip(beat, c, 0.6 * loud, -0.3, 1.0, "tom"),
             (None, 0) => t.kick(beat),
             (None, 1 | 5) => t.snare(beat, 0.9 * loud),
             (None, _) => t.hat(beat, loud, i > 2),
@@ -379,7 +445,7 @@ impl Band {
             return;
         }
         let hz = 440.0 * 2f32.powf((note - 69.0) / 12.0);
-        let hold = beats * t.beat / RATE as f32;
+        let hold = t.hold(beat, beats);
         let gate = move |t: f32, up: f32, down: f32| (t / up).min(1.0) * ((hold + down - t) / down).clamp(0.0, 1.0);
         let sine = move |t: f32, k: f32| (TAU * (hz * k * t).fract()).sin();
         match v {
@@ -424,7 +490,9 @@ impl Band {
     }
 
     /// What the player of this pad makes of the notes. The grid swings already where the music does.
-    fn strokes(&self, who: usize, bpm: f32, notes: &[real::Note]) -> (Hand, Vec<touch::Stroke>) {
+    /// Planned as if the speed never changed, and then put where the song has got to by then.
+    fn strokes(&self, who: usize, turn: &Turn, notes: &[real::Note]) -> (Hand, Vec<touch::Stroke>) {
+        let bpm = turn.bpm[0];
         let hand = match (who, hand(self.who[who])) {
             // A synth plays the bass in dance music, whatever its number says.
             (0, _) if self.who[0] < 38 => Hand::Bass,
@@ -437,24 +505,49 @@ impl Band {
             .collect();
         let dirty = (29..=30).contains(&self.who[who]);
         let how = How {
-            style: self.style,
+            style: match turn.touch {
+                Touch::Staccato => touch::apart(self.style),
+                Touch::Legato => touch::joined(self.style),
+                _ => self.style,
+            },
             bpm: Some(bpm),
-            swung: self.swings(),
+            swung: self.swings() || turn.meter.unit == 8,
+            bar: turn.meter.quarters(),
             free: true,
             dirty,
             seed: self.seed ^ who as u32,
             struck: None,
-            mutes: None,
+            mutes: (self.hand == "PALM MUTED").then_some(true),
             felt: None,
             press: 1.0,
         };
-        (hand, touch::plan(&notes, hand, &how))
+        let more = pressure::brighter(hand.kind()) / 10.0;
+        let mut all = touch::plan(&notes, hand, &how);
+        for s in &mut all {
+            let beat = s.at * bpm / 60.0;
+            let db = turn.db(beat);
+            if db != 0.0 {
+                s.tone = Some((pressure::db(s.loud) - pressure::db(pressure::USUAL) + db) * more);
+            }
+            if turn.bpm[0] != turn.bpm[1] {
+                let to = |t: f32| turn.frame(t * bpm / 60.0) as f32 / RATE as f32;
+                (s.at, s.end) = (to(s.at), to(s.end));
+            }
+        }
+        (hand, all)
     }
 
-    fn play_real(&self, who: usize, bpm: f32, t: &mut Tape, notes: &[real::Note]) {
-        let (hand, strokes) = self.strokes(who, bpm, notes);
+    fn play_real(&self, who: usize, t: &mut Tape, notes: &[real::Note]) {
+        let (hand, strokes) = self.strokes(who, &t.turn, notes);
         let mut out = Vec::new();
-        touch::play(&strokes, (hand, hand.kind()), &mut Few { from: &self.real[who], ready: HashMap::new() }, |_| 0, |l| l, &mut out);
+        touch::play(
+            &strokes,
+            (hand, hand.kind()),
+            &mut Few { from: &self.real[who], short: &self.short[who], pop: &self.pop[who], ready: HashMap::new() },
+            |_| 0,
+            |l| l,
+            &mut out,
+        );
         // What still rings at the end goes on at the start.
         let end = t.f.len();
         for (i, o) in out.into_iter().enumerate() {
@@ -469,38 +562,68 @@ impl Band {
 
     /// Leaving out some of what it usually goes through, because the person has their own for that.
     pub fn make_without(&self, i: usize, bpm: f32, without: &[fx::Effect]) -> Clip {
-        let beats = KIT[i].2;
-        let mut t = Tape::new(beats as f32, bpm, 7 + i as u32);
+        self.turn(i, &Turn::plain(Meter::default(), bpm), without)
+    }
+
+    /// The same at one place in a song: in its time signature, at its speed, as loud as it is there. What
+    /// is loud or soft against the rest is measured where all of it is neither.
+    pub fn turn(&self, i: usize, turn: &Turn, without: &[fx::Effect]) -> Clip {
+        let usual = Turn::plain(Meter::default(), self.pace);
+        let known = self.levels.lock().ok().and_then(|l| l.get(&i).copied());
+        let g = known.unwrap_or_else(|| {
+            let f = self.raw(i, &usual, without);
+            // By how loud it is over time, not at its peak, or the bass buries the drums.
+            let want = [0.19, 0.17, 0.065, 0.2, 0.18, 0.16, 0.11, 0.11][i];
+            let (sum, top) = f.iter().fold((0f32, 0f32), |(s, m), f| (s + f[0] * f[0] + f[1] * f[1], m.max(f[0].abs()).max(f[1].abs())));
+            let g = (want / (sum / 2.0 / f.len() as f32).sqrt().max(1e-4)).min(0.92 / top.max(1e-4));
+            if let Ok(mut l) = self.levels.lock() {
+                l.insert(i, g);
+            }
+            g
+        });
+        let mut c = Clip { frames: self.raw(i, turn, without) };
+        c.frames.iter_mut().for_each(|f| *f = f.map(|v| v * g));
+        turn.swell(&mut c.frames);
+        c
+    }
+
+    fn raw(&self, i: usize, turn: &Turn, without: &[fx::Effect]) -> Vec<Frame> {
+        let (m, bars, long, bpm) = (turn.meter, kit::bars(i), turn.meter.quarters(), turn.bpm[0]);
+        let mut t = Tape::of(bars as f32 * long, turn, 7 + i as u32);
+        let round = turn.frame(bars as f32 * long).min(t.f.len());
         let font = self.font.as_ref().filter(|_| i > 3);
         // Which of the three plays this one.
         let own = i.checked_sub(4).map(|k| k.saturating_sub(1)).filter(|k| !self.real[*k].is_empty());
         t.notes = (font.is_some() || own.is_some()).then(Vec::new);
         // Its own luck for each sound, so one doesn't depend on how the others were made.
         let mut l = Luck::new(self.seed ^ (i as u32 + 1).wrapping_mul(0x9E37_79B9));
-        for bar in 0..beats / 4 {
-            let b = bar as f32 * 4.0;
+        for bar in 0..bars {
+            let b = bar as f32 * long;
             match i {
                 0 | 1 => self.drum_bar(&mut t, i == 1, bar, b, &mut l),
                 2 => {
-                    for s in &self.hat {
-                        self.hit(&mut t, 2, b + self.step(*s), 0.75 + 0.35 * f32::from(u8::from(s % 4 == 0)));
+                    for (s, _) in m.fit(&self.hat, true) {
+                        let tap = m.taps().iter().any(|t| t.0 == s);
+                        self.hit(&mut t, 2, b + self.at(m, s), 0.75 + 0.35 * f32::from(u8::from(tap)));
                     }
                 }
                 3 if self.drums[1].is_some() && self.sticks() && l.next(4) > 0 => self.set_piece(&mut t, bpm, &mut l),
                 3 => {
                     // A roll that grows, and comes down over the toms.
-                    for s in 0..16 {
-                        let i = if s >= 8 && s % 2 == 0 { 5 } else { 1 };
-                        if s % 2 == 0 || s > 7 || l.next(3) == 0 {
-                            self.hit(&mut t, i, b + s as f32 / 4.0, 0.3 + 0.04 * s as f32);
+                    let steps = m.steps();
+                    for s in 0..steps {
+                        let i = if s >= steps / 2 && s % 2 == 0 { 5 } else { 1 };
+                        if s % 2 == 0 || s >= steps / 2 || l.next(3) == 0 {
+                            self.hit(&mut t, i, b + s as f32 / 4.0, 0.3 + 0.64 * s as f32 / steps as f32);
                         }
                     }
-                    (0..4).for_each(|k| self.hit(&mut t, 0, b + k as f32, 0.9));
+                    m.taps().iter().for_each(|k| self.hit(&mut t, 0, b + k.0 as f32 / 4.0, 0.9));
                 }
                 4 => self.bass_bar(&mut t, bar, b, &mut l),
-                5 => (0..8).for_each(|k| {
+                5 => (0..m.steps() / 2).for_each(|k| {
                     let up = if l.next(5) == 0 { 12.0 } else { 0.0 };
-                    Self::low(&mut t, b + k as f32 / 2.0, 0.4, self.root(bar) + up, 0.36, if k % 2 == 0 { 0.9 } else { 0.5 });
+                    let tap = m.taps().iter().any(|t| t.0 == k * 2);
+                    Self::low(&mut t, b + k as f32 / 2.0, 0.4, self.root(bar) + up, 0.36, if tap { 0.9 } else { 0.5 });
                 }),
                 6 => self.chord_bar(&mut t, bar, b, &mut l),
                 _ => {}
@@ -512,14 +635,19 @@ impl Band {
         // Real guitars are recorded through a real amplifier.
         let real = match (font, t.notes.take()) {
             (_, Some(n)) if own.is_some() && !n.is_empty() => {
-                self.play_real(own.unwrap_or(0), bpm, &mut t, &n);
+                self.play_real(own.unwrap_or(0), &mut t, &n);
                 true
             }
             (Some(f), Some(n)) if !n.is_empty() => {
                 let who = i.saturating_sub(5);
                 let f32s = |s: f32| (s * RATE as f32) as usize;
-                let n: Vec<_> = (self.strokes(who, bpm, &n).1.iter())
-                    .map(|s| real::Note { at: f32s(s.at), long: f32s(s.end - s.at), key: s.key, loud: s.loud })
+                let n: Vec<_> = (self.strokes(who, turn, &n).1.iter())
+                    .map(|s| real::Note {
+                        at: f32s(s.at),
+                        long: f32s(s.end - s.at),
+                        key: s.key,
+                        loud: s.loud * 10f32.powf(turn.db(s.at * bpm / 60.0) / 60.0),
+                    })
                     .collect();
                 real::play(f, self.who[who], &n, &mut t.f).is_some()
             }
@@ -532,7 +660,7 @@ impl Band {
                     t.drive(4.0);
                 }
                 if self.weird > 2 && l.next(2) == 0 {
-                    t.f.reverse();
+                    t.f[..round].reverse();
                 }
             }
             _ => {}
@@ -545,13 +673,7 @@ impl Band {
         });
         let rack: fx::Rack = rack.into_iter().filter(|r| !without.contains(&r.0)).collect();
         fx::run_loop(&mut t.f, &rack, 0.75 * 60.0 / bpm);
-        // By how loud it is over time, not at its peak, or the bass buries the drums.
-        let want = [0.19, 0.17, 0.065, 0.2, 0.18, 0.16, 0.11, 0.11][i];
-        let mut c = Clip { frames: t.f };
-        let (sum, top) = c.frames.iter().fold((0f32, 0f32), |(s, m), f| (s + f[0] * f[0] + f[1] * f[1], m.max(f[0].abs()).max(f[1].abs())));
-        let g = (want / (sum / 2.0 / c.frames.len() as f32).sqrt().max(1e-4)).min(0.92 / top.max(1e-4));
-        c.frames.iter_mut().for_each(|f| *f = [f[0] * g, f[1] * g]);
-        c
+        t.f
     }
 
     /// Whether somebody with two sticks plays this kind of music.
@@ -565,7 +687,8 @@ impl Band {
         let of = |name: &str| &rudiments::ALL[rudiments::named(name).unwrap_or(0)];
         let first = of(["PARADIDDLE", "PARADIDDLE", "SINGLE STROKE FOUR", "FLAM ACCENT"][l.next(4)]);
         let last = of(["OPEN FIVE", "OPEN SEVEN", "OPEN NINE"][l.next(3)]);
-        let ends = 4.0 - 0.25 - last.beats();
+        let m = t.turn.meter;
+        let ends = m.quarters() - 0.25 - last.beats();
         let mut at = 0.0;
         while at + first.beats() < ends {
             for s in first.strokes(bpm) {
@@ -576,79 +699,113 @@ impl Band {
             at = (at + first.beats() + 0.01).ceil();
         }
         for s in last.strokes(bpm) {
-            self.hit(t, 1, ends + s.at, s.loud);
+            self.hit(t, 1, (ends + s.at).max(0.0), s.loud);
         }
-        (0..4).for_each(|k| self.hit(t, 0, k as f32, 0.9));
+        m.taps().iter().for_each(|k| self.hit(t, 0, k.0 as f32 / 4.0, 0.9));
     }
 
     fn drum_bar(&self, t: &mut Tape, half: bool, bar: usize, b: f32, l: &mut Luck) {
+        let m = t.turn.meter;
+        let (taps, steps) = (m.taps(), m.steps());
         if half {
             // Half as fast: the snare once a bar.
-            let kicks: Vec<_> = self.kick.iter().filter(|s| **s < 4 || **s > 9).collect();
-            kicks.iter().for_each(|s| self.hit(t, 0, b + self.step(**s), 1.0));
-            self.hit(t, 1, b + 2.0, 1.0);
-            (0..4).for_each(|k| self.hit(t, 2, b + k as f32, 0.9));
+            let kicks: Vec<_> = self.kick.iter().copied().filter(|s| *s < 4 || *s > 9).collect();
+            m.fit(&kicks, false).iter().for_each(|s| self.hit(t, 0, b + self.at(m, s.0), 1.0));
+            self.hit(t, 1, b + taps[taps.len() / 2].0 as f32 / 4.0, 1.0);
+            taps.iter().for_each(|k| self.hit(t, 2, b + k.0 as f32 / 4.0, 0.9));
         } else {
-            self.kick.iter().for_each(|s| self.hit(t, 0, b + self.step(*s), if s % 4 == 0 { 1.0 } else { 0.88 }));
-            self.snare.iter().for_each(|s| self.hit(t, 1, b + self.step(*s), if s % 8 == 4 { 1.0 } else { 0.7 }));
-            for s in &self.hat {
-                let open = bar % 2 == 1 && *s >= 14;
-                self.hit(t, if open { 3 } else { 2 }, b + self.step(*s), 0.65 + 0.35 * f32::from(u8::from(s % 4 == 0)));
+            m.fit(&self.kick, false).iter().for_each(|(s, was)| self.hit(t, 0, b + self.at(m, *s), if was % 4 == 0 { 1.0 } else { 0.88 }));
+            // In a waltz the second beat is lighter than the third.
+            let light = taps.len() == 3;
+            for (s, was) in m.fit(&self.snare, false) {
+                self.hit(
+                    t,
+                    1,
+                    b + self.at(m, s),
+                    if was % 8 != 4 {
+                        0.7
+                    } else if light && was == 4 {
+                        0.55
+                    } else {
+                        1.0
+                    },
+                );
+            }
+            for (s, was) in m.fit(&self.hat, true) {
+                let open = bar % 2 == 1 && s + 2 >= steps;
+                self.hit(t, if open { 3 } else { 2 }, b + self.at(m, s), 0.65 + 0.35 * f32::from(u8::from(was % 4 == 0)));
             }
         }
         if bar == 0 {
             self.hit(t, 4, b, 0.8);
         }
         if bar == 3 && !half {
-            (13..16).filter(|_| l.next(3) > 0).for_each(|s| self.hit(t, 1, b + s as f32 / 4.0, 0.5));
+            (steps - 3..steps).filter(|_| l.next(3) > 0).for_each(|s| self.hit(t, 1, b + s as f32 / 4.0, 0.5));
         }
         for c in &self.odd {
-            let at = l.next(16) as f32 / 4.0;
-            t.clip(b + at, c, 0.32, l.part() * 1.4 - 0.7, 0.7 + l.part() * self.weird as f32 * 0.35);
+            let at = l.next(steps) as f32 / 4.0;
+            t.clip(b + at, c, 0.32, l.part() * 1.4 - 0.7, 0.7 + l.part() * self.weird as f32 * 0.35, "");
         }
     }
 
     fn bass_bar(&self, t: &mut Tape, bar: usize, b: f32, l: &mut Luck) {
+        let m = t.turn.meter;
         let (root, next) = (self.root(bar), self.root(bar + 1));
         if self.r.name == "JAZZ" {
             // Walking: the chord, then a step below or above where it goes.
             let c = chord(self.minor, self.turn[bar % 4], true);
-            let walk = [root, root + c[1 + l.next(2)], root + c[2 + l.next(2)], next + if l.next(2) == 0 { 1.0 } else { -1.0 }];
-            return walk.iter().enumerate().for_each(|(k, n)| Self::low(t, b + k as f32, 0.9, *n, 0.42, 0.45));
+            let taps = m.taps();
+            for (k, (at, long, _)) in taps.iter().enumerate() {
+                let n = match k {
+                    0 => root,
+                    k if k + 1 == taps.len() => next + if l.next(2) == 0 { 1.0 } else { -1.0 },
+                    k => root + c[1 + (k + 1) % 2 + l.next(2)],
+                };
+                Self::low(t, b + *at as f32 / 4.0, *long as f32 / 4.0 * 0.9, n, 0.42, 0.45);
+            }
+            return;
         }
-        for (k, s) in self.bass.iter().enumerate() {
-            let to = self.bass.get(k + 1).copied().unwrap_or(16);
+        let on = m.fit(&self.bass, false);
+        for (k, (s, _)) in on.iter().enumerate() {
+            let to = on.get(k + 1).map_or(m.steps(), |o| o.0);
             let long = ((to - s) as f32 / 4.0).min(1.5) * 0.9;
             let up = match l.next(12) {
                 0 => 7.0,
                 1 => 12.0,
                 _ => 0.0,
             };
-            Self::low(t, b + self.step(*s), long, root + if *s == 0 { 0.0 } else { up }, 0.42, if self.r.chords == Voice::Drive { 0.9 } else { 0.6 });
+            Self::low(
+                t,
+                b + self.at(m, *s),
+                long,
+                root + if *s == 0 { 0.0 } else { up },
+                0.42,
+                if self.r.chords == Voice::Drive { 0.9 } else { 0.6 },
+            );
         }
     }
 
     fn chord_bar(&self, t: &mut Tape, bar: usize, b: f32, l: &mut Luck) {
-        let v = self.chords;
+        let (v, m) = (self.chords, t.turn.meter);
         let root = self.root(bar) + if v == Voice::Drive { 12.0 } else { 24.0 };
         let heavy = v == Voice::Drive;
         let notes: Vec<f32> =
             if heavy { vec![0.0, 7.0, 12.0] } else { chord(self.minor, self.turn[bar % 4], matches!(self.r.name, "JAZZ" | "BLUES" | "FUNK")) };
         if let (Voice::Strum, Some(Some(c))) = (v, self.strums.get(bar)) {
-            for (s, loud) in [(0, 1.0), (4, 0.7), (6, 0.5), (10, 0.6), (12, 0.8), (14, 0.5)] {
-                t.clip(b + s as f32 / 4.0, c, 0.4 * loud, 0.0, 1.0);
+            const DOWN: [(usize, f32); 6] = [(0, 1.0), (4, 0.7), (6, 0.5), (10, 0.6), (12, 0.8), (14, 0.5)];
+            for (s, was) in m.fit(&DOWN.map(|d| d.0), false) {
+                let loud = DOWN.iter().find(|d| d.0 == was).map_or(0.6, |d| d.1);
+                t.clip(b + s as f32 / 4.0, c, 0.4 * loud, 0.0, 1.0, "guitar");
             }
             return;
         }
+        let on = |of: &[usize], long: f32| m.fit(of, false).iter().map(|s| (s.0 as f32 / 4.0, long)).collect::<Vec<_>>();
         let when: Vec<(f32, f32)> = match self.r.comp {
-            Comp::Hold => vec![(0.0, 3.9)],
-            Comp::Eights => self.bass.iter().filter(|s| *s % 2 == 0).map(|s| (*s as f32 / 4.0, 0.42)).collect(),
-            Comp::Off => (0..4).map(|k| (k as f32 + 0.5, 0.2)).collect(),
-            Comp::Strum => [0.0, 1.0, 1.5, 2.5, 3.0, 3.5].map(|k| (k, 0.9)).into(),
-            Comp::Stabs => {
-                let two = [[0.0, 1.5], [0.5, 2.5], [1.5, 3.5], [0.0, 2.5]][l.next(4)];
-                two.map(|k| (k, 0.45)).into()
-            }
+            Comp::Hold => vec![(0.0, m.quarters() - 0.1)],
+            Comp::Eights => m.fit(&self.bass, false).iter().filter(|s| s.0 % 2 == 0).map(|s| (s.0 as f32 / 4.0, 0.42)).collect(),
+            Comp::Off => on(&[2, 6, 10, 14], 0.2),
+            Comp::Strum => on(&[0, 4, 6, 10, 12, 14], 0.9),
+            Comp::Stabs => on(&[[0, 6], [2, 10], [6, 14], [0, 10]][l.next(4)], 0.45),
         };
         for (k, long) in when {
             for (n, up) in notes.iter().enumerate() {
@@ -664,8 +821,10 @@ impl Band {
         let scale: [f32; 5] = if self.minor { [0.0, 3.0, 5.0, 7.0, 10.0] } else { [0.0, 2.0, 4.0, 7.0, 9.0] };
         let mut idea = Vec::new();
         let (mut at, mut step) = (0usize, 5 + l.next(3) as i32);
-        while at < 14 {
-            let long = [2, 2, 3, 4, 6][l.next(5)].min(16 - at);
+        let m = t.turn.meter;
+        let steps = m.steps();
+        while at + 2 < steps {
+            let long = if m.threes() { [2, 2, 2, 4, 6] } else { [2, 2, 3, 4, 6] }[l.next(5)].min(steps - at);
             if l.next(5) > 0 {
                 idea.push((at, long, step));
             }
@@ -678,11 +837,11 @@ impl Band {
                 let step = step + if bar == 3 { -(k as i32 % 3) } else { 0 };
                 let mut n = scale[(step.rem_euclid(5)) as usize] + 12.0 * (step.div_euclid(5)) as f32;
                 // What starts a bar belongs to its chord.
-                if *at % 8 == 0 {
+                if *at % if m.threes() { 6 } else { 8 } == 0 {
                     let tones = (-1..4).flat_map(|o| c.iter().map(move |x| x + f32::from(self.turn[bar]) + 12.0 * o as f32));
                     n = tones.min_by(|a, b| (a - n).abs().total_cmp(&(b - n).abs())).unwrap_or(n);
                 }
-                Self::play(t, self.lead, bar as f32 * 4.0 + self.step(*at), *long as f32 / 4.0 * 0.92, 57.0 + n, 0.3, 0.0);
+                Self::play(t, self.lead, bar as f32 * m.quarters() + self.at(m, *at), *long as f32 / 4.0 * 0.92, 57.0 + n, 0.3, 0.0);
             }
         }
     }
@@ -691,6 +850,7 @@ impl Band {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::KIT;
     use crate::kit::frames;
     use crate::recipe::RECIPES;
 
@@ -700,7 +860,7 @@ mod tests {
         let bpm = 200.0;
         for (k, r) in RECIPES.iter().enumerate() {
             assert!(r.bpm.0 <= r.bpm.1 && r.bpm.1 <= r.bpm.2 && !r.turns.is_empty(), "{}", r.name);
-            let band = Band::new(r, weird, None, 40 + k as u32, &none, None);
+            let band = Band::new(r, weird, None, 40 + k as u32, &none, || None, "").paced(bpm);
             assert!(!band.kick.is_empty() && !band.hat.is_empty(), "{} has no beat", r.name);
             for (i, (name, _, beats)) in KIT.iter().enumerate() {
                 let c = band.make(i, bpm);
@@ -725,7 +885,7 @@ mod tests {
     fn a_fill_is_made_of_rudiments() {
         let click = Arc::new(Clip { frames: (0..960).map(|i| [if i < 48 { 0.8 } else { 0.0 }; 2]).collect() });
         let fill = |music: &str, seed: u32| {
-            let mut b = Band::new(crate::recipe::named(music).unwrap(), 0, None, seed, &Shelf::default(), None);
+            let mut b = Band::new(crate::recipe::named(music).unwrap(), 0, None, seed, &Shelf::default(), || None, "");
             b.drums[1] = Some(Clip::clone(&click));
             b.drums[5] = Some(Clip::clone(&click));
             let mut t = Tape::new(4.0, 110.0, 1);
@@ -749,7 +909,7 @@ mod tests {
         for m in &crate::mood::MOODS {
             assert!(m.kinds.iter().all(|k| crate::recipe::named(k).is_some()), "{}", m.name);
             let r = crate::recipe::named(m.kinds[0]).unwrap();
-            let all: Vec<_> = (0..40).map(|s| Band::new(r, 0, Some(m), s, &none, None)).collect();
+            let all: Vec<_> = (0..40).map(|s| Band::new(r, 0, Some(m), s, &none, || None, "")).collect();
             assert!(all.iter().all(|b| m.lead.contains(&b.who[2])), "{}", m.name);
             // Only where the kind of music has turns of chords in both keys can there be a choice.
             if r.turns.iter().any(|t| t.0) && r.turns.iter().any(|t| !t.0) {
@@ -784,10 +944,10 @@ mod tests {
     fn a_real_bass_plays_the_right_note() {
         // One note, a low A at 55 turns a second. A C is three steps up, at 65.4.
         let a = Clip { frames: (0..RATE as usize * 2).map(|i| [(TAU * 55.0 * i as f32 / RATE as f32).sin(); 2]).collect() };
-        let mut band = Band::new(&RECIPES[0], 0, None, 1, &Shelf::default(), None).styled("STRAIGHT");
+        let mut band = Band::new(&RECIPES[0], 0, None, 1, &Shelf::default(), || None, "").styled("STRAIGHT");
         band.real[0] = vec![(33, a)];
         let mut t = Tape::new(4.0, 60.0, 1);
-        band.play_real(0, 60.0, &mut t, &[real::Note { at: 0, long: RATE as usize, key: 36, loud: 1.0 }]);
+        band.play_real(0, &mut t, &[real::Note { at: 0, long: RATE as usize, key: 36, loud: 1.0 }]);
         let ups = t.f[..RATE as usize].windows(2).filter(|w| w[0][0] < 0.0 && w[1][0] >= 0.0).count();
         assert!((64..=66).contains(&ups), "{ups}");
         assert!(t.f[RATE as usize * 11 / 10..].iter().all(|f| f[0] == 0.0), "it was not stopped");
@@ -796,7 +956,7 @@ mod tests {
 
     #[test]
     fn the_same_seed_is_the_same_song() {
-        let two = |seed| Band::new(&RECIPES[0], 1, None, seed, &Shelf::default(), None).make(0, 200.0).frames;
+        let two = |seed| Band::new(&RECIPES[0], 1, None, seed, &Shelf::default(), || None, "").make(0, 200.0).frames;
         assert_eq!(two(9), two(9));
         assert_ne!(two(9), two(10));
     }
@@ -805,7 +965,7 @@ mod tests {
     fn a_groove_keeps_what_the_music_is_known_for() {
         let none = Shelf::default();
         let share = |name: &str, f: fn(&Band) -> bool| {
-            (0..100).filter(|s| f(&Band::new(crate::recipe::named(name).unwrap(), 0, None, *s, &none, None))).count()
+            (0..100).filter(|s| f(&Band::new(crate::recipe::named(name).unwrap(), 0, None, *s, &none, || None, ""))).count()
         };
         for r in ["ROCK", "POP", "FUNK", "HOUSE", "HIP HOP"] {
             assert!(share(r, |b| b.snare.contains(&4) && b.snare.contains(&12) && b.kick.contains(&0)) == 100, "{r}");
@@ -837,7 +997,7 @@ mod tests {
             let t = std::time::Instant::now();
             let (sounds, _) = s.sounds(std::path::Path::new("/"), None);
             let took = t.elapsed();
-            let b = Band::new(r, weird, crate::mood::named(mood), s.seed, &shelf, None);
+            let b = Band::new(r, weird, crate::mood::named(mood), s.seed, &shelf, || None, "");
             let loud = |c: &Clip| 20.0 * (c.frames.iter().map(|f| f[0] * f[0]).sum::<f32>() / c.frames.len() as f32).sqrt().max(1e-6).log10();
             let all: Vec<_> = (0..KIT.len()).map(|i| format!("{} {:.0}", KIT[i].0, loud(&sounds[&i]))).collect();
             let c = s.render(&sounds);

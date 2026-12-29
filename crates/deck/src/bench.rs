@@ -4,7 +4,8 @@ use crate::app::{App, Event, Pick};
 use crate::pages::Page;
 use crate::sound::Player;
 use decks_core::audio::{Clip, RATE};
-use decks_core::kit::{KIT, frames};
+use decks_core::kit::KIT;
+use decks_core::meter::{self, Clock, LOUD, Meter, Part};
 use decks_core::mood::{self, MOODS};
 use decks_core::recipe::{self, RECIPES};
 use decks_core::song::{self, Block, LANES, MOST, Pad, SLOTS, Song, Sounds};
@@ -48,10 +49,28 @@ pub enum Make {
     /// Every lane on a track of its own.
     ToTracks,
     Save,
+    /// The part the line is in: its time signature, speed, loudness and touch, and where those are when it
+    /// ends.
+    Meter(bool),
+    Pace(bool),
+    PaceEnd(bool),
+    Loud(bool),
+    LoudEnd(bool),
+    Touch(bool),
+    Name(bool),
+    NewPart,
+    JoinPart,
+    /// A bar of clicks before it plays.
+    Count,
+    /// What the strings are struck with.
+    Hand(bool),
     Chop,
     Sound,
     Empty,
 }
+
+/// So many seconds of a song are made before it begins to play. The rest has that long to be ready.
+const FIRST: f64 = 15.0;
 
 #[derive(Default)]
 pub struct Bench {
@@ -59,6 +78,8 @@ pub struct Bench {
     /// The mood the words for Suno had last.
     pub felt: &'static str,
     pub sounds: Sounds,
+    /// Those of the beginning, while it plays and the rest is being made.
+    pub first: Option<Sounds>,
     pub shapes: HashMap<usize, Vec<f32>>,
     /// The song the sounds were made for.
     tuned: Option<Song>,
@@ -71,8 +92,15 @@ pub struct Bench {
     mix: Option<Arc<Clip>>,
     pub held: Option<usize>,
     pub picked: Option<usize>,
-    /// The line, in beats.
+    /// The line, in counts.
     pub at: f32,
+    /// The time the sound that plays keeps. The song may have changed since it was made.
+    heard: Clock,
+    /// The part somebody is working on. None: the one the line is in.
+    part: Option<usize>,
+    pub count: bool,
+    /// PLAY was pressed, and it isn't only going on after a change.
+    pressed: bool,
     pub finger: Option<Player>,
     /// Where a dragged block would land.
     pub ghost: Option<Block>,
@@ -110,7 +138,7 @@ impl App {
     /// Where the song is, in beats.
     pub fn beat(&self) -> f32 {
         match self.player.as_ref().filter(|p| p.deck == SONG) {
-            Some(p) => p.at() as f32 * self.bench.song.bpm / 60.0 / RATE as f32,
+            Some(p) => self.bench.heard.count(p.at() as f64 / f64::from(RATE)),
             None => self.bench.at,
         }
     }
@@ -126,8 +154,8 @@ impl App {
         if self.running() {
             let now = self.beat();
             for k in b.song.blocks.iter().filter(|k| now >= k.at as f32 && now < k.end() as f32 && !b.song.quiet.contains(&k.lane)) {
-                let long = b.song.pad(k.pad).map_or(1, |p| p.2).max(1) as f32;
-                let v = b.loud(k.pad, frames((now - k.at as f32) % long, b.song.bpm));
+                let Some((from, _, turn)) = b.song.turns(k).into_iter().rfind(|t| t.0 as f32 <= now) else { continue };
+                let v = b.loud(turn.key(k.pad), b.heard.frame(now).saturating_sub(b.heard.frame(from as f32)));
                 lanes[k.lane] = lanes[k.lane].max(v);
                 pads.insert(k.pad, v);
             }
@@ -165,27 +193,50 @@ impl App {
     /// Get the sounds ready for the speed and the pads as they are now.
     pub fn tune(&mut self) {
         let b = &mut self.bench;
-        if b.tuning
-            || b.tuned.as_ref().is_some_and(|t| t.bpm == b.song.bpm && t.pads == b.song.pads && t.rigs == b.song.rigs && t.sounds_like(&b.song))
-        {
+        let same =
+            |t: &Song| t.bpm == b.song.bpm && t.pads == b.song.pads && t.rigs == b.song.rigs && t.home() == b.song.home() && t.sounds_like(&b.song);
+        // A sound that can't be read stays missing, and isn't asked for again until something changes.
+        let done = b.tuned.as_ref().is_some_and(|t| *t == b.song || same(t) && b.song.ready(&b.sounds));
+        if b.tuning || done {
             return;
         }
         b.tuning = true;
         let (song, have, sounds, post) = (b.song.clone(), b.tuned.clone(), b.sounds.clone(), self.post.clone());
         let root = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
+        let still = !self.running();
+        let at = self.bench.at;
         std::thread::spawn(move || {
-            let (sounds, faults) = song.sounds(&root, have.as_ref().map(|h| (h, &sounds)));
+            let had = have.as_ref().map(|h| (h, &sounds));
+            let first = still.then(|| song.first(&root, had, at, FIRST)).flatten();
+            if let Some(f) = &first {
+                post(Event::First(song.clone(), f.clone()));
+            }
+            // What was made for the beginning isn't made again.
+            let had = first.as_ref().map(|f| (&song, f)).or(had);
+            let (sounds, faults) = song.sounds(&root, had);
             post(Event::Sounds(song, sounds, faults));
         });
+    }
+
+    /// The beginning can be heard already. What comes later is put in while it plays.
+    pub fn first_heard(&mut self, song: Song, sounds: Sounds) {
+        let b = &mut self.bench;
+        if !b.tuning || !b.wanted || song != b.song || self.running() {
+            return;
+        }
+        let b = &mut self.bench;
+        (b.wanted, b.mix, b.first) = (false, Some(Arc::new(song.render(&sounds))), Some(sounds));
+        self.start();
+        self.bench.mix = None;
     }
 
     pub fn tuned(&mut self, song: Song, sounds: Sounds, faults: Vec<Fault>) {
         let beat = self.beat();
         let running = self.running();
-        let steady = self.bench.tuned.as_ref().is_some_and(|t| t.bpm == song.bpm);
         let b = &mut self.bench;
+        let clock = song.clock();
         b.shapes = sounds.iter().filter(|s| *s.0 < SLOTS).map(|(k, c)| (*k, c.peaks(SHAPE))).collect();
-        (b.sounds, b.tuning, b.mix) = (sounds, false, None);
+        (b.sounds, b.first, b.tuning, b.mix) = (sounds, None, false, None);
         b.tuned = Some(song);
         faults.into_iter().for_each(|f| self.fault(f));
         // Something changed while it worked.
@@ -195,11 +246,11 @@ impl App {
         }
         if running {
             self.bench.at = beat;
-            // At the same speed it goes on without a gap.
-            if steady && !self.bench.song.blocks.is_empty() {
+            // Where the time stays as it was it goes on without a gap.
+            if self.bench.heard.like(&clock, beat) && !self.bench.song.blocks.is_empty() {
                 let mix = self.mix();
                 if self.player.as_mut().is_some_and(|p| p.swap(&mix)) {
-                    self.bench.wanted = false;
+                    (self.bench.heard, self.bench.wanted) = (clock, false);
                     if let Some(m) = self.bench.later.take() {
                         self.make(m);
                     }
@@ -231,12 +282,24 @@ impl App {
             self.bench.wanted = true;
             return self.tune();
         }
+        self.start();
+    }
+
+    fn start(&mut self) {
         let mix = self.mix();
         let end = mix.frames.len();
-        let from = frames(self.bench.at, self.bench.song.bpm);
-        let from = if from >= end { 0 } else { from };
+        let clock = self.bench.song.clock();
+        let from = clock.frame(self.bench.at);
+        let from = if from >= end || self.bench.at >= self.bench.song.end() as f32 { 0 } else { from };
+        // Going on after a change isn't counted in again.
+        let lead = (self.bench.count && std::mem::take(&mut self.bench.pressed)).then(|| {
+            let at = if from == 0 { 0.0 } else { self.bench.at };
+            let m = self.bench.song.span(at).1.part.meter;
+            meter::count_in(m.bar(), 60.0 / clock.bpm(at) * m.count())
+        });
+        self.bench.heard = clock;
         self.player = None;
-        match Player::start(SONG, &mix, from, end) {
+        match Player::after(SONG, &mix, from, end, lead) {
             Ok(p) => self.player = Some(p),
             Err(f) => self.fault(f),
         }
@@ -252,7 +315,7 @@ impl App {
     }
 
     pub fn go_to(&mut self, beat: f32) {
-        self.bench.at = beat.clamp(0.0, MOST as f32);
+        (self.bench.at, self.bench.part) = (beat.clamp(0.0, MOST as f32), None);
         if self.running() {
             self.run();
         }
@@ -279,8 +342,11 @@ impl App {
             self.pause();
             self.bench.at = 0.0;
         } else if self.running() && !self.bench.tuning {
-            let mix = self.mix();
-            if !self.player.as_mut().is_some_and(|p| p.swap(&mix)) {
+            let (mix, clock, beat) = (self.mix(), self.bench.song.clock(), self.beat());
+            let like = self.bench.heard.like(&clock, beat);
+            if like && self.player.as_mut().is_some_and(|p| p.swap(&mix)) {
+                self.bench.heard = clock;
+            } else {
                 self.pause();
                 self.run();
             }
@@ -305,26 +371,37 @@ impl App {
 
     /// What a pad would be if it were put down here.
     pub fn new_block(&self, slot: usize, lane: Option<usize>, at: usize) -> Option<Block> {
-        let (_, home, beats) = self.bench.song.pad(slot)?;
+        let (_, home, _) = self.bench.song.pad(slot)?;
+        let beats = self.bench.song.long(slot, self.bench.song.span(at as f32).1.part.meter);
         Some(Block { pad: slot, lane: lane.unwrap_or(home), at, beats })
     }
 
     /// A change that every sound is made again for. The line is kept in beats, so it stays at the
     /// same place in the song.
     fn retune(&mut self, change: impl FnOnce(&mut Song)) {
-        let mut next = self.bench.song.clone();
-        change(&mut next);
-        if next.bpm == self.bench.song.bpm {
-            // The old sounds go on until the new ones are there.
-            return self.change_song(|s| *s = next);
-        }
-        let change = |s: &mut Song| *s = next;
-        let running = self.pause();
+        // The old sounds go on until the new ones are there.
         self.change_song(change);
-        self.bench.wanted |= running;
-        if running && !self.bench.tuning {
-            self.run();
-        }
+    }
+
+    /// The part that is worked on: the one picked last, or the one the line is in.
+    pub fn part(&self) -> (usize, Part) {
+        let all = self.bench.song.spans();
+        let i = self.bench.part.filter(|i| *i < all.len()).unwrap_or_else(|| self.bench.song.span(self.beat()).0);
+        (i, all[i].part.clone())
+    }
+
+    /// Change the part that is worked on. It stays that one while the song plays on.
+    fn change_part(&mut self, f: impl FnOnce(&mut Part)) {
+        let i = self.part().0;
+        self.bench.part = Some(i);
+        self.change_song(|s| s.set_part(i, f));
+    }
+
+    /// The first of them is none: it stays as it began.
+    fn end_step<T: PartialEq + Copy>(all: &[T], now: Option<T>, up: bool) -> Option<T> {
+        let n = all.len() + 1;
+        let at = now.and_then(|v| all.iter().position(|a| *a == v)).map_or(0, |i| i + 1);
+        ((at + if up { 1 } else { n - 1 }) % n).checked_sub(1).map(|i| all[i])
     }
 
     fn about_music(&self) -> String {
@@ -369,24 +446,87 @@ impl App {
 
     pub fn make(&mut self, m: Make) {
         let picked = self.bench.picked.filter(|i| *i < self.bench.song.blocks.len());
-        if self.bench.song.music.is_empty() && matches!(m, Make::Style(_) | Make::Effects(_) | Make::Weird(_) | Make::Mine) {
+        if self.bench.song.music.is_empty() && matches!(m, Make::Style(_) | Make::Effects(_) | Make::Weird(_) | Make::Mine | Make::Hand(_)) {
             return self.fault(Fault::deck("PLAIN has only the desk's own sounds. Pick a KIND OF MUSIC first"));
         }
         match m {
             Make::Play => {
                 if !self.pause() {
+                    self.bench.pressed = true;
                     self.run();
                 }
             }
             Make::Start => {
                 self.pause();
-                self.bench.at = 0.0;
+                (self.bench.at, self.bench.part, self.bench.pressed) = (0.0, None, true);
                 self.run();
             }
+            Make::Count => self.bench.count ^= true,
+            Make::Meter(up) => {
+                let (i, p) = self.part();
+                let m = p.meter.next(up);
+                self.bench.part = Some(i);
+                self.change_song(|s| s.set_meter(i, m));
+                let how = match m {
+                    m if m.threes() => format!("{} taps of three to a bar", m.counts / 3),
+                    m if m.unit == 8 => format!("{} eighths to a bar, so it is always a little early", m.counts),
+                    m => format!("{} beats to a bar", m.counts),
+                };
+                self.say(
+                    Origin::Deck,
+                    Level::Info,
+                    format!("{} is in {} now: {how}. It keeps its bars, and what follows moves along", self.part_name(), m.name()),
+                );
+            }
+            Make::Pace(up) => self.change_part(|p| p.speed = meter::faster(p.speed, up)),
+            Make::PaceEnd(up) => self.change_part(|p| {
+                let all: Vec<f32> = meter::SPEEDS.into_iter().filter(|s| *s != p.speed).collect();
+                // From where it is now: the next one up is a little faster, the next one down a little slower.
+                p.speed_to = match p.speed_to {
+                    None => Some(meter::faster(p.speed, up)),
+                    now => Some(meter::faster(now.unwrap_or(p.speed), up)),
+                }
+                .filter(|s| all.contains(s));
+            }),
+            Make::Loud(up) => self.change_part(|p| p.loud = if up { (p.loud + 1).min(LOUD.len() - 1) } else { p.loud.saturating_sub(1) }),
+            Make::LoudEnd(up) => self.change_part(|p| {
+                let all: Vec<usize> = (0..LOUD.len()).filter(|l| *l != p.loud).collect();
+                p.loud_to = Self::end_step(&all, p.loud_to.filter(|l| *l != p.loud), up);
+            }),
+            Make::Touch(up) => self.change_part(|p| p.touch = p.touch.next(up)),
+            Make::Name(up) => self.change_part(|p| {
+                let (n, at) = (meter::NAMES.len(), meter::NAMES.iter().position(|n| *n == p.name));
+                p.name = meter::NAMES[at.map_or(if up { 0 } else { n - 1 }, |i| (i + if up { 1 } else { n - 1 }) % n)].into();
+            }),
+            Make::NewPart => {
+                let at = self.beat();
+                let mut new = None;
+                self.change_song(|s| new = s.split(at));
+                match new {
+                    Some(i) => {
+                        self.bench.part = Some(i);
+                        self.say(
+                            Origin::Deck,
+                            Level::Good,
+                            format!("{} begins here. Now give it a time, a speed and a loudness of its own", self.part_name()),
+                        );
+                    }
+                    None => self.fault(Fault::deck("A part begins here already. Move the line to where the new one should start")),
+                }
+            }
+            Make::JoinPart => {
+                let (i, _) = self.part();
+                if i == 0 {
+                    return self.fault(Fault::deck("This is the first part, so there is none before it to join"));
+                }
+                self.change_song(|s| s.join(i));
+                self.bench.part = Some(i - 1);
+            }
+            Make::Hand(up) => self.retune(|s| s.hand = touch::next_hand(&s.hand, up).into()),
             Make::Surprise => {
                 let seed = decks_suno::random().map_or(1, |s| s.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b.into())));
                 self.pause();
-                self.bench.finger = None;
+                (self.bench.finger, self.bench.at) = (None, 0.0);
                 self.change_song(|s| {
                     // Only a mood was picked: any kind of music that has it will do.
                     if let Some(m) = mood::named(&s.mood).filter(|_| s.music.is_empty()) {
@@ -394,7 +534,7 @@ impl App {
                     }
                     s.surprise(seed);
                 });
-                (self.bench.at, self.bench.picked) = (0.0, None);
+                (self.bench.at, self.bench.picked, self.bench.part) = (0.0, None, None);
                 self.say(Origin::Deck, Level::Good, format!("{}. Drag its blocks about, or press SURPRISE ME for another", self.about_music()));
                 self.run();
             }
@@ -439,6 +579,7 @@ impl App {
             }
             Make::Add => {
                 let at = self.beat().round() as usize;
+                let at = if self.running() { self.bench.song.near(at as f32) } else { at };
                 match self.bench.held.and_then(|s| self.new_block(s, None, at)) {
                     Some(b) => {
                         self.drop_block(b, None);
@@ -608,8 +749,24 @@ impl App {
         self.say(Origin::Deck, Level::Good, format!("{} new pads{speed}. Play them with {on}", put.len()));
     }
 
+    /// What the part that is worked on is called, for a sentence.
+    fn part_name(&self) -> String {
+        let (i, p) = self.part();
+        if p.name.is_empty() { format!("Part {}", i + 1) } else { p.name }
+    }
+
     pub fn song_status(&self) -> Value {
         let s = &self.bench.song;
+        let clock = s.clock();
+        let parts: Vec<_> = s
+            .spans()
+            .iter()
+            .map(|p| {
+                let q = &p.part;
+                json!({ "name": q.name, "at": p.from, "to": p.to, "bars": (p.to - p.from).div_ceil(q.meter.bar()), "time": q.meter.name(), "speed": q.speed, "speed_to": q.speed_to,
+                    "loud": LOUD[q.loud].0, "loud_to": q.loud_to.map(|l| LOUD[l].0), "touch": q.touch.name(), "seconds": [clock.at(p.from as f32), clock.at(p.to as f32)] })
+            })
+            .collect();
         let pads: Vec<_> = (0..SLOTS)
             .filter_map(|i| {
                 s.pad(i).map(|(name, lane, beats)| json!({ "pad": i, "name": name, "lane": LANES[lane], "beats": beats, "kit": i < KIT.len() }))
@@ -617,7 +774,7 @@ impl App {
             .collect();
         let blocks: Vec<_> = s.blocks.iter().map(|b| json!({ "pad": b.pad, "lane": LANES[b.lane], "at": b.at, "beats": b.beats })).collect();
         let kinds: Vec<_> = RECIPES.iter().map(|r| r.name).collect();
-        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "own_samples": s.own, "effects": s.effects, "players": self.stomp_status(), "pedals": decks_core::pedals::MODELS.iter().map(|m| format!("{}: {}", m.name, m.dials.iter().map(|d| d.0).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>(), "effect_sets": fx::SETS.iter().map(|s| s.0).collect::<Vec<_>>(), "style": s.style, "styles": touch::STYLES.iter().map(|s| s.name).collect::<Vec<_>>(), "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": s.end() as f32 * 60.0 / s.bpm, "pads": pads, "blocks": blocks,
+        json!({ "music": s.music, "weird": s.weird, "private_sounds": s.mine, "own_samples": s.own, "effects": s.effects, "players": self.stomp_status(), "pedals": decks_core::pedals::MODELS.iter().map(|m| format!("{}: {}", m.name, m.dials.iter().map(|d| d.0).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>(), "effect_sets": fx::SETS.iter().map(|s| s.0).collect::<Vec<_>>(), "style": s.style, "styles": touch::STYLES.iter().map(|s| s.name).collect::<Vec<_>>(), "mood": s.mood, "moods": MOODS.iter().map(|m| m.name).collect::<Vec<_>>(), "kinds_of_music": kinds, "bpm": s.bpm, "beats": s.end(), "seconds": clock.at(s.end() as f32), "parts": parts, "times": meter::METERS.map(|m| m.name()), "loudness": LOUD.map(|l| l.0), "touches": meter::TOUCHES.map(|t| t.1), "struck_with": s.hand, "count_in": self.bench.count, "pads": pads, "blocks": blocks,
             "playing": self.running(), "getting_ready": self.bench.tuning || self.bench.chopping })
     }
 
@@ -652,6 +809,24 @@ impl App {
         if let Some(o) = ask["own_samples"].as_bool() {
             self.retune(|s| s.own = o);
         }
+        if let Some(h) = ask["struck_with"].as_str() {
+            let name =
+                touch::HANDS.iter().find(|x| x.0.eq_ignore_ascii_case(h)).ok_or_else(|| Fault::deck(format!("Nobody strikes a string with {h}")))?.0;
+            self.retune(|s| s.hand = name.into());
+        }
+        if let Some(c) = ask["count_in"].as_bool() {
+            self.bench.count = c;
+        }
+        let parts = match ask["parts"].as_array() {
+            Some(list) => Some(list.iter().map(part_of).collect::<Result<Vec<_>, _>>()?),
+            None => None,
+        };
+        // Blocks are counted in the time signatures of the parts, so those come first.
+        if let Some(mut all) = parts {
+            all.sort_by_key(|p| p.at);
+            self.bench.part = None;
+            self.change_song(|s| s.parts = all);
+        }
         if let Some(list) = ask["blocks"].as_array() {
             let mut all = Vec::new();
             for b in list {
@@ -669,7 +844,9 @@ impl App {
             }
             self.change_song(|s| {
                 s.blocks.clear();
-                s.parts.clear();
+                if !ask["parts"].is_array() {
+                    s.parts.clear();
+                }
                 for b in all {
                     s.put(b);
                 }
@@ -698,6 +875,38 @@ impl App {
         }
         Ok(self.song_status())
     }
+}
+
+/// A part as Claude writes it, with words for how loud it is.
+fn part_of(v: &Value) -> Result<Part, Fault> {
+    let wrong = |what: &str, v: &Value| Fault::deck(format!("{v} isn't a {what} the desk knows"));
+    let loud = |k: &str| match &v[k] {
+        Value::Null => Ok(None),
+        l => LOUD
+            .iter()
+            .position(|x| l.as_str().is_some_and(|l| x.0.eq_ignore_ascii_case(l) || x.1 == l))
+            .map(Some)
+            .ok_or_else(|| wrong("loudness", l)),
+    };
+    let speed = |k: &str| v[k].as_f64().map(|s| (s as f32).clamp(0.4, 2.5));
+    let touch = match &v["touch"] {
+        Value::Null => meter::Touch::Usual,
+        t => meter::TOUCHES.iter().find(|x| t.as_str().is_some_and(|t| x.1.eq_ignore_ascii_case(t))).ok_or_else(|| wrong("touch", t))?.0,
+    };
+    let meter = match &v["time"] {
+        Value::Null => Meter::default(),
+        t => t.as_str().and_then(Meter::named).ok_or_else(|| wrong("time signature", t))?,
+    };
+    Ok(Part {
+        at: v["at"].as_u64().ok_or_else(|| Fault::deck("Every part needs `at`, the count it begins on"))?.min(MOST as u64 - 1) as usize,
+        name: v["name"].as_str().unwrap_or("").to_uppercase(),
+        meter,
+        speed: speed("speed").unwrap_or(1.0),
+        speed_to: speed("speed_to"),
+        loud: loud("loud")?.unwrap_or(3),
+        loud_to: loud("loud_to")?,
+        touch,
+    })
 }
 
 #[cfg(test)]
@@ -765,5 +974,49 @@ mod tests {
         assert_eq!(a.bench.song.blocks.len(), 2);
         a.act(Act::Lane(0));
         assert_eq!(a.bench.song.quiet, [0]);
+    }
+
+    #[test]
+    fn a_part_gets_its_own_time_speed_and_loudness() {
+        let mut a = app();
+        a.make(Make::Surprise);
+        let (bars, parts) = (a.bench.song.bars(a.bench.song.end()).len(), a.bench.song.parts.len());
+        a.bench.at = a.bench.song.parts[2].at as f32;
+        a.bench.part = None;
+        assert_eq!(a.part().0, 2, "the part the line is in");
+        let long = a.bench.song.end();
+        a.make(Make::Meter(true));
+        assert_eq!(a.part().1.meter.name(), "3/4");
+        assert!(a.bench.song.end() < long, "a bar of three is shorter");
+        assert_eq!(a.bench.song.bars(a.bench.song.end()).len(), bars, "and there are as many");
+        let clock = a.bench.song.clock();
+        a.make(Make::Pace(true));
+        assert!(a.part().1.speed > 1.0);
+        assert!(a.bench.song.clock().at(a.bench.song.end() as f32) < clock.at(a.bench.song.end() as f32), "faster is sooner over");
+        let was = a.part().1.loud;
+        a.make(Make::Loud(true));
+        a.make(Make::LoudEnd(false));
+        a.make(Make::Touch(true));
+        let p = a.part().1;
+        assert!(p.loud > was && p.loud_to.is_some());
+        assert_eq!(p.touch.name(), "STACCATO");
+        a.make(Make::JoinPart);
+        assert_eq!(a.bench.song.parts.len(), parts - 1);
+        (0..6).for_each(|_| a.make(Make::Undo));
+        assert_eq!((a.bench.song.end(), a.bench.song.parts.len()), (long, parts));
+    }
+
+    #[test]
+    fn claude_sets_parts_and_a_wrong_time_changes_nothing() {
+        let mut a = app();
+        let blocks = json!([{ "pad": 0, "at": 0, "beats": 12 }, { "pad": 0, "at": 12, "beats": 14 }]);
+        let parts = json!([{ "at": 0, "name": "WALTZ", "time": "3/4", "loud": "WHISPER", "loud_to": "LOUD" }, { "at": 12, "time": "7/8", "speed": 1.2, "touch": "STACCATO" }]);
+        let v = a.claude_build(&json!({ "blocks": blocks, "parts": parts, "struck_with": "SLAP", "count_in": true })).unwrap();
+        assert_eq!((v["parts"][0]["time"].as_str(), v["parts"][1]["time"].as_str()), (Some("3/4"), Some("7/8")));
+        assert_eq!((v["parts"][0]["loud"].as_str(), v["parts"][0]["loud_to"].as_str()), (Some("WHISPER"), Some("LOUD")));
+        assert_eq!((v["struck_with"].as_str(), v["count_in"].as_bool()), (Some("SLAP"), Some(true)));
+        assert_eq!(a.bench.song.bars(26), [0, 3, 6, 9, 12, 19]);
+        assert!(a.claude_build(&json!({ "parts": [{ "at": 0, "time": "13/7" }] })).is_err());
+        assert_eq!(a.bench.song.parts.len(), 2);
     }
 }

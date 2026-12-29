@@ -390,8 +390,7 @@ impl Shell {
 
     /// Whole bars, or beats with SHIFT.
     fn snap(&self, beat: f32) -> usize {
-        let step = if self.keys.shift_key() { 1.0 } else { 4.0 };
-        ((beat / step).round() * step).max(0.0) as usize
+        if self.keys.shift_key() { beat.round().max(0.0) as usize } else { self.app.bench.song.near(beat) }
     }
 
     /// How near a block's edge the mouse has to be, in beats.
@@ -623,7 +622,7 @@ impl Shell {
                     }
                     None => {
                         self.app.bench.picked = None;
-                        let at = (beat / 4.0) as usize * 4;
+                        let at = self.app.bench.song.bars(beat as usize + 1).last().copied().unwrap_or(0);
                         match self.app.bench.held.filter(|_| twice).and_then(|s| self.app.new_block(s, Some(lane), at)) {
                             Some(b) => self.app.drop_block(b, None),
                             None => self.app.go_to(at as f32),
@@ -769,7 +768,8 @@ impl Shell {
             Drag::Block(i, grab, edge) => {
                 let (Some((lane, beat)), Some(b)) = (self.beat_at(false), self.app.bench.song.blocks.get(i).copied()) else { return };
                 let new = if edge {
-                    let least = if self.keys.shift_key() { 1 } else { 4.min(b.beats) };
+                    let bar = self.app.bench.song.span(b.at as f32).1.part.meter.bar();
+                    let least = if self.keys.shift_key() { 1 } else { bar.min(b.beats) };
                     decks_core::song::Block { beats: self.snap(beat).saturating_sub(b.at).max(least), ..b }
                 } else {
                     decks_core::song::Block { lane, at: self.snap(beat - grab), ..b }

@@ -131,6 +131,8 @@ pub struct Table {
     pub title: String,
     /// When each beat falls.
     pub beats: Vec<f32>,
+    /// When its bars begin, as far as that is known.
+    pub bars: Vec<f32>,
     pub tracks: Vec<Track>,
     pub pieces: Vec<Piece>,
 }
@@ -151,7 +153,14 @@ impl Table {
                 }),
             }
         }
-        Ok(Table { song: Some(dir.to_path_buf()), title: raw.song.title.clone(), beats: raw.song.beats.clone(), tracks, pieces: vec![] })
+        Ok(Table {
+            song: Some(dir.to_path_buf()),
+            title: raw.song.title.clone(),
+            beats: raw.song.beats.clone(),
+            bars: vec![],
+            tracks,
+            pieces: vec![],
+        })
     }
 
     pub fn load(file: &Path) -> Result<Table, Fault> {
@@ -203,7 +212,7 @@ impl Table {
     /// A song built from pads, each lane on a track of its own: name, file, length, and whether it is
     /// silent. Lanes that came from `folder` before are taken out for the new ones, and all that was
     /// done with their tracks since stays: the level, the cuts, and whatever else is on the table.
-    pub fn lay(&mut self, folder: &Path, lanes: &[(String, PathBuf, f32, bool)], beats: Vec<f32>, thanks: &[String]) {
+    pub fn lay(&mut self, folder: &Path, lanes: &[(String, PathBuf, f32, bool)], (beats, bars): (Vec<f32>, Vec<f32>), thanks: &[String]) {
         let lane = |f: &Path| lanes.iter().position(|l| f.file_stem().is_some_and(|s| s.to_string_lossy().split(' ').next() == Some(&l.0)));
         let gone: Vec<usize> = self.pieces.iter().filter(|p| p.file.starts_with(folder) && lane(&p.file).is_none()).map(|p| p.track).collect();
         self.pieces.retain(|p| !p.file.starts_with(folder) || lane(&p.file).is_some());
@@ -227,7 +236,29 @@ impl Table {
             let t = self.pieces[i].track;
             self.tracks[t].quiet = *quiet;
         }
-        self.beats = beats;
+        (self.beats, self.bars) = (beats, bars);
+    }
+
+    /// When each bar begins. A song that was only listened to is taken to have four beats in each.
+    pub fn bar_times(&self) -> Vec<f32> {
+        if self.bars.is_empty() { self.beats.iter().step_by(decks_score::BAR).copied().collect() } else { self.bars.clone() }
+    }
+
+    /// How many beats there are in the bar at this moment, and how long one lasts.
+    pub fn bar_at(&self, t: f32) -> (usize, f32) {
+        let i = self.beats.partition_point(|b| *b <= t + 0.02).saturating_sub(1);
+        let i = i.min(self.beats.len().saturating_sub(2));
+        let gap = match (self.beats.get(i), self.beats.get(i + 1)) {
+            (Some(a), Some(b)) if b - a > 0.05 => b - a,
+            _ => 60.0 / self.bpm(),
+        };
+        let bars = self.bar_times();
+        let k = bars.partition_point(|b| *b <= t + 0.02).saturating_sub(1).min(bars.len().saturating_sub(2));
+        let many = match (bars.get(k), bars.get(k + 1)) {
+            (Some(a), Some(b)) => self.beats.iter().filter(|x| **x > a - 0.01 && **x < b - 0.01).count(),
+            _ => 4,
+        };
+        (many.clamp(1, 16), gap)
     }
 
     /// How many beats a minute, by most of them.
@@ -399,12 +430,12 @@ mod tests {
     fn a_built_song_comes_back_and_nothing_done_since_is_lost() {
         let lane = |n: &str, v: usize, long: f32| (n.to_string(), PathBuf::from(format!("built/{n} {v}.wav")), long, n == "LEAD");
         let mut t = Table::default();
-        t.lay("built".as_ref(), &[lane("DRUMS", 1, 8.0), lane("BASS", 1, 8.0), lane("LEAD", 1, 8.0)], vec![0.0, 0.5, 1.0], &["Ann".into()]);
+        t.lay("built".as_ref(), &[lane("DRUMS", 1, 8.0), lane("BASS", 1, 8.0), lane("LEAD", 1, 8.0)], (vec![0.0, 0.5, 1.0], vec![]), &["Ann".into()]);
         assert_eq!((t.tracks.len(), t.pieces.len(), t.bpm(), t.tracks[2].quiet), (3, 3, 120.0, true));
         t.tracks[0].level = -6.0;
         t.split(1, 4.0);
         t.add(&[("TAKE 1".into(), "takes/a.wav".into(), 3.0)], 2.0, true);
-        t.lay("built".as_ref(), &[lane("DRUMS", 2, 16.0), lane("BASS", 2, 16.0), lane("CHORDS", 2, 16.0)], vec![0.0, 0.4], &[]);
+        t.lay("built".as_ref(), &[lane("DRUMS", 2, 16.0), lane("BASS", 2, 16.0), lane("CHORDS", 2, 16.0)], (vec![0.0, 0.4], vec![]), &[]);
         let names: Vec<&str> = t.tracks.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["DRUMS", "BASS", "TAKE 1", "CHORDS"], "the lead is gone, the voice stays");
         assert_eq!((t.tracks[0].level, t.pieces[0].long), (-6.0, 16.0));
