@@ -132,6 +132,21 @@ impl Desk {
         for (i, (a, label, dead)) in keys.into_iter().enumerate() {
             put(row.cell(i, 6, 1), a, label, false, dead);
         }
+        let mut row = r.top(38.0);
+        let w = row.w;
+        let tape = app.on_tape();
+        let rec = tape.map_or("RECORD OVER IT".into(), |t| format!("STOP REC {}", clock(t.0)));
+        out.push(key(row.left(w * 0.2).inset(2.0), Act::Tracks(Tk::Rec), &rec, tape.is_some(), Tone::Red, false));
+        let mic = app.mics.get(app.mic);
+        let name = mic.map_or("NONE FOUND".into(), |m| cut(&m.name.replace(" Analog Stereo", "").to_uppercase(), 24));
+        out.push(key(row.left(w * 0.27).inset(2.0), Act::Mic, &format!("INPUT: {name}"), false, Tone::Green, tape.is_some()));
+        let ch = if app.channel == 0 { "CHANNELS 1+2".into() } else { format!("CHANNEL {}", app.channel) };
+        out.push(key(row.left(w * 0.14).inset(2.0), Act::Channel, &ch, false, Tone::Green, mic.is_none() || tape.is_some()));
+        // As loud as it can be is 0.
+        let level = tape.map_or("NOT RECORDING".into(), |t| if t.1 < 0.001 { "SILENT".into() } else { format!("{:.0} dB", 20.0 * t.1.log10()) });
+        let tone = if tape.is_some_and(|t| t.1 > 0.98) { Tone::Red } else { Tone::Green };
+        out.push(Widget { at: row.left(w * 0.18).inset(2.0), act: Act::Nothing, look: Look::Readout { name: "MICROPHONE", value: level, tone } });
+        out.push(key(row.inset(2.0), Act::Tracks(Tk::Each), if t.writing { "WRITING.." } else { "SAVE EACH TRACK" }, t.writing, Tone::Green, none));
         // Who plays the picked track.
         let how = r.bottom(42.0);
         let mut row = r.bottom(42.0);

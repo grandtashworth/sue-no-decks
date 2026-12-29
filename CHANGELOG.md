@@ -4,6 +4,25 @@ All notable changes, newest first. The format is [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-29
+
+### Added
+
+- **Sing over it.** RECORD OVER IT on ALL TRACKS plays the song from the line and records your microphone or line in with it. Every time is a new TAKE on a track of its own, placed where you sang it: the delay of the sound card is measured and taken off. Mark a stretch and the recording stops at its end by itself. INPUT, CHANNEL and the level are on the page.
+- **From the pads to the tracks.** TO ALL TRACKS in BUILD A SONG opens the song with every player on their own track, for levels, MUTE, SOLO, and singing over it. Change the song on the pads and press it again: your takes, levels and cuts stay.
+- **SAVE EACH TRACK** writes every track to a WAV of its own, all equally long and as loud as you hear them, for Ardour, Reaper or anything else. Reaper opens the project file beside them.
+- Fills in BUILD A SONG are made of rudiments, in music that is played with sticks: paradiddles over the toms, and a five, seven or nine that leads on. The FILL pad of songs from before can sound different.
+- The input you chose last is the one a new project begins with.
+
+### Changed
+
+- NEXT and PREV go on to the next song that can be heard while you listen, instead of stopping at one that isn't here.
+- A song can't be saved while others are still learning a part of it. It would have been half theirs and half the old one.
+
+### Fixed
+
+- The poster on the first page lay under a card.
+
 ## [0.28.0] - 2026-12-28
 
 ### Added

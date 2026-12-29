@@ -153,6 +153,9 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
                 "The speed of the song. Beats and loops follow it and keep their pitch. A sound that isn't a whole number of beats stays as it is."
             }
             Make::Again => "Takes every block away. The pads stay, and UNDO brings the song back.",
+            Make::ToTracks => {
+                "Opens the song on ALL TRACKS, each player on a track of their own: to set how loud each one is, and to sing or play over it. Press it again after a change here, and what you did there stays."
+            }
             Make::ToDeck => "Puts the finished song on deck B, for cutting, fading or sending to Suno.",
             Make::Save => "Asks for a name and place. End the name in .wav, .mp3 or .flac. CTRL+S does the same.",
             Make::Chop => "Pick a song. Its beat is found, and up to 8 pieces of two bars go on your pads. The song itself stays as it is.",
@@ -246,7 +249,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             }
         )),
         Act::Rest => here("Puts every knob back to doing nothing. The sound on the decks stays as it is: UNDO there takes the rack off."),
-        Act::Mic => here("Which input REC MIC listens to. Press for the next one."),
+        Act::Mic => here("Which input is recorded, here and on every other page. Press for the next one."),
         Act::Channel => here("Which channel of that input. Press for the next one."),
         Act::Send(d) => online(
             "FREE",

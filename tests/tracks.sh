@@ -51,10 +51,10 @@ now() { stat -c %s "$work/heard.raw"; } # how far the recording is, at this mome
 go apart; sleep 1; page 245 258; sleep 1
 go tracks; sleep 1; page 258 234; sleep .5; picture opened
 page 409 233; sleep 2                    # PLAY
-a=$(now); page 506 358; sleep 1.2        # the first track, the bass: MUTE
-b=$(now); page 506 358; sleep 1.2        # and back
-c=$(now); page 559 425; sleep 1.2        # the second, the guitar: SOLO
-d=$(now); page 559 425; sleep 1.2        # and back
+a=$(now); page 506 392; sleep 1.2        # the first track, the bass: MUTE
+b=$(now); page 506 392; sleep 1.2        # and back
+c=$(now); page 559 446; sleep 1.2        # the second, the guitar: SOLO
+d=$(now); page 559 446; sleep 1.2        # and back
 page 255 643; sleep .5                   # PICK ALL
 e=$(now); page 166 681; sleep 3          # EACH ON ITS OWN TRACK, at the line
 picture forty

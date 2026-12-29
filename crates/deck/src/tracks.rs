@@ -5,7 +5,7 @@
 use crate::apart::WHOLE;
 use crate::app::{App, Event, Pick};
 use crate::pages::Page;
-use crate::sound::Player;
+use crate::sound::{Player, Recorder};
 use decks_core::audio::{Clip, RATE};
 use decks_core::pattern::Pattern;
 use decks_core::recipe::RECIPES;
@@ -41,6 +41,10 @@ pub enum Tk {
     Zoom(bool),
     Snap,
     Save,
+    /// Every track in a file of its own, for another program.
+    Each,
+    /// Sing or play while the song goes on.
+    Rec,
     /// The table without a song, and back.
     Blank,
     Undo,
@@ -83,6 +87,9 @@ pub enum TracksNews {
     Add(Vec<(String, PathBuf, Reel)>, Vec<Fault>, f32, Onto),
     Fit(Piece, Result<(PathBuf, Reel), Fault>),
     Shelf(bool, Vec<(String, PathBuf)>),
+    /// The lanes of a song from the pads, when its beats fall, and whose sounds they are.
+    Built(Result<Vec<(String, PathBuf, Reel, bool)>, Fault>, Vec<f32>, Vec<String>),
+    Each(Result<(PathBuf, usize, f32), Fault>),
     Taste(PathBuf, Result<Clip, Fault>),
 }
 
@@ -92,6 +99,19 @@ pub enum Onto {
     Row,
     Track(usize),
 }
+
+/// Somebody who sings or plays over the song.
+struct Take {
+    /// Where the song begins to play.
+    from: f32,
+    rolled: bool,
+    /// How far the song was ahead of the recording, each time one looked.
+    ahead: Vec<f32>,
+}
+
+/// How much later than the song itself a sound is that goes out and comes straight back in, in seconds.
+/// Measured with tests/sing.sh. A real room and sound card add a few thousandths.
+const LATE: f32 = 0.083;
 
 /// Others who are learning a whole track. They stop when nobody waits for it any more.
 struct Lesson {
@@ -167,6 +187,9 @@ pub struct Tracks {
     pub back: usize,
     /// Play as soon as all is read.
     wanted: bool,
+    take: Option<Take>,
+    /// The tracks are being written to files.
+    pub writing: bool,
     fixed: bool,
 }
 
@@ -549,7 +572,7 @@ impl App {
 
     /// Play all of it from where the line is.
     pub fn roll_table(&mut self) {
-        if self.recorder.is_some() {
+        if self.recorder.is_some() && (self.tracks.take.is_none() || self.player.is_some()) {
             return self.fault(Fault::deck("Recording. Press STOP REC first"));
         }
         self.set_table();
@@ -568,7 +591,8 @@ impl App {
             None => (frame(self.apart.song_at), m.end),
         };
         let from = if from + RATE as usize / 10 > end { 0 } else { from };
-        let round = t.round.is_some();
+        // Whoever sings does it once.
+        let round = t.round.is_some() && t.take.is_none();
         match Player::mix(WHOLE, &m, from, end) {
             Ok(p) => self.player = Some(if round { p.around() } else { p }),
             Err(f) => self.fault(f),
@@ -771,6 +795,36 @@ impl App {
                     self.tracks.chosen.clear();
                 }
             }
+            TracksNews::Built(r, beats, thanks) => match r {
+                Err(f) => self.fault(f),
+                Ok(all) => {
+                    let named: Vec<_> = all.iter().map(|a| (a.0.clone(), a.1.clone(), a.2.seconds(), a.3)).collect();
+                    let folder = named.first().and_then(|n| n.1.parent()).map(Path::to_path_buf).unwrap_or_default();
+                    for (_, f, r, _) in all {
+                        self.tracks.asked.insert(f.clone());
+                        self.tracks.reels.insert(f, r.into());
+                    }
+                    self.change_table(|t| {
+                        t.title = "MY SONG".into();
+                        t.lay(&folder, &named, beats, &thanks);
+                    });
+                    self.say(
+                        Origin::Deck,
+                        Level::Good,
+                        format!("{} players, each on their own track. RECORD OVER IT to sing or play with them", named.len()),
+                    );
+                }
+            },
+            TracksNews::Each(r) => {
+                self.tracks.writing = false;
+                match r {
+                    Err(f) => self.fault(f),
+                    Ok((to, n, down)) => {
+                        let soft = if down > 0.05 { format!(", all {down:.1} dB softer so that none is cut off") } else { String::new() };
+                        self.say(Origin::Deck, Level::Good, format!("{n} tracks are in {}{soft}", to.display()));
+                    }
+                }
+            }
             TracksNews::Taste(f, r) => match r {
                 Err(f) => self.fault(f),
                 Ok(c) => {
@@ -900,6 +954,11 @@ impl App {
         self.tracks.table.tracks.get(i).is_some_and(|t| t.stem.is_some() && t.kind != Some(Kind::Voice))
     }
 
+    /// What is recorded over the song now: for how long, and how loud from 0 to 1.
+    pub fn on_tape(&self) -> Option<(f32, f32)> {
+        self.recorder.as_ref().filter(|r| r.deck == WHOLE).map(|r| (r.seconds(), r.level()))
+    }
+
     pub fn set_level(&mut self, i: usize, part: f32) {
         if let Some(t) = self.tracks.table.tracks.get_mut(i) {
             let v = LEVELS.0 + part.clamp(0.0, 1.0) * (LEVELS.1 - LEVELS.0);
@@ -910,6 +969,9 @@ impl App {
     }
 
     pub fn go_table(&mut self, t: f32) {
+        if self.recorder.is_some() {
+            return self.fault(Fault::deck("Recording. Press STOP REC first"));
+        }
         let end = self.tracks.long();
         self.apart.song_at = t.clamp(0.0, end.max(0.0));
         if self.tracks.round.is_some_and(|r| t < r.0 || t >= r.1) {
@@ -922,7 +984,13 @@ impl App {
 
     pub fn table(&mut self, a: Tk) {
         let (line, runs) = (self.song_line().0, self.player.as_ref().is_some_and(|p| p.deck == WHOLE));
+        if self.recorder.is_some() && !matches!(a, Tk::Play | Tk::Rec | Tk::Quiet(_) | Tk::Solo(_) | Tk::Level(_) | Tk::Track(_) | Tk::Zoom(_)) {
+            return self.fault(Fault::deck("Recording. Press STOP REC first"));
+        }
         match a {
+            Tk::Rec => self.sing(),
+            Tk::Play if self.recorder.is_some() => self.stop_recording(),
+            Tk::Each => self.each_track(),
             Tk::Play => {
                 if runs {
                     self.apart.song_at = line;
@@ -962,6 +1030,9 @@ impl App {
             Tk::Save => {
                 if self.tracks.table.tracks.is_empty() {
                     return self.fault(Fault::deck("There is nothing on the tracks yet"));
+                }
+                if let Some(who) = self.learning() {
+                    return self.fault(Fault::deck(format!("Others are still learning {who}. Save it when they know all of it")));
                 }
                 self.pick(Pick::Save(WHOLE));
             }
@@ -1058,6 +1129,185 @@ impl App {
         }
     }
 
+    /// The song on the pads, each lane on a track. Made on a thread, so the page is there at once.
+    pub fn song_to_tracks(&mut self) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.join("built")) else {
+            return self.fault(Fault::deck("Open a project first"));
+        };
+        let (song, sounds, thanks, post) = (self.bench.song.clone(), self.bench.sounds.clone(), self.bench.song.credits(), self.post.clone());
+        let beat = 60.0 / song.bpm;
+        self.lay_table(None);
+        self.apart.song_at = self.bench.at * beat;
+        self.turn(Page::Tracks);
+        std::thread::spawn(move || {
+            let make = || {
+                std::fs::create_dir_all(&root).map_err(|e| Fault::deck(format!("{}: {e}", root.display())))?;
+                let mut out = vec![];
+                for (lane, clip, quiet) in song.lanes(&sounds) {
+                    let name = decks_core::song::LANES[lane];
+                    // What is on the table now may still be undone to, so it stays.
+                    let to = files::free(&root, name, ".wav");
+                    clip.save(&to)?;
+                    out.push((name.to_string(), to, Reel::new(&clip), quiet));
+                }
+                Ok(out)
+            };
+            let beats = (0..=song.end()).map(|i| i as f32 * beat).collect();
+            post(Event::Tracks(TracksNews::Built(make(), beats, thanks)));
+        });
+    }
+
+    /// Record the microphone while the song plays from the line, or stop that.
+    fn sing(&mut self) {
+        if self.recorder.is_some() {
+            return self.stop_recording();
+        }
+        if self.project.is_none() {
+            return self.fault(Fault::deck("Open a project first"));
+        }
+        self.set_table();
+        if self.tracks.reading() > 0 {
+            return self.fault(Fault::deck("The tracks are still being read. Try again in a moment"));
+        }
+        let from = self.tracks.round.map_or(self.song_line().0, |r| r.0);
+        let from = if from + 0.2 > self.tracks.long() && self.tracks.long() > 0.0 { 0.0 } else { from };
+        self.player = None;
+        self.bench.finger = None;
+        let mic = self.mics.get(self.mic).ok_or_else(|| Fault::deck("No microphone or line in found. Press INPUT to look again"));
+        match mic.and_then(|m| Recorder::start(WHOLE, m, self.channel)) {
+            Err(f) => self.fault(f),
+            Ok(r) => {
+                self.recorder = Some(r);
+                self.apart.song_at = from;
+                self.tracks.take = Some(Take { from, rolled: false, ahead: vec![] });
+            }
+        }
+    }
+
+    /// The song waits for the microphone, so that the first word isn't lost. Then one keeps an eye on
+    /// how far apart the two are.
+    pub fn singing(&mut self) {
+        let Some(have) = self.recorder.as_ref().filter(|r| r.deck == WHOLE).map(Recorder::seconds) else { return };
+        let Some(t) = &mut self.tracks.take else { return };
+        if !t.rolled {
+            if have > 0.0 && !self.tracks.table.tracks.is_empty() {
+                self.roll_table();
+                match (&mut self.tracks.take, self.player.is_some()) {
+                    (Some(t), true) => t.rolled = true,
+                    _ => self.stop_recording(),
+                }
+            }
+            return;
+        }
+        match &self.player {
+            Some(p) => {
+                let at = p.at() as f32 / RATE as f32;
+                // Before the first of it is heard its place doesn't move.
+                if at > t.from + 0.05 {
+                    t.ahead.push(at - p.late() - have);
+                }
+            }
+            // The song is over, or the stretch that was marked.
+            None => self.stop_recording(),
+        }
+    }
+
+    /// A take is finished: on disk first, then on a track of its own, where it was sung.
+    pub fn sung(&mut self, r: Recorder) {
+        let Some(mut t) = self.tracks.take.take() else { return };
+        let mut clip = r.stop();
+        self.player.take_if(|p| p.deck == WHOLE);
+        self.apart.song_at = t.from;
+        if clip.is_empty() {
+            return self.fault(Fault::deck("Nothing was recorded. Check the input and its channel"));
+        }
+        t.ahead.sort_by(f32::total_cmp);
+        // Where in the song the first moment of the recording is.
+        let begins = t.ahead.get(t.ahead.len() / 2).map_or(t.from, |a| a - LATE);
+        let early = frame(t.from - begins).min(clip.frames.len());
+        let at = begins.max(t.from);
+        clip.frames.drain(..early);
+        // One microphone on the first of two inputs would only be in the left ear.
+        let side = |k: usize| clip.frames.iter().fold(0f32, |m, f| m.max(f[k].abs()));
+        let (l, r) = (side(0), side(1));
+        if l.max(r) > 30.0 * l.min(r) {
+            let k = usize::from(r > l);
+            clip.frames.iter_mut().for_each(|f| *f = [f[k]; 2]);
+        }
+        let Some(path) = self.project.as_ref().map(|p| p.take("voice")) else { return };
+        if let Err(f) = clip.save(&path) {
+            return self.fault(f);
+        }
+        let n = 1 + self.tracks.table.tracks.iter().filter_map(|t| t.name.strip_prefix("TAKE ")?.parse::<usize>().ok()).max().unwrap_or(0);
+        self.tracks.asked.insert(path.clone());
+        self.tracks.reels.insert(path.clone(), Reel::new(&clip).into());
+        let all = [(format!("TAKE {n}"), path, clip.seconds())];
+        self.change_table(|t| _ = t.add(&all, at, true));
+        let t = &mut self.tracks;
+        (t.piece, t.track) = (Some(t.table.pieces.len() - 1), Some(t.table.tracks.len() - 1));
+        t.scroll = t.table.tracks.len() - 1;
+        if l.max(r) < 0.001 {
+            self.say(Origin::Deck, Level::Warn, format!("TAKE {n} is silent. Try another INPUT or CHANNEL"));
+        } else if l.max(r) > 0.99 {
+            self.say(
+                Origin::Deck,
+                Level::Warn,
+                format!("TAKE {n} is kept, but it was too loud for the input in places. Turn the microphone down a little"),
+            );
+        } else {
+            self.say(Origin::Deck, Level::Good, format!("TAKE {n} is on its own track. PLAY it with the song. SHIFT and drag moves it a little"));
+        }
+    }
+
+    /// Every track that is heard in a file of its own, and a project that opens them.
+    fn each_track(&mut self) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.join("for other programs")) else {
+            return self.fault(Fault::deck("Open a project first"));
+        };
+        if self.tracks.table.tracks.is_empty() {
+            return self.fault(Fault::deck("There is nothing on the tracks yet"));
+        }
+        if self.tracks.reading() > 0 {
+            return self.fault(Fault::deck("The tracks are still being read. Try again in a moment"));
+        }
+        if let Some(who) = self.learning() {
+            return self.fault(Fault::deck(format!("Others are still learning {who}. Save it when they know all of it")));
+        }
+        if self.tracks.fixed || std::mem::replace(&mut self.tracks.writing, true) {
+            return;
+        }
+        let t = &self.tracks.table;
+        let names: Vec<String> = t.tracks.iter().map(|t| t.name.clone()).collect();
+        let (mix, title, bpm, thanks, post) = (self.tracks.mix(), t.title.clone(), t.bpm(), t.thanks(), self.post.clone());
+        self.deck_says("Writing every track to a file of its own..");
+        std::thread::spawn(move || {
+            let make = || {
+                let to = files::free(&root, &format!("{} - every track", files::safe_name(&title)), "");
+                let bad = |e: std::io::Error| Fault::deck(format!("{}: {e}", to.display()));
+                std::fs::create_dir_all(&to).map_err(bad)?;
+                let mut all = vec![];
+                let down = mix.each(|i, c| {
+                    let name = names.get(i).map_or("TRIED", |n| n.as_str());
+                    let file = format!("{:02} {}.wav", all.len() + 1, files::safe_name(name));
+                    c.save(&to.join(&file))?;
+                    all.push((name.to_string(), file));
+                    Ok(())
+                })?;
+                std::fs::write(to.join("open in Reaper.rpp"), decks_core::tracks::reaper(&all, mix.end as f32 / RATE as f32, bpm)).map_err(bad)?;
+                if !thanks.is_empty() {
+                    let text = format!(
+                        "The sounds in this song were recorded by these people. Put their names with it when you publish it.\n\n{}\n",
+                        thanks.join("\n")
+                    );
+                    std::fs::write(to.join("credits.txt"), text).map_err(bad)?;
+                }
+                Ok((to, all.len(), down))
+            };
+            let r = make();
+            post(Event::Tracks(TracksNews::Each(r)));
+        });
+    }
+
     /// Make the picked clip last a whole number of beats, without another pitch.
     fn fit(&mut self) {
         let Some(p) = self.tracks.piece.and_then(|i| self.tracks.table.pieces.get(i)).cloned() else { return };
@@ -1094,18 +1344,20 @@ impl App {
     pub fn tracks_next(&self) -> (usize, String) {
         let t = &self.tracks;
         let some = t.chosen.len();
-        if t.wanted || t.reading() > 0 {
+        if self.on_tape().is_some() {
+            (2, "Recording. Sing or play with the song. STOP REC keeps it on a track of its own.".into())
+        } else if t.wanted || t.reading() > 0 {
             (2, format!("Reading the tracks.. {} to go.{}", t.reading(), if t.wanted { " It plays by itself." } else { "" }))
         } else if let Some(name) = self.learning() {
             (3, format!("Others are learning {name}. They come in where the song is now, and know all of it a little later."))
         } else if some > 0 {
             (1, format!("{some} picked. ADD puts them down at the line, or drag them onto the tracks."))
         } else if t.table.tracks.is_empty() {
-            (1, "Click sounds in the list, as many as you like, and add them. Or open a song in TAKE APART first.".into())
+            (1, "Click sounds in the list and add them, or RECORD. A song comes here from TAKE APART, or from BUILD A SONG.".into())
         } else if self.player.as_ref().is_some_and(|p| p.deck == WHOLE) {
             (2, "It's playing. All you change is heard at once: MUTE, SOLO, the level, and clips you drag.".into())
         } else {
-            (2, "PLAY it. Click sounds on the left and add them, 40 at once if you like, then drag them into place.".into())
+            (2, "PLAY it. RECORD OVER IT to sing or play along, or click sounds on the left and add them. SAVE SONG AS when it is right.".into())
         }
     }
 }
@@ -1127,6 +1379,9 @@ pub fn about(app: &App, a: Tk) -> String {
         Tk::Zoom(false) => "Shows more of the song.",
         Tk::Snap => "Where a clip lands when you drag it: on the nearest BEAT of the song, the nearest BAR, or exactly where you let go. SHIFT is always exact.",
         Tk::Save => "Saves what you hear, all tracks together, as WAV, FLAC or MP3. The tracks stay as they are.",
+        Tk::Each => "Writes every track you hear to a WAV of its own, all equally long and as loud as here, into a folder in your project. Any music program can take them. Reaper opens the .rpp file beside them.",
+        Tk::Rec if app.on_tape().is_some() => "Stops, and keeps what you sang or played on a track of its own.",
+        Tk::Rec => "Plays the song from the line and records your microphone or line in with it. Each time is a new TAKE on its own track. Mark a stretch in the times above and it stops there by itself. Wear headphones, or the song is recorded too.",
         Tk::Blank if t.table.song.is_none() => "Back to the song that is open in TAKE APART.",
         Tk::Blank => "Tracks without a song, to build something from clips only. What is here is kept with its song.",
         Tk::Undo => "Takes back the last change to the tracks.",

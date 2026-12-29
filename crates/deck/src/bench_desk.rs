@@ -130,6 +130,7 @@ impl Desk {
             (Make::Remove, "REMOVE BLOCK", false, !picked),
             (Make::Undo, "UNDO", false, false),
             (Make::Again, "CLEAR THE SONG", false, none),
+            (Make::ToTracks, "TO ALL TRACKS", false, none),
             (Make::ToDeck, "TO CUT + REMIX", false, none),
             (Make::Save, "SAVE SONG AS..", false, none),
         ];

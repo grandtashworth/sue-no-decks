@@ -14,6 +14,7 @@ target/debug/sue-no-decks --snapshot /tmp/a.png --size 2880x1620 --demo   # look
 tests/window.sh target/debug/sue-no-decks [shots/]    # real mouse and keyboard, on Xvfb :97
 tests/live.sh target/debug/sue-no-decks               # a pedal stepped on while a sound plays, recorded from a made-up sound card
 tests/tracks.sh target/debug/sue-no-decks             # MUTE, SOLO and forty clips put with a song while it plays
+tests/sing.sh target/debug/sue-no-decks               # sings over a song through a made-up microphone: the take has to be where it was sung
 tests/band.sh target/debug/sue-no-decks               # everybody plays on while pedals go on one player after another
 tests/ear.sh target/release/sue-no-decks-ear ~/.local/share/sue-no-decks/models/htdemucs-6s.onnx [folder/]    # how well it hears. AGAIN=1 with the same folder skips the slow half
 claude plugin validate plugin

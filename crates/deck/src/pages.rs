@@ -73,7 +73,7 @@ pub const CARDS: [(Page, &str, &str); 12] = [
     (Page::Make, "Say what it should sound like and Suno makes it.", "ABOUT 10 CREDITS"),
     (Page::Build, "Play sounds on pads and put the pieces together on the beat.", "FREE"),
     (Page::Apart, "Take riffs and beats out of a song, change them, or swap every instrument.", "FREE"),
-    (Page::Tracks, "Your song on tracks, with as many clips of your own beside it as you like.", "FREE"),
+    (Page::Tracks, "Your song on tracks: sing over it, set the levels, and add clips of your own.", "FREE"),
     (Page::Notes, "Guitar tab, sheet music and MIDI, every instrument on its own.", "FREE"),
     (Page::Players, "One instrument at a time: hear it beside a real one, and say when it is right.", "FREE"),
     (Page::Pedals, "Pedals and amplifiers for each player, and who stands near or far.", "FREE"),

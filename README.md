@@ -38,7 +38,7 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 |  | **MAKE A SONG** | say what it should sound like, let Suno write the words or write your own, make it, listen | about 10 credits |
 |  | **BUILD A SONG** | play sounds on pads, chop up your own songs, and put the pieces together on the beat | free |
 | 2 GET ITS NOTES | **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
-| | **ALL TRACKS** | the whole song on a time line, each instrument on its own track, and as many clips of yours with it as you like | free |
+| | **ALL TRACKS** | the whole song on a time line, each instrument on its own track: sing over it, set the levels, add as many clips of yours as you like | free |
 |  | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
 | 3 THE PLAYERS | **PLAYERS** | one instrument at a time: hear each version beside a real one, say what is wrong, and approve it when it is right | free |
 |  | **PEDALS** | see who goes through what, step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
@@ -141,6 +141,12 @@ A recording is a set of patterns, each with its place in time. TAKE APART splits
 ### What is heard at once, and what takes a moment
 
 ![The whole song on tracks](docs/tracks.jpg)
+
+**Sing over it.** RECORD OVER IT plays the song from the line and records you with it. Every time is a new TAKE on a track of its own, where you sang it. Mark a stretch in the times above and it stops there by itself. Wear headphones, or the song is recorded too. How late a sound is on its way out and back in is taken off; if your sound card adds more, SHIFT and drag moves a take exactly.
+
+**From the pads.** TO ALL TRACKS in BUILD A SONG puts every player of your own song on a track here. Go back, change the song, press it again: what you sang and set here stays.
+
+**To another program.** SAVE EACH TRACK writes every track you hear to a WAV, all from the start and equally long, in the folder `for other programs` of your project. Import them in Ardour or any other program, or open the `.rpp` file in Reaper.
 
 The song's tracks are added up while they play, so most of what you change is in the next tenth of a second: MUTE, SOLO, levels, and clips you add, drag or cut. Notes that nobody has played yet have to be played first: a changed pattern takes about a second, another instrument comes in after about five, where the song is just then, and learns the rest of it while you listen. None of it uses Suno or costs anything.
 

@@ -45,6 +45,8 @@ pub enum Make {
     Faster,
     Again,
     ToDeck,
+    /// Every lane on a track of its own.
+    ToTracks,
     Save,
     Chop,
     Sound,
@@ -495,6 +497,20 @@ impl App {
                 let mix = self.mix();
                 self.put_on_deck(1, Clip::clone(&mix), "MY SONG");
                 self.turn(Page::Cut);
+            }
+            Make::ToTracks => {
+                if self.bench.song.blocks.is_empty() {
+                    return self.fault(Fault::deck("There is no song to take yet"));
+                }
+                if self.bench.tuning || self.bench.sounds.is_empty() {
+                    self.bench.later = Some(m);
+                    if !self.bench.tuning {
+                        self.tune();
+                    }
+                    return self.say(Origin::Deck, Level::Info, "Still making the sounds. This happens as soon as they are ready");
+                }
+                self.pause();
+                self.song_to_tracks();
             }
             Make::Save => {
                 if self.bench.song.blocks.is_empty() {

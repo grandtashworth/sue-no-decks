@@ -8,6 +8,7 @@ use crate::mood::Mood;
 use crate::pressure;
 use crate::real::{self, Font};
 use crate::recipe::{Comp, Recipe, Voice};
+use crate::rudiments;
 use crate::shelf::{self, Kind, Shelf};
 use crate::touch::{self, Hand, How, Sound, Style};
 use std::collections::{BTreeSet, HashMap};
@@ -485,6 +486,7 @@ impl Band {
                         self.hit(&mut t, 2, b + self.step(*s), 0.75 + 0.35 * f32::from(u8::from(s % 4 == 0)));
                     }
                 }
+                3 if self.drums[1].is_some() && self.sticks() && l.next(4) > 0 => self.set_piece(&mut t, bpm, &mut l),
                 3 => {
                     // A roll that grows, and comes down over the toms.
                     for s in 0..16 {
@@ -550,6 +552,33 @@ impl Band {
         let g = (want / (sum / 2.0 / c.frames.len() as f32).sqrt().max(1e-4)).min(0.92 / top.max(1e-4));
         c.frames.iter_mut().for_each(|f| *f = [f[0] * g, f[1] * g]);
         c
+    }
+
+    /// Whether somebody with two sticks plays this kind of music.
+    fn sticks(&self) -> bool {
+        matches!(self.r.name, "ROCK" | "METAL" | "PUNK" | "BLUES" | "JAZZ" | "FOLK" | "COUNTRY" | "FUNK" | "POP" | "REGGAE")
+    }
+
+    /// A fill made of rudiments, with the hands and the weights they have. The strong strokes of the first
+    /// half go to the toms, and a roll leads into what comes next.
+    fn set_piece(&self, t: &mut Tape, bpm: f32, l: &mut Luck) {
+        let of = |name: &str| &rudiments::ALL[rudiments::named(name).unwrap_or(0)];
+        let first = of(["PARADIDDLE", "PARADIDDLE", "SINGLE STROKE FOUR", "FLAM ACCENT"][l.next(4)]);
+        let last = of(["OPEN FIVE", "OPEN SEVEN", "OPEN NINE"][l.next(3)]);
+        let ends = 4.0 - 0.25 - last.beats();
+        let mut at = 0.0;
+        while at + first.beats() < ends {
+            for s in first.strokes(bpm) {
+                let tom = s.job == rudiments::Job::Accent && at + s.at >= 1.0;
+                self.hit(t, if tom { 5 } else { 1 }, (at + s.at).max(0.0), s.loud);
+            }
+            // The next one begins on a beat.
+            at = (at + first.beats() + 0.01).ceil();
+        }
+        for s in last.strokes(bpm) {
+            self.hit(t, 1, ends + s.at, s.loud);
+        }
+        (0..4).for_each(|k| self.hit(t, 0, k as f32, 0.9));
     }
 
     fn drum_bar(&self, t: &mut Tape, half: bool, bar: usize, b: f32, l: &mut Luck) {
@@ -690,6 +719,28 @@ mod tests {
     #[test]
     fn every_kind_of_music_plays_strangely() {
         plays(3);
+    }
+
+    #[test]
+    fn a_fill_is_made_of_rudiments() {
+        let click = Arc::new(Clip { frames: (0..960).map(|i| [if i < 48 { 0.8 } else { 0.0 }; 2]).collect() });
+        let fill = |music: &str, seed: u32| {
+            let mut b = Band::new(crate::recipe::named(music).unwrap(), 0, None, seed, &Shelf::default(), None);
+            b.drums[1] = Some(Clip::clone(&click));
+            b.drums[5] = Some(Clip::clone(&click));
+            let mut t = Tape::new(4.0, 110.0, 1);
+            b.set_piece(&mut t, 110.0, &mut Luck::new(seed));
+            (b.sticks(), t.f)
+        };
+        for seed in 0..12 {
+            let (sticks, f) = fill("ROCK", seed);
+            // The first of each stroke, and how hard it is.
+            let on: Vec<f32> = (1..f.len()).filter(|i| f[*i][0] - f[i - 1][0] > 0.05).map(|i| f[i][0]).collect();
+            assert!(sticks && on.len() > 8, "{seed}: {} strokes", on.len());
+            let (low, high) = on.iter().fold((9f32, 0f32), |m, v| (m.0.min(*v), m.1.max(*v)));
+            assert!(high > 1.4 * low, "{seed}: every stroke is as hard, {low} {high}");
+        }
+        assert!(!fill("TECHNO", 1).0, "a machine has no hands");
     }
 
     #[test]

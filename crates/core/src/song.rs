@@ -317,6 +317,18 @@ impl Song {
         c
     }
 
+    /// Each lane by itself, all as long as the song: its number, its sound, and whether it is silenced.
+    /// Together they are the song. Lanes with nothing on them are left out.
+    pub fn lanes(&self, sounds: &Sounds) -> Vec<(usize, Clip, bool)> {
+        let only = |lane: usize| Song { quiet: (0..LANES.len()).filter(|l| *l != lane).collect(), ..self.clone() };
+        let used = (0..LANES.len()).filter(|l| self.blocks.iter().any(|b| b.lane == *l));
+        let mut all: Vec<_> = used.map(|l| (l, only(l).play(|pad| sounds.get(&pad)), self.quiet.contains(&l))).collect();
+        // A file holds no more than full. One that would be more takes the others down with it.
+        let top = all.iter().flat_map(|a| a.1.frames.iter().flatten()).fold(1f32, |m, v| m.max(v.abs()));
+        all.iter_mut().flat_map(|a| a.1.frames.iter_mut()).for_each(|f| *f = f.map(|v| v / top));
+        all
+    }
+
     /// One player without their pedals and place, and everybody else as they are. Together they are the
     /// song, once the first one has gone through the pedals.
     pub fn apart(&self, sounds: &Sounds, player: usize) -> [Clip; 2] {

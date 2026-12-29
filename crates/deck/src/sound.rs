@@ -353,6 +353,7 @@ fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
 pub struct Player {
     pub deck: usize,
     pub end: usize,
+    late: Arc<AtomicU32>,
     pos: Arc<AtomicUsize>,
     lost: Arc<AtomicBool>,
     /// What is playing, and where it ends. It can be changed as it plays.
@@ -408,6 +409,7 @@ impl Player {
             (Sound::Clip(Arc::new(Clip { frames })), 0, n)
         };
         let (pos, lost) = (Arc::new(AtomicUsize::new(from)), Arc::new(AtomicBool::new(false)));
+        let late = Arc::new(AtomicU32::new(0));
         let round = Arc::new(AtomicBool::new(false));
         let tape = Arc::new(Mutex::new((part, last)));
         let pipe = Pipe::new();
@@ -428,11 +430,21 @@ impl Player {
                 slow: (u64::from(RATE), u64::from(rate)),
                 ch,
             };
-            let l = lost.clone();
+            let (l, d) = (lost.clone(), late.clone());
             // A tenth of a second is kept ready, and that is most of how late a pedal is heard. With half
             // of it the sound had holes in it now and then, on a computer that was busy.
             let wanted = cpal::StreamConfig { channels: ch as u16, sample_rate: cpal::SampleRate(rate), buffer_size: cpal::BufferSize::Default };
-            device.build_output_stream(&wanted, move |out: &mut [f32], _| head.fill(out), move |_| l.store(true, Relaxed), None)
+            device.build_output_stream(
+                &wanted,
+                move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                    let t = info.timestamp();
+                    let wait = t.playback.duration_since(&t.callback).unwrap_or_default().as_secs_f32();
+                    d.store((wait + (out.len() / ch) as f32 / rate as f32).to_bits(), Relaxed);
+                    head.fill(out);
+                },
+                move |_| l.store(true, Relaxed),
+                None,
+            )
         };
         let stream = stream.map_err(|e| bad(&e))?;
         stream.play().map_err(|e| bad(&e))?;
@@ -440,6 +452,7 @@ impl Player {
             deck,
             end,
             pos,
+            late,
             lost,
             tape,
             round,
@@ -531,6 +544,11 @@ impl Player {
             p.through(t);
         }
         Ok(p)
+    }
+
+    /// How long the sound card says it takes from `at` until that is heard, in seconds.
+    pub fn late(&self) -> f32 {
+        f32::from_bits(self.late.load(Relaxed))
     }
 
     pub fn at(&self) -> usize {

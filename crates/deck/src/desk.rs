@@ -1375,13 +1375,13 @@ impl Desk {
         Rect::new(8.0, TOP, self.w - 16.0, self.h - TOP - 116.0)
     }
 
-    /// Sue, on the wall where two stages have fewer pages than the others.
+    /// Sue, on the wall under the stage that has the fewest pages.
     fn sue(&self, p: &mut Painter) {
         static POSTER: LazyLock<Pixmap> =
             LazyLock::new(|| Pixmap::decode_png(include_bytes!("../../../assets/sue/sue.png")).expect("a picture that was built in"));
         let mut wall = self.start();
         wall.top(34.0);
-        let half = Rect::new(wall.x + wall.w * 0.25, wall.y + wall.h * 0.5, wall.w * 0.5, wall.h * 0.5).inset(10.0);
+        let half = Rect::new(wall.x + wall.w * 0.5, wall.y + wall.h * 0.5, wall.w * 0.25, wall.h * 0.5).inset(10.0);
         let wide = (half.h * 0.8).min(half.w);
         let r = Rect::new(half.x + (half.w - wide) / 2.0, half.y + (half.h - wide / 0.8) / 2.0, wide, wide / 0.8);
         p.shadow(Rect::new(r.x - 4.0, r.y + 3.0, r.w + 10.0, r.h + 6.0), 4.0, 9.0, 0.8);

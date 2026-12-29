@@ -200,6 +200,43 @@ impl Table {
         first
     }
 
+    /// A song built from pads, each lane on a track of its own: name, file, length, and whether it is
+    /// silent. Lanes that came from `folder` before are taken out for the new ones, and all that was
+    /// done with their tracks since stays: the level, the cuts, and whatever else is on the table.
+    pub fn lay(&mut self, folder: &Path, lanes: &[(String, PathBuf, f32, bool)], beats: Vec<f32>, thanks: &[String]) {
+        let lane = |f: &Path| lanes.iter().position(|l| f.file_stem().is_some_and(|s| s.to_string_lossy().split(' ').next() == Some(&l.0)));
+        let gone: Vec<usize> = self.pieces.iter().filter(|p| p.file.starts_with(folder) && lane(&p.file).is_none()).map(|p| p.track).collect();
+        self.pieces.retain(|p| !p.file.starts_with(folder) || lane(&p.file).is_some());
+        for i in (0..self.tracks.len()).rev().filter(|i| gone.contains(i)) {
+            if !self.pieces.iter().any(|p| p.track == i) {
+                self.remove_track(i);
+            }
+        }
+        let mut old = vec![false; lanes.len()];
+        for p in self.pieces.iter_mut().filter(|p| p.file.starts_with(folder)) {
+            let Some(i) = lane(&p.file) else { continue };
+            // One that nobody cut is as long as the song is now.
+            if (p.at, p.from) == (0.0, 0.0) && !old[i] {
+                p.long = lanes[i].2;
+            }
+            (p.file, p.thanks, old[i]) = (lanes[i].1.clone(), thanks.to_vec(), true);
+        }
+        for (_, (name, file, long, quiet)) in lanes.iter().enumerate().filter(|(i, _)| !old[*i]) {
+            let i = self.add(&[(name.clone(), file.clone(), *long)], 0.0, true);
+            self.pieces[i].thanks = thanks.to_vec();
+            let t = self.pieces[i].track;
+            self.tracks[t].quiet = *quiet;
+        }
+        self.beats = beats;
+    }
+
+    /// How many beats a minute, by most of them.
+    pub fn bpm(&self) -> f32 {
+        let mut all: Vec<f32> = self.beats.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0.05).collect();
+        all.sort_by(f32::total_cmp);
+        all.get(all.len() / 2).map_or(120.0, |d| 60.0 / d)
+    }
+
     /// Two pieces where there was one. False if the line isn't inside it.
     pub fn split(&mut self, i: usize, at: f32) -> bool {
         let Some(p) = self.pieces.get_mut(i).filter(|p| at > p.at + 0.02 && at < p.end() - 0.02) else { return false };
@@ -239,13 +276,13 @@ impl Table {
             }
             let over = self.pieces.iter().filter(|p| p.over.as_ref() == Some(stem) && self.heard(p.track));
             let holes = over.map(|p| (at(p.at), at(p.end()))).collect();
-            m.voices.push(Voice { at: 0, end: r.len(), from: 0, gain: gain(t.level), holes, sound: r });
+            m.voices.push(Voice { track: i, at: 0, end: r.len(), from: 0, gain: gain(t.level), holes, sound: r });
         }
         for p in &self.pieces {
             m.end = m.end.max(at(p.end()));
             let Some(r) = sound(Ask::File(&p.file)).filter(|r| !r.is_empty() && self.heard(p.track)) else { continue };
             let level = gain(self.tracks[p.track].level + p.level);
-            m.voices.push(Voice { at: at(p.at), end: at(p.end()), from: at(p.from), gain: level, holes: vec![], sound: r });
+            m.voices.push(Voice { track: p.track, at: at(p.at), end: at(p.end()), from: at(p.from), gain: level, holes: vec![], sound: r });
         }
         m
     }
@@ -272,6 +309,7 @@ pub enum Ask<'a> {
 }
 
 struct Voice {
+    track: usize,
     at: usize,
     end: usize,
     /// Where in the sound it begins.
@@ -290,8 +328,12 @@ pub struct Mix {
 
 impl Mix {
     pub fn frame(&self, i: usize) -> Frame {
+        self.sum(i, None).map(rounded)
+    }
+
+    fn sum(&self, i: usize, only: Option<usize>) -> Frame {
         let mut out = [0f32; 2];
-        for v in &self.voices {
+        for v in self.voices.iter().filter(|v| only.is_none_or(|t| v.track == t)) {
             if i < v.at || i >= v.end {
                 continue;
             }
@@ -308,7 +350,23 @@ impl Mix {
             out[0] += f32::from(f[0]) * g / 32767.0;
             out[1] += f32::from(f[1]) * g / 32767.0;
         }
-        out.map(rounded)
+        out
+    }
+
+    /// Every track that is heard, by itself and as loud as it is heard, all of them as long as the song.
+    /// They go one at a time to `keep`, with what all were turned down by so that none is more than full.
+    pub fn each(&self, mut keep: impl FnMut(usize, Clip) -> Result<(), Fault>) -> Result<f32, Fault> {
+        let mut all: Vec<usize> = self.voices.iter().map(|v| v.track).collect();
+        all.sort_unstable();
+        all.dedup();
+        let made = |t: usize| (0..self.end).map(|i| self.sum(i, Some(t))).collect::<Vec<_>>();
+        let top = all.iter().flat_map(|t| (0..self.end).map(|i| self.sum(i, Some(*t)))).flatten().fold(1f32, |m, v| m.max(v.abs()));
+        for t in all {
+            let mut c = Clip { frames: made(t) };
+            c.frames.iter_mut().for_each(|f| *f = f.map(|v| v / top));
+            keep(t, c)?;
+        }
+        Ok(20.0 * top.log10())
     }
 
     pub fn stretch(&self, from: usize, to: usize) -> Vec<Frame> {
@@ -320,9 +378,65 @@ impl Mix {
     }
 }
 
+/// A Reaper project with these files on its tracks, all from the start. Its own text format, which is public.
+pub fn reaper(all: &[(String, String)], seconds: f32, bpm: f32) -> String {
+    let safe = |s: &str| s.replace(['"', '\n', '\r'], "'");
+    let mut out = format!("<REAPER_PROJECT 0.1 \"6.0\" 0\n  SAMPLERATE {RATE} 1 0\n  TEMPO {bpm:.3} 4 4\n");
+    for (name, file) in all {
+        let (name, file) = (safe(name), safe(file));
+        out += &format!(
+            "  <TRACK\n    NAME \"{name}\"\n    VOLPAN 1 0 -1 -1 1\n    <ITEM\n      POSITION 0\n      LENGTH {seconds:.6}\n      NAME \"{name}\"\n      <SOURCE WAVE\n        FILE \"{file}\"\n      >\n    >\n  >\n"
+        );
+    }
+    out + ">\n"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_built_song_comes_back_and_nothing_done_since_is_lost() {
+        let lane = |n: &str, v: usize, long: f32| (n.to_string(), PathBuf::from(format!("built/{n} {v}.wav")), long, n == "LEAD");
+        let mut t = Table::default();
+        t.lay("built".as_ref(), &[lane("DRUMS", 1, 8.0), lane("BASS", 1, 8.0), lane("LEAD", 1, 8.0)], vec![0.0, 0.5, 1.0], &["Ann".into()]);
+        assert_eq!((t.tracks.len(), t.pieces.len(), t.bpm(), t.tracks[2].quiet), (3, 3, 120.0, true));
+        t.tracks[0].level = -6.0;
+        t.split(1, 4.0);
+        t.add(&[("TAKE 1".into(), "takes/a.wav".into(), 3.0)], 2.0, true);
+        t.lay("built".as_ref(), &[lane("DRUMS", 2, 16.0), lane("BASS", 2, 16.0), lane("CHORDS", 2, 16.0)], vec![0.0, 0.4], &[]);
+        let names: Vec<&str> = t.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["DRUMS", "BASS", "TAKE 1", "CHORDS"], "the lead is gone, the voice stays");
+        assert_eq!((t.tracks[0].level, t.pieces[0].long), (-6.0, 16.0));
+        assert_eq!((t.pieces[2].from, t.pieces[2].long, t.pieces[2].file.as_path()), (4.0, 4.0, Path::new("built/BASS 2.wav")), "its cut stays");
+        assert!(t.pieces.iter().all(|p| p.track < 4) && t.pieces[3].track == 2);
+    }
+
+    #[test]
+    fn every_track_by_itself_adds_up_to_the_song() {
+        let mut t = Table::default();
+        t.tracks.push(Track { name: "BASS".into(), stem: Some("bass".into()), ..Default::default() });
+        t.add(&[("a".into(), "a".into(), 1.0), ("b".into(), "b".into(), 1.0)], 1.0, true);
+        t.pieces[0].over = Some("bass".into());
+        t.tracks[2].quiet = true;
+        let m = t.mix(|a| Some(if matches!(a, Ask::Track(_)) { flat(0.1, 3.0) } else { flat(0.2, 1.0) }));
+        let mut all = vec![];
+        let down = m.each(|i, c| {
+            all.push((i, c));
+            Ok(())
+        });
+        assert_eq!((down, all.iter().map(|a| a.0).collect::<Vec<_>>()), (Ok(0.0), vec![0, 1]), "what is silenced isn't there");
+        assert!(all.iter().all(|a| a.1.frames.len() == m.end));
+        for i in [0, RATE as usize * 3 / 2, RATE as usize * 5 / 2] {
+            assert!((all[0].1.frames[i][0] + all[1].1.frames[i][0] - m.frame(i)[0]).abs() < 1e-4);
+        }
+        let r = reaper(&[("BASS".into(), "01 BASS.wav".into())], 3.0, 98.0);
+        assert!(
+            r.contains("TEMPO 98.000 4 4")
+                && r.contains("FILE \"01 BASS.wav\"")
+                && r.matches('<').count() == r.lines().filter(|l| l.trim() == ">").count()
+        );
+    }
 
     fn flat(v: f32, seconds: f32) -> Arc<Reel> {
         Arc::new(Reel::new(&Clip { frames: vec![[v; 2]; (seconds * RATE as f32) as usize] }))

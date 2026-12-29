@@ -457,6 +457,10 @@ fn convert(clip: &Clip, path: &Path) -> Result<(), Fault> {
     made
 }
 
+fn last_mic() -> PathBuf {
+    decks_core::data_dir().join("microphone")
+}
+
 impl App {
     pub fn new(folder: PathBuf, post: Post) -> App {
         let (config, fault) = match Config::load() {
@@ -568,7 +572,14 @@ impl App {
         }
     }
 
-    fn deck_says(&mut self, text: impl Into<String>) {
+    fn keep_mic(&self) {
+        // Only a convenience for the next project, so it doesn't matter if this can't be written.
+        if let Some(m) = self.mics.get(self.mic) {
+            let _ = decks_core::write_file(&last_mic(), format!("{} {}\n", m.id, self.channel).as_bytes(), false);
+        }
+    }
+
+    pub fn deck_says(&mut self, text: impl Into<String>) {
         self.say(Origin::Deck, Level::Info, text);
     }
 
@@ -597,7 +608,16 @@ impl App {
         // The song on the pads was saved with a mood of its own.
         self.bench.felt = self.tags.iter().find_map(|t| mood::named(&words::split(t).2)).map_or("", |m| m.name);
         self.mics = sound::mics();
-        self.mic = self.mics.iter().position(|m| m.id == p.prefs.mic).unwrap_or(0);
+        let find = |id: &str| self.mics.iter().position(|m| m.id == id);
+        self.mic = match find(&p.prefs.mic) {
+            Some(i) => i,
+            // A new project begins with the input that was chosen last, in any of them.
+            None => {
+                let last = std::fs::read_to_string(last_mic()).unwrap_or_default();
+                let (id, channel) = last.trim().rsplit_once(' ').unwrap_or_default();
+                find(id).inspect(|_| self.channel = channel.parse().unwrap_or(0)).unwrap_or(0)
+            }
+        };
         self.deck_says(format!("Project {} is on the desk", p.name()));
         for (i, path) in [&p.prefs.deck_a, &p.prefs.deck_b].into_iter().enumerate() {
             if let Some(path) = path {
@@ -715,6 +735,7 @@ impl App {
             self.stop_recording();
             self.fault(Fault::deck("The microphone stopped by itself"));
         }
+        self.singing();
         self.make_speed();
         self.tick_table();
         if self.changed.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -919,11 +940,13 @@ impl App {
                     }
                     None => self.fault(Fault::deck("No microphone or line in found")),
                 }
+                self.keep_mic();
                 self.touch();
             }
             Act::Channel => {
                 let n = self.mics.get(self.mic).map_or(1, |m| m.channels);
                 self.channel = (self.channel + 1) % (n + 1);
+                self.keep_mic();
                 self.touch();
             }
             Act::Tool(i) => self.choose(i),
@@ -1185,13 +1208,21 @@ impl App {
     fn step(&mut self, back: bool) {
         let songs = self.songs();
         let at = songs.iter().position(|s| Some(&s.id) == self.song.as_ref());
-        let to = match at {
+        let playing = self.player.as_ref().is_some_and(|p| p.deck == 2);
+        let here = |i: &usize| self.library.is_here(&songs[*i].id) || songs[*i].unlocked;
+        let near = match at {
             None => 0,
             Some(i) if back => i.saturating_sub(1),
             Some(i) => (i + 1).min(songs.len().saturating_sub(1)),
         };
-        let Some(next) = songs.get(to).map(|s| (s.id.clone(), self.library.is_here(&s.id) || s.unlocked)) else { return };
-        let playing = self.player.as_ref().is_some_and(|p| p.deck == 2);
+        // Whoever is listening means the next one that can be heard.
+        let to = match at.filter(|_| playing) {
+            Some(i) if back => (0..i).rev().find(here),
+            Some(i) => (i + 1..songs.len()).find(here),
+            None => None,
+        }
+        .unwrap_or(near);
+        let Some(next) = songs.get(to).map(|s| (s.id.clone(), here(&to))) else { return };
         (self.song, self.locked, self.armed) = (Some(next.0), None, false);
         self.song_scroll = self.song_scroll.min(to).max((to + 1).saturating_sub(6));
         if playing {
@@ -1479,8 +1510,11 @@ impl App {
         }
     }
 
-    fn stop_recording(&mut self) {
+    pub fn stop_recording(&mut self) {
         let Some(r) = self.recorder.take() else { return };
+        if r.deck == crate::apart::WHOLE {
+            return self.sung(r);
+        }
         let (d, clip) = (r.deck, r.stop());
         if clip.is_empty() {
             return self.fault(Fault::deck("Nothing was recorded. Check the input and its channel"));
