@@ -255,7 +255,13 @@ impl Clip {
         let made = flacenc::encode_with_fixed_block_size(&set, from, set.block_size).map_err(|e| told(format!("{e:?}")))?;
         let mut out = flacenc::bitsink::ByteSink::new();
         made.write(&mut out).map_err(|e| told(format!("{e:?}")))?;
-        Ok(out.into_inner())
+        let mut out = out.into_inner();
+        // All blocks are equally long but the last, which the format says doesn't count. flacenc counts it, and then
+        // strict readers, ours too, look for another kind of file and find the end of it.
+        if out.len() > 12 {
+            out.copy_within(10..12, 8);
+        }
+        Ok(out)
     }
 
     /// WAV, or FLAC when the name ends in that.
@@ -648,7 +654,12 @@ mod tests {
         let was = Clip { frames: (0..50_000).map(|i| [(i as f32 * 0.03).sin() * 0.7, (i as f32 * 0.011).sin() * 0.4]).collect() };
         let p = std::env::temp_dir().join(format!("sue-no-decks-{}.flac", std::process::id()));
         was.save(&p).unwrap();
-        let is = Clip::load(&p).unwrap();
+        // By the desk itself: ffmpeg would read nearly anything, and isn't on every computer.
+        let is = Clip::read_here(&p, None).unwrap();
+        for n in [1, 100, 4096, 8192, 9000] {
+            was.slice(0..n).save(&p).unwrap();
+            assert_eq!(Clip::read_here(&p, None).unwrap().frames.len(), n);
+        }
         std::fs::remove_file(&p).unwrap();
         assert_eq!(was.frames.len(), is.frames.len());
         assert!(was.frames.iter().zip(&is.frames).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6));
