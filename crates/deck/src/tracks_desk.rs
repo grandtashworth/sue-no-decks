@@ -2,11 +2,15 @@
 
 use crate::apart::WHOLE;
 use crate::app::{Act, App};
+use crate::bench::Make;
 use crate::bench_desk::{CYAN, MINT, PEACH, PINK, SKY, VIOLET};
 use crate::desk::{Desk, Look, Tone, Widget, cut, glass, key};
+use crate::mixer::{self, Mx};
 use crate::paint::{Face, Painter, Rect, Rgb, blend, ink};
 use crate::tracks::{Snap, Tk};
-use decks_core::tracks::{FINE, LEVELS, Reel, Track};
+use decks_core::audio::RATE;
+use decks_core::ring::Ring;
+use decks_core::tracks::{FINE, LEVELS, Mark, Reel, Track};
 use decks_score::Kind;
 use std::sync::Arc;
 
@@ -35,7 +39,7 @@ impl PartialEq for Wave {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Block {
     /// In seconds: where, for how long, and where in the sound it begins.
     at: f32,
@@ -44,9 +48,20 @@ struct Block {
     name: String,
     picked: bool,
     wave: Option<Wave>,
+    ring: Option<Ring>,
+    /// It is there again, by itself.
+    ghost: bool,
 }
 
+/// A beat of a clip, and whether the song has one there too.
 #[derive(Clone, Debug, PartialEq)]
+struct Beat {
+    at: f32,
+    bar: bool,
+    good: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     color: Rgb,
     heard: bool,
@@ -54,28 +69,138 @@ pub struct Row {
     /// From when and how much of the song is shown.
     view: (f32, f32),
     blocks: Vec<Block>,
+    marks: Vec<Mark>,
     /// Where bars begin.
     bars: Vec<f32>,
     /// The line, in parts of the row too small to see.
     head: Option<u32>,
     note: String,
+    numbers: Vec<usize>,
+    beats: Vec<Beat>,
+    /// Low is warm and high is cold.
+    club: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Times {
-    view: (f32, f32),
-    line: Option<u32>,
-    round: Option<(f32, f32)>,
-    text: String,
+    pub view: (f32, f32),
+    pub line: Option<u32>,
+    pub round: Option<(f32, f32)>,
+    pub text: String,
 }
 
-const STEPS: f32 = 4000.0;
+impl Row {
+    #[allow(clippy::too_many_arguments)]
+    pub fn of(app: &App, i: usize, track: &Track, view: (f32, f32), long: f32, bars: Vec<f32>, head: Option<u32>) -> Row {
+        let t = &app.tracks;
+        let picked = t.track == Some(i);
+        let mut blocks: Vec<Block> = vec![];
+        let wave = |r: &Arc<Reel>| Some(Wave(r.clone()));
+        if let Some(f) = &track.stem {
+            let r = t.reel(track);
+            blocks.push(Block {
+                at: 0.0,
+                long: r.map_or(long, |r| r.seconds()),
+                from: 0.0,
+                name: String::new(),
+                picked: false,
+                wave: r.and_then(wave),
+                ..Default::default()
+            });
+            // Where something else is played instead.
+            let over = t.table.pieces.iter().filter(|p| p.over.as_ref() == Some(f) && t.table.heard(p.track));
+            blocks.extend(over.map(|p| Block { at: p.at, long: p.long, from: 0.0, name: "-".into(), picked: false, ..Default::default() }));
+        }
+        for (k, p) in t.table.pieces.iter().enumerate().filter(|p| p.1.track == i) {
+            if p.at < view.0 + view.1 && p.end() > view.0 {
+                let wave = t.reels.get(&p.file).and_then(wave);
+                blocks.push(Block {
+                    at: p.at,
+                    long: p.long,
+                    from: p.from,
+                    name: p.name.clone(),
+                    picked: t.piece == Some(k),
+                    wave,
+                    ring: p.ring,
+                    ..Default::default()
+                });
+            }
+        }
+        Row {
+            color: color(track, i),
+            heard: t.table.heard(i),
+            picked,
+            view,
+            blocks,
+            marks: track.marks.clone(),
+            bars,
+            head,
+            note: if track.stem.as_ref().is_some_and(|f| !t.reels.contains_key(f)) {
+                "READING..".into()
+            } else if track.by.is_some() && !t.learned(track) {
+                "OTHERS ARE LEARNING THIS. IT PLAYS ON MEANWHILE..".into()
+            } else {
+                String::new()
+            },
+            ..Row::default()
+        }
+    }
 
-fn clock(s: f32) -> String {
+    /// All tracks together.
+    pub fn whole(all: Option<&Arc<Reel>>, long: f32, view: (f32, f32), bars: &[(f32, usize)], head: Option<u32>) -> Row {
+        let block = |r: &Arc<Reel>| Block { long: r.seconds().min(long.max(0.1)), wave: Some(Wave(r.clone())), ..Default::default() };
+        let blocks = all.map(block).into_iter().collect();
+        let (bars, numbers) = bars.iter().copied().unzip();
+        Row { heard: true, view, blocks, bars, numbers, head, club: true, ..Row::default() }
+    }
+
+    /// With the beats of every clip, when it comes again, and in the colours of what is high and low.
+    pub fn as_on_the_mixer(&mut self, app: &App, i: usize) {
+        let t = &app.tracks;
+        self.club = true;
+        let (from, to) = (self.view.0, self.view.0 + self.view.1);
+        for p in t.table.pieces.iter().filter(|p| p.track == i) {
+            let own = mixer::marks(&t.table, p);
+            // One that is far away would be only a smear.
+            let step = own.len().min((self.view.1 / p.tempo.map_or(1.0, |t| t.gap.max(0.1))) as usize) / 220 + 1;
+            let step = if step > 1 { step.next_multiple_of(4) } else { 1 };
+            let first = own.iter().position(|b| b.1).unwrap_or(0) % step;
+            let marks = own.into_iter().skip(first).step_by(step).filter(|b| (from..to).contains(&b.0));
+            self.beats.extend(marks.map(|(at, bar)| Beat { at, bar, good: mixer::off(&t.table, at) <= mixer::CLOSE }));
+            for at in t.table.again(p, t.stems()).into_iter().filter(|at| *at < to && at + p.long > from) {
+                let wave = t.reels.get(&p.file).map(|r| Wave(r.clone()));
+                self.blocks.push(Block {
+                    at,
+                    long: p.long,
+                    from: p.from,
+                    name: "again".into(),
+                    wave,
+                    ring: p.ring,
+                    ghost: true,
+                    ..Default::default()
+                });
+            }
+        }
+        for (b, p) in self
+            .blocks
+            .iter_mut()
+            .filter(|b| !b.name.is_empty() && b.name != "-" && !b.ghost)
+            .zip(t.table.pieces.iter().filter(|p| p.track == i && p.at < to && p.end() > from))
+        {
+            if let Some(t) = p.tempo {
+                b.name = format!("{:.1}  {}", t.bpm(), b.name);
+            }
+        }
+    }
+}
+
+pub const STEPS: f32 = 4000.0;
+
+pub fn clock(s: f32) -> String {
     format!("{}:{:02}", s as u32 / 60, s as u32 % 60)
 }
 
-fn words(at: Rect, text: impl Into<String>) -> Widget {
+pub fn words(at: Rect, text: impl Into<String>) -> Widget {
     Widget { at, act: Act::Nothing, look: Look::Words { text: text.into(), face: Face::Text, size: 13.0, color: ink::DIM, middle: false } }
 }
 
@@ -86,7 +211,6 @@ impl Desk {
         let (line, _) = app.song_line();
         let runs = app.player.as_ref().is_some_and(|p| p.deck == WHOLE);
         let none = t.table.tracks.is_empty();
-        let mut put = |at: Rect, a, label: &str, lit, dead| out.push(key(at.inset(2.0), Act::Tracks(a), label, lit, Tone::Green, dead));
         let row = r.top(42.0);
         let play = if runs {
             "PAUSE"
@@ -100,37 +224,50 @@ impl Desk {
             Snap::Bar => "SNAP TO: BAR",
             Snap::Free => "SNAP TO: NOTHING",
         };
+        let clip = t.piece.is_none();
+        let own = t.track.and_then(|i| t.table.tracks.get(i)).is_some_and(|t| t.stem.is_some());
+        let away = (Tk::Remove, if clip { "REMOVE TRACK" } else { "REMOVE CLIP" }, clip && (t.track.is_none() || own));
+        // What everybody needs is always there, and the rest when it is asked for.
+        let more = app.config.more;
+        let mut row = row;
+        let label = if more { "FEWER KEYS" } else { "MORE KEYS" };
+        out.push(key(row.right(130.0).inset(2.0), Act::Make(Make::More), label, more, Tone::Green, false));
+        let label = if t.keeping { "SAVING.." } else { "KEEP IT" };
+        out.push(key(row.right(130.0).inset(2.0), Act::Mixer(Mx::Keep), label, t.keeping, Tone::Amber, none));
+        let mut put = |at: Rect, a, label: &str, lit, dead| out.push(key(at.inset(2.0), Act::Tracks(a), label, lit, Tone::Green, dead));
         let keys = [
             (Tk::Play, play, runs, none),
             (Tk::Start, "TO THE START", false, none),
             (Tk::Back, "< 5 SECONDS", false, none),
             (Tk::On, "5 SECONDS >", false, none),
             (Tk::Loop, "ROUND + ROUND", t.round.is_some(), none),
-            (Tk::Zoom(false), "ZOOM OUT", false, t.view.is_none()),
-            (Tk::Zoom(true), "ZOOM IN", false, none),
-            (Tk::Snap, snap, false, false),
-            (Tk::Save, "SAVE SONG AS..", false, none),
+            (Tk::Undo, "UNDO", false, !t.can_undo()),
+            (Tk::Copy, "COPY CLIP", false, clip),
+            (away.0, away.1, false, away.2),
         ];
         for (i, (a, label, lit, dead)) in keys.into_iter().enumerate() {
-            put(row.cell(i, 9, 1), a, label, lit, dead);
+            put(row.cell(i, 8, 1), a, label, lit, dead);
         }
-        let row = r.top(38.0);
-        let clip = t.piece.is_none();
-        let own = t.track.and_then(|i| t.table.tracks.get(i)).is_some_and(|t| t.stem.is_some());
-        let keys = [
-            (Tk::Undo, "UNDO", !t.can_undo()),
-            (Tk::Copy, "COPY CLIP", clip),
-            (Tk::Split, "CUT CLIP AT THE LINE", none),
-            (Tk::Fit, "FIT CLIP TO THE BEAT", clip),
-            (Tk::Remove, if clip { "REMOVE TRACK" } else { "REMOVE CLIP" }, clip && (t.track.is_none() || own)),
-            (
-                Tk::Blank,
-                if t.table.song.is_some() { "START WITHOUT A SONG" } else { "BACK TO THE SONG" },
-                t.table.song.is_none() && app.apart.open.is_none(),
-            ),
-        ];
-        for (i, (a, label, dead)) in keys.into_iter().enumerate() {
-            put(row.cell(i, 6, 1), a, label, false, dead);
+        if more {
+            let row = r.top(38.0);
+            let rings = t.piece.and_then(|i| t.table.pieces.get(i)).is_some_and(|p| p.ring.is_some());
+            let keys = [
+                (Tk::Zoom(false), "ZOOM OUT", t.view.is_none()),
+                (Tk::Zoom(true), "ZOOM IN", none),
+                (Tk::Snap, snap, false),
+                (Tk::Split, "CUT CLIP AT LINE", none),
+                (Tk::Fit, "FIT CLIP TO BEAT", clip),
+                (Tk::Ring, if rings { "STOP LOOPING" } else { "LOOP, NO SEAM" }, clip),
+                (
+                    Tk::Blank,
+                    if t.table.song.is_some() { "WITHOUT A SONG" } else { "BACK TO THE SONG" },
+                    t.table.song.is_none() && app.apart.open.is_none(),
+                ),
+                (Tk::Save, "SAVE SONG AS..", none),
+            ];
+            for (i, (a, label, dead)) in keys.into_iter().enumerate() {
+                put(row.cell(i, 8, 1), a, label, a == Tk::Ring && rings, dead);
+            }
         }
         let mut row = r.top(38.0);
         let w = row.w;
@@ -152,7 +289,7 @@ impl Desk {
         out.push(Widget { at: row.left(w * 0.16).inset(2.0), act: Act::Nothing, look: Look::Readout { name: "MICROPHONE", value: level, tone } });
         out.push(key(row.inset(2.0), Act::Tracks(Tk::Each), if t.writing { "WRITING.." } else { "SAVE EACH TRACK" }, t.writing, Tone::Green, none));
         // Who plays the picked track.
-        let how = r.bottom(42.0);
+        let how = if more { r.bottom(42.0) } else { Rect::default() };
         let mut row = r.bottom(42.0);
         let i = t.track.filter(|i| app.can_swap(*i));
         let by = i.and_then(|i| t.table.tracks[i].by.clone());
@@ -187,7 +324,7 @@ impl Desk {
             (Tk::Press, "PRESSURE", or(&by.press, "AS IN THE SONG")),
             (Tk::Hand, "STRUCK WITH", or(&by.hand, "WHAT SUITS")),
         ];
-        for (n, (act, name, value)) in sets.into_iter().enumerate() {
+        for (n, (act, name, value)) in sets.into_iter().enumerate().filter(|_| more) {
             let mut at = how.cell(n, 5, 1);
             out.push(key(at.left(34.0).inset(2.0), Act::Tracks(act(false)), "<", false, Tone::Green, i.is_none()));
             out.push(key(at.right(34.0).inset(2.0), Act::Tracks(act(true)), ">", false, Tone::Green, i.is_none()));
@@ -244,49 +381,12 @@ impl Desk {
                 act: Act::Tracks(Tk::Level(i)),
                 look: Look::Level(((track.level - LEVELS.0) / (LEVELS.1 - LEVELS.0) * 200.0) as u32, db),
             });
-            let mut blocks: Vec<Block> = vec![];
-            let wave = |r: &Arc<Reel>| Some(Wave(r.clone()));
-            if let Some(f) = &track.stem {
-                let r = t.reel(track);
-                blocks.push(Block {
-                    at: 0.0,
-                    long: r.map_or(long, |r| r.seconds()),
-                    from: 0.0,
-                    name: String::new(),
-                    picked: false,
-                    wave: r.and_then(wave),
-                });
-                // Where something else is played instead.
-                let over = t.table.pieces.iter().filter(|p| p.over.as_ref() == Some(f) && t.table.heard(p.track));
-                blocks.extend(over.map(|p| Block { at: p.at, long: p.long, from: 0.0, name: "-".into(), picked: false, wave: None }));
-            }
-            for (k, p) in t.table.pieces.iter().enumerate().filter(|p| p.1.track == i) {
-                if p.at < view.0 + view.1 && p.end() > view.0 {
-                    let wave = t.reels.get(&p.file).and_then(wave);
-                    blocks.push(Block { at: p.at, long: p.long, from: p.from, name: p.name.clone(), picked: t.piece == Some(k), wave });
-                }
-            }
-            let row = Row {
-                color: color(track, i),
-                heard: t.table.heard(i),
-                picked,
-                view,
-                blocks,
-                bars: bars.clone(),
-                head: part(line),
-                note: if track.stem.as_ref().is_some_and(|f| !t.reels.contains_key(f)) {
-                    "READING..".into()
-                } else if track.by.is_some() && !t.learned(track) {
-                    "OTHERS ARE LEARNING THIS. IT PLAYS ON MEANWHILE..".into()
-                } else {
-                    String::new()
-                },
-            };
+            let row = Row::of(app, i, track, view, long, bars.clone(), part(line));
             out.push(Widget { at, act: Act::Tracks(Tk::Row(i)), look: Look::Track(Box::new(row)) });
         }
     }
 
-    fn tracks_list(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
+    pub fn tracks_list(&self, app: &App, mut r: Rect, out: &mut Vec<Widget>) {
         let t = &app.tracks;
         let mut put = |at: Rect, a, label: &str, lit, dead| out.push(key(at.inset(2.0), Act::Tracks(a), label, lit, Tone::Green, dead));
         let row = r.top(38.0);
@@ -371,7 +471,11 @@ impl Desk {
     pub fn draw_track(&self, act: Act, p: &mut Painter, r: Rect, w: &Row) {
         // While it plays only the line moves. The rest is kept.
         let still = Row { head: None, ..w.clone() };
-        let n = if let Act::Tracks(Tk::Row(i)) = act { i } else { 0 };
+        let n = match act {
+            Act::Tracks(Tk::Row(i)) => i,
+            Act::Mixer(Mx::Whole) => usize::MAX,
+            _ => 0,
+        };
         let mut kept = self.tracks_kept.borrow_mut();
         match kept.get(&n) {
             Some((row, pix)) if *row == still && (pix.width(), pix.height()) == (p.pix.width(), p.pix.height()) => {
@@ -389,6 +493,14 @@ impl Desk {
             p.fill(Rect::new(r.x + r.w * h as f32 / STEPS - 1.0, r.y + 1.0, 2.0, r.h - 2.0).within(r), 0.0, ink::TEXT, 1.0);
         }
     }
+}
+
+/// Low is warm and high is cold, as on the decks in a club.
+pub fn club(h: f32) -> Rgb {
+    const RAMP: [Rgb; 4] = [(226, 104, 56), (236, 178, 84), (120, 214, 150), (120, 190, 236)];
+    let at = (h.clamp(0.0, 1.0) * 3.0).min(2.999);
+    let i = at as usize;
+    blend(RAMP[i], RAMP[i + 1], at.fract())
 }
 
 fn draw_blocks(p: &mut Painter, r: Rect, w: &Row) {
@@ -417,20 +529,66 @@ fn draw_blocks(p: &mut Painter, r: Rect, w: &Row) {
             let all = reel.shape.len();
             for i in 0..(at.w / step) as usize {
                 let t = (a + i as f32 * step - x(b.at)) / r.w * long + b.from;
+                // Where the sound is by then, if it goes round.
+                let t = b.ring.map_or(t, |r| r.place((t.max(0.0) * RATE as f32) as usize) as f32 / RATE as f32);
                 let near = ((t * FINE as f32) as usize) % all;
                 let far = (near + ((step / r.w * long * FINE as f32) as usize).max(1)).min(all);
                 let v = reel.shape[near..far].iter().copied().fold(0f32, f32::max).min(1.0);
                 let h = (v * at.h * if song { 0.46 } else { 0.34 }).max(0.6);
-                p.fill(Rect::new(a + i as f32 * step, mid - h, 1.7, h * 2.0), 0.0, c, if w.heard { 0.85 } else { 0.4 });
+                let c = match reel.tone.get((near + far) / 2) {
+                    Some(t) if w.club && w.heard => club(f32::from(*t) / 255.0),
+                    _ => c,
+                };
+                let strong = if b.ghost { 0.5 } else { 1.0 };
+                p.fill(Rect::new(a + i as f32 * step, mid - h, 1.7, h * 2.0), 0.0, c, strong * if w.heard { 0.85 } else { 0.4 });
             }
         }
         if song {
             continue;
         }
+        if b.ghost {
+            p.outline(at, 3.0, 1.0, c, 0.45);
+            continue;
+        }
+        // Where it begins again.
+        if let Some(r) = b.ring.filter(|r| r.to > r.from) {
+            let (first, turn) = (r.to as f32 / RATE as f32 - b.from, r.long() as f32 / RATE as f32);
+            for t in (0..400).map(|n| first + n as f32 * turn).skip_while(|t| *t <= 0.0).take_while(|t| *t < b.long) {
+                p.fill(Rect::new(x(b.at + t) - 1.0, at.y + 2.0, 2.0, at.h - 4.0).within(at), 0.0, ink::TEXT, 0.75);
+            }
+        }
         p.outline(at, 3.0, if b.picked { 2.4 } else { 1.0 }, if b.picked { ink::TEXT } else { c }, 1.0);
         let room = ((at.w - 10.0) / p.fonts.width(Face::Bold, 12.0, 0.0, "0")).max(0.0) as usize;
         if room > 2 {
             p.text(at.x + 6.0, at.y + 12.5, Face::Bold, 12.0, 0.0, ink::TEXT, &cut(&b.name, room));
+        }
+    }
+    for (b, n) in w.bars.iter().zip(&w.numbers) {
+        if x(*b) < r.x + r.w - 26.0 {
+            p.text(x(*b) + 3.0, r.y + 12.0, Face::Bold, 11.0, 0.0, ink::DIM, &n.to_string());
+        }
+    }
+    // Its own beats along the bottom.
+    for b in &w.beats {
+        let h = if b.bar { 9.0 } else { 5.0 };
+        let c = if b.good { ink::BRIGHT } else { ink::RED };
+        p.fill(Rect::new(x(b.at) - 0.8, r.y + r.h - 3.0 - h, if b.bar { 2.2 } else { 1.4 }, h).within(r), 0.0, c, 0.95);
+    }
+    // What is played when: the higher the note, the higher its line.
+    let (low, high) = w.marks.iter().fold((u8::MAX, 0), |m, k| (m.0.min(k.note), m.1.max(k.note)));
+    for m in &w.marks {
+        let (a, z) = (x(m.at).max(r.x + 2.0), x(m.at + m.long).min(r.x + r.w - 2.0));
+        if z <= a {
+            continue;
+        }
+        let up = if high > low { f32::from(m.note - low) / f32::from(high - low) } else { 0.5 };
+        let y = r.y + r.h - 8.0 - up * (r.h - 26.0).max(0.0);
+        let at = Rect::new(a, y - 1.5, (z - a - 1.0).max(2.0), 3.5);
+        p.fill(at, 1.5, blend(c, ink::TEXT, 0.45), if w.heard { 0.8 } else { 0.35 });
+        p.fill(Rect::new(a, y - 3.0, 2.0, 6.5), 0.5, ink::TEXT, if w.heard { 1.0 } else { 0.4 });
+        // Only when one looks closely is there room for the name.
+        if z - a > 60.0 && r.h > 70.0 && long < 60.0 {
+            p.text(a + 5.0, y - 4.0, Face::Text, 11.0, 0.0, ink::TEXT, &m.name);
         }
     }
     if !w.note.is_empty() {

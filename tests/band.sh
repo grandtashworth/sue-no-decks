@@ -11,14 +11,14 @@ trap 'kill $ear $pid $screen 2>/dev/null || true; wait 2>/dev/null; pactl unload
 fail() { echo "FAIL: $*"; exit 1; }
 until_ok() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep .1; done; return 1; }
 export DISPLAY=${SCREEN:-:98} PULSE_SINK=$sink XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_DATA_HOME=$work/data
-unset WAYLAND_DISPLAY WAYLAND_SOCKET
+unset WAYLAND_DISPLAY WAYLAND_SOCKET SUE_NO_DECKS_DESK   # never the desk this may have been started from
 "${XVFB:-Xvfb}" ${SCREEN:-:98} -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 & screen=$!
 page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; }
 # A page is two keys away: its stage of the work, then the page.
 go() { case $1 in
-  songs) page 292 92; page 123 125;; guide) page 292 92; page 353 125;; make) page 292 92; page 583 125;; build) page 292 92; page 813 125;;
-  apart) page 585 92; page 123 125;; tracks) page 585 92; page 353 125;; notes) page 585 92; page 583 125;; players) page 877 92; page 123 125;; pedals) page 877 92; page 353 125;;
-  cut) page 1170 92; page 143 125;; change) page 1170 92; page 412 125;; voice) page 1170 92; page 681 125;; whole) page 1523 92;; esac; }
+  songs) page 363 92; page 123 125;; guide) page 363 92; page 353 125;; make) page 363 92; page 583 125;; build) page 363 92; page 813 125;;
+  apart) page 570 92; page 123 125;; tracks) page 570 92; page 353 125;; notes) page 570 92; page 583 125;; players) page 777 92; page 583 125;; pedals) page 777 92; page 813 125;;
+  cut) page 984 92; page 413 125;; change) page 984 92; page 952 125;; voice) page 777 92; page 353 125;; whole) page 1529 92;; esac; }
 say() {
   printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":${2:-{\}}}}" |
     CLAUDE_PROJECT_DIR="$work/My Song" "$deck" mcp | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["content"][0]["text"])'
@@ -35,7 +35,8 @@ until_ok has deck_status '{}' 'tone.wav' || fail "the tone didn't load"
 parec --raw --format=float32le --rate=48000 --channels=1 --latency-msec=20 --device=$sink.monitor > "$work/heard.raw" & ear=$!
 now() { stat -c %s "$work/heard.raw"; } # how far the recording is, at this moment
 sleep .3
-say deck_build '{"action":"surprise"}' >/dev/null
+say deck_build '{"action":"surprise"}' >/dev/null; sleep .5
+until_ok has deck_build '{}' '"getting_ready": false' || fail "the song never got its sounds"
 go pedals; sleep 1; page 425 233; page 260 301; sleep 1   # BASS, then EVERYBODY
 page 1254 663; sleep 1.5; page 865 233; sleep 1              # VERMIN for the bass, then LEAD
 page 215 760; sleep 1.5; page 200 233; sleep 1               # DELAY REPAY for the lead, then DRUMS

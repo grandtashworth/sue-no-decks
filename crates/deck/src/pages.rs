@@ -18,14 +18,24 @@ pub enum Page {
     Notes,
     Players,
     Pedals,
+    Plugins,
+    Songbook,
+    Booth,
+    Mixer,
     Cut,
     Change,
     Voice,
     Whole,
     Claude,
+    Notepad,
+    Sounds,
+    Band,
+    Like,
+    Records,
+    Levels,
 }
 
-pub const PAGES: [(Page, &str); 15] = [
+pub const PAGES: [(Page, &str); 25] = [
     (Page::Start, "START"),
     (Page::Songs, "MY SONGS"),
     (Page::Guide, "STEP BY STEP"),
@@ -34,32 +44,53 @@ pub const PAGES: [(Page, &str); 15] = [
     (Page::Apart, "TAKE APART"),
     (Page::Tracks, "ALL TRACKS"),
     (Page::Notes, "GET THE NOTES"),
+    (Page::Songbook, "SONGBOOK"),
     (Page::Players, "PLAYERS"),
     (Page::Pedals, "PEDALS"),
+    (Page::Booth, "RAP BOOTH"),
+    (Page::Mixer, "MIXER"),
+    (Page::Plugins, "PLUGINS"),
     (Page::Cut, "CUT + REMIX"),
     (Page::Change, "CHANGE A SONG"),
     (Page::Voice, "MY VOICE"),
     (Page::Whole, "WHOLE DESK"),
     (Page::Claude, "CLAUDE"),
+    (Page::Notepad, "NOTEPAD"),
+    (Page::Sounds, "SOUNDS"),
+    (Page::Band, "THE BAND"),
+    (Page::Like, "BAND SOUND"),
+    (Page::Records, "MY RECORDS"),
+    (Page::Levels, "LEVELS"),
 ];
 
 /// The work from beginning to end: what each stage is called, its pages, and what it is for.
-pub const STAGES: [(&str, &[Page], &str); 7] = [
+pub const STAGES: [(&str, &[Page], &str); 10] = [
     ("START", &[Page::Start], "The first page, with every job on it in the order of the work."),
     (
         "1  GET A SONG",
-        &[Page::Songs, Page::Guide, Page::Make, Page::Build],
+        &[Page::Songs, Page::Guide, Page::Make, Page::Build, Page::Records],
         "Where it begins: a song you have, one that Suno makes, or one you build yourself.",
     ),
-    ("2  GET ITS NOTES", &[Page::Apart, Page::Tracks, Page::Notes], "Takes the song apart: who plays what, note by note."),
+    ("2  GET ITS NOTES", &[Page::Apart, Page::Tracks, Page::Notes, Page::Songbook], "Takes the song apart: who plays what, note by note."),
     (
-        "3  THE PLAYERS",
-        &[Page::Players, Page::Pedals],
-        "You judge the instruments of this desk, one at a time. A song gets them when you swap its instruments in 2.",
+        "3  PLAYERS + VOICE",
+        &[Page::Booth, Page::Voice, Page::Players, Page::Pedals],
+        "Who is heard: you, with as many voices as you like, and the instruments of this desk.",
     ),
-    ("4  FINISH IT", &[Page::Cut, Page::Change, Page::Voice], "Cut, mix, sing, and let Suno change it if you want."),
+    (
+        "4  FINISH IT",
+        &[Page::Mixer, Page::Cut, Page::Plugins, Page::Change, Page::Like, Page::Levels],
+        "Cut, mix, let Suno change it if you want, and give it the sound of a band you love.",
+    ),
     ("WHOLE DESK", &[Page::Whole], "The decks and all of Suno's own tools at once."),
     ("CLAUDE", &[Page::Claude], "Claude Code, here in the desk. F2 goes there and back."),
+    ("NOTEPAD", &[Page::Notepad], "For ideas and lines, the moment they come. F3 goes there from any page, and back."),
+    ("SOUNDS", &[Page::Sounds], "Every sound you have, in drawers from A to Z. F4 goes there from any page, and back."),
+    (
+        "THE BAND",
+        &[Page::Band],
+        "Pick any instruments, as many as you like, press PLAY, and they play together. F6 goes there from any page, and back.",
+    ),
 ];
 
 pub fn stage(p: Page) -> usize {
@@ -67,17 +98,29 @@ pub fn stage(p: Page) -> usize {
 }
 
 /// The start page: what each job is, in plain words, and what it costs.
-pub const CARDS: [(Page, &str, &str); 12] = [
+pub const CARDS: [(Page, &str, &str); 20] = [
+    (
+        Page::Band,
+        "Pick any instruments, as many as you like. Press PLAY, and people play together at once. For when you feel something and want to hear it.",
+        "FREE",
+    ),
     (Page::Songs, "Everything in your Suno account, to look through and listen to.", "FREE"),
-    (Page::Guide, "New here? One easy question at a time, and at the end you have a song.", "ABOUT 10 CREDITS"),
-    (Page::Make, "Say what it should sound like and Suno makes it.", "ABOUT 10 CREDITS"),
+    (Page::Guide, "New here? One easy question at a time, and at the end you have a song.", "FREE OR CREDITS"),
+    (Page::Make, "Say what it should sound like. This computer, Claude or Suno makes it.", "FREE OR CREDITS"),
     (Page::Build, "Play sounds on pads and put the pieces together on the beat.", "FREE"),
+    (Page::Songbook, "Thousands of songs as chords or guitar tab: any key, played by the desk's own band.", "FREE"),
     (Page::Apart, "Take riffs and beats out of a song, change them, or swap every instrument.", "FREE"),
     (Page::Tracks, "Your song on tracks: sing over it, set the levels, and add clips of your own.", "FREE"),
     (Page::Notes, "Guitar tab, sheet music and MIDI, every instrument on its own.", "FREE"),
+    (Page::Booth, "Rap over a beat. Your voice becomes a crew, a choir or a demon, with anything you think of behind it.", "FREE"),
     (Page::Players, "One instrument at a time: hear it beside a real one, and say when it is right.", "FREE"),
     (Page::Pedals, "Pedals and amplifiers for each player, and who stands near or far.", "FREE"),
+    (Page::Like, "Make any song sound like a certain band. Learned from your records.", "FREE"),
+    (Page::Records, "Everything on your Brennan: hear it here or there, and learn how a band sounds.", "FREE"),
+    (Page::Levels, "How loud each side is, and each player of the song in the player, while it plays.", "FREE"),
+    (Page::Mixer, "Loops, beats and voices, all on one beat, each with its own way to come in and leave.", "FREE"),
     (Page::Cut, "Cut out the bits you like and put them together. Your files stay as they are.", "FREE"),
+    (Page::Plugins, "Send a sound through halls and echoes, or have old instruments play your MIDI files.", "FREE"),
     (Page::Change, "Say what should be different: slower, another singer, longer.", "ABOUT 10 CREDITS"),
     (Page::Voice, "Record yourself, clean it up, and teach Suno your voice.", "FREE TO RECORD"),
 ];
@@ -88,9 +131,12 @@ pub enum Sing {
     Suno,
     Mine,
     Nobody,
+    /// From the ideas on the stack.
+    Claude,
 }
 
-pub const SING: [(Sing, &str); 3] = [(Sing::Suno, "SUNO WRITES THEM"), (Sing::Mine, "I WRITE THEM"), (Sing::Nobody, "NO SINGING")];
+pub const SING: [(Sing, &str); 4] =
+    [(Sing::Suno, "SUNO WRITES THEM"), (Sing::Mine, "I WRITE THEM"), (Sing::Nobody, "NO SINGING"), (Sing::Claude, "CLAUDE WRITES THEM")];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
@@ -115,8 +161,14 @@ impl App {
     pub fn turn(&mut self, page: Page) {
         // What was armed belongs to the page it was armed on.
         self.talk_turned(self.page, page);
+        let from = self.page;
         (self.page, self.armed, self.focus, self.hover) = (page, false, None, None);
         self.steps[stage(page)] = page;
+        self.notes_turned(from, page);
+        self.rolo_turned(from, page);
+        self.band_turned(from, page);
+        self.listing = None;
+        self.strip_song = self.player.as_ref().is_some_and(|p| p.deck == 2);
         self.active = match page {
             Page::Songs | Page::Change => 2,
             Page::Build => 3,
@@ -130,7 +182,7 @@ impl App {
         if page == Page::Apart {
             self.open_shelves();
         }
-        if page == Page::Tracks {
+        if crate::mixer::has_tracks(page) {
             self.open_table();
         }
         if page == Page::Players {
@@ -138,12 +190,34 @@ impl App {
         } else {
             self.player.take_if(|p| p.deck == crate::casting::HEARD);
         }
+        if page == Page::Booth {
+            self.open_booth();
+        } else {
+            self.leave_booth();
+        }
+        if page == Page::Songbook {
+            self.open_charts();
+        } else {
+            self.hush_chart();
+        }
+        if page == Page::Like {
+            self.open_likes();
+        } else {
+            self.player.take_if(|p| p.deck == crate::like::LIKE);
+        }
+        if page == Page::Plugins {
+            self.open_plugs();
+        } else {
+            self.hush_plug();
+        }
         if page == Page::Pedals {
             self.open_boards();
             self.tune();
             self.pick_up();
             self.wire();
         }
+        self.maker_turned(page);
+        self.records_turned(page);
         if page != Page::Pedals {
             crate::stomp::silence(self);
         }
@@ -152,6 +226,7 @@ impl App {
     /// `None` on pages that send nothing to Suno by themselves.
     pub fn recipe(&self) -> Option<Recipe> {
         let (step, tool, args) = match self.page {
+            Page::Make | Page::Guide if !self.by_suno() => return None,
             Page::Make | Page::Guide => {
                 if self.style_text().is_empty() {
                     return Some(Err((1, "Say what the song should sound like: type it, or press some words.".into())));
@@ -161,10 +236,13 @@ impl App {
                         b if b == self.style_text() => json!({ "description": "@style" }),
                         b => json!({ "description": b }),
                     },
-                    Sing::Mine if !words::has_words(&self.script.text) => {
-                        return Some(Err((2, "Write the words, or press SUNO WRITES THEM or NO SINGING.".into())));
+                    Sing::Claude if !words::has_words(&self.script.text) => {
+                        return Some(Err((2, "Put your ideas on the stack, one at a time. Then press WRITE THE WORDS.".into())));
                     }
-                    Sing::Mine => json!({ "style": "@style", "lyrics": "@script" }),
+                    Sing::Mine if !words::has_words(&self.script.text) => {
+                        return Some(Err((2, "Write the words, or let SUNO or CLAUDE write them.".into())));
+                    }
+                    Sing::Mine | Sing::Claude => json!({ "style": "@style", "lyrics": "@script" }),
                     Sing::Nobody => json!({ "style": "@style", "instrumental": true }),
                 };
                 // Its own box, where Suno has one. When Suno writes the words, the description says it.
@@ -186,6 +264,9 @@ impl App {
                 let Some(song) = self.picked() else {
                     return Some(Err((1, "Pick the song you want to change, in the list.".into())));
                 };
+                if song.file.is_some() {
+                    return Some(Err((1, "That one was made here, and Suno doesn't know it. Pick one of your Suno songs.".into())));
+                }
                 match self.change {
                     Change::Tell if self.wish.text.trim().is_empty() => {
                         return Some(Err((2, format!("Type what should be different about \"{}\".", song.title))));
@@ -196,7 +277,7 @@ impl App {
                     }
                     Change::Longer => (3, "audio-extensions-create", json!({ "id": "@song", "continue_at": song.duration.floor() as i64 })),
                     Change::Join => (3, "audio-full-song", json!({ "id": "@song" })),
-                    Change::Mix => match self.other.as_ref().filter(|o| **o != song.id) {
+                    Change::Mix => match self.other.as_ref().filter(|o| **o != song.id && !self.library.is_mine(o)) {
                         Some(o) => (3, "audio-mashups-create", json!({ "id": "@song", "additional_audio_id": o })),
                         None => return Some(Err((1, format!("\"{}\" is one. Now pick the song to mix it with.", song.title)))),
                     },
@@ -267,14 +348,23 @@ impl App {
         let empty = |d: usize| self.decks[d].clip.is_empty();
         let say = |n, t: &str| (n, t.to_string());
         if self.recorder.is_some() {
+            if self.page == Page::Booth {
+                return self.booth_next();
+            }
             return say(1, "Recording. Press STOP REC when you have finished.");
         }
         if self.firing {
             return say(3, "Suno is working on it.");
         }
         match self.page {
-            Page::Start => say(0, "The work goes from left to right. Begin wherever you are, and press one."),
+            Page::Start => say(
+                0,
+                "Something in your head? THE BAND plays it this minute. The rest goes from left to right. New here? SHOW ME, on the right, takes you round.",
+            ),
             Page::Claude => (0, self.talk_next()),
+            Page::Notepad => say(0, "Write it down before it is gone. + NEW is another tab. F3 takes you back to where you were."),
+            Page::Sounds if self.rolo.card().is_none() => say(0, "Open a drawer, or search all of them. A sound plays as soon as you press it."),
+            Page::Sounds => say(1, "Press a sound to hear it, or go through them with the arrow keys. The star keeps the ones you love."),
             Page::Whole => say(0, "Everything at once. The keys above show one job at a time."),
             Page::Build => {
                 let b = &self.bench;
@@ -283,20 +373,29 @@ impl App {
                 } else if b.ghost.is_some() {
                     say(2, "Let go where you want it.")
                 } else if self.running() {
-                    say(2, "It's playing. Move blocks, press pads, and change the part's TIME, SPEED or LOUDNESS while you listen.")
+                    say(2, "It's playing. Move blocks and press pads while you listen. SURPRISE ME is another one, KEEP IT is for when you like it.")
                 } else if b.song.blocks.is_empty() && b.held.is_none() {
-                    say(1, "Press a pad to hear it. CHOP A SONG turns one of yours into pads. Or press SURPRISE ME.")
+                    say(1, "Press SURPRISE ME and you hear a whole song. Or press a pad, and drag the ones you like down.")
                 } else if b.song.blocks.is_empty() {
                     say(2, "Like it? Drag that pad down onto a line. Or press SURPRISE ME to get a whole song.")
                 } else {
-                    say(2, "PLAY SONG to hear it. Drag blocks to move them, and drag their right edge to make them longer.")
+                    say(2, "PLAY to hear it. Drag blocks to move them, and drag their right edge to make them longer.")
                 }
             }
             Page::Guide => self.guide_next(),
             Page::Apart => self.apart_next(),
             Page::Tracks => self.tracks_next(),
+            Page::Mixer => self.mixer_next(),
             Page::Players => self.cast_next(),
             Page::Pedals => self.stomp_next(),
+            Page::Songbook => self.chart_next(),
+            Page::Band => self.band_next(),
+            Page::Like => self.like_next(),
+            Page::Records => self.records_next(),
+            Page::Levels => self.levels_next(),
+            Page::Booth => self.booth_next(),
+            Page::Plugins => self.plug_next(),
+            Page::Make if !self.by_suno() => self.write_next(),
             Page::Make | Page::Change | Page::Voice => {
                 if self.page == Page::Voice && empty(0) {
                     return say(1, "Press REC MIC and sing or talk for half a minute. Or go straight to 3: Suno's page can record you too.");
@@ -314,6 +413,7 @@ impl App {
                 }
             }
             Page::Songs => match self.picked() {
+                _ if self.listing.is_some() => say(1, "Press a song, and it plays. LIST takes you back to where you were."),
                 None => say(1, "Pick a song in the list."),
                 Some(s) => (2, format!("\"{}\": what do you want to do with it?", s.title)),
             },
@@ -368,6 +468,7 @@ mod tests {
         let song = |id: &str| Song { id: id.into(), title: id.to_uppercase(), duration: 61.7, ..Default::default() };
         a.library.merge(vec![song("one"), song("two")]);
         a.wire = Wire::On;
+        a.config.maker = crate::maker::SUNO;
         let props = json!({ "properties": { "idempotency_key": { "type": "string" } } });
         a.tools = board::TOOLS
             .iter()

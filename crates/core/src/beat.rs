@@ -34,6 +34,96 @@ pub fn jumps(sound: &[f32], rate: u32, size: usize, hop: usize, bands: &[(f32, f
     out
 }
 
+/// How fast a sound goes by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Tempo {
+    /// Seconds from one beat to the next.
+    pub gap: f32,
+    /// Where its first bar begins, in seconds.
+    pub first: f32,
+}
+
+impl Tempo {
+    pub fn bpm(self) -> f32 {
+        60.0 / self.gap
+    }
+
+    /// Twice as fast, and from there back to half of it.
+    pub fn other(self) -> Tempo {
+        let gap = if self.gap < 0.43 { self.gap * 2.0 } else { self.gap * 0.5 };
+        Tempo { gap, first: self.first.rem_euclid(gap * 4.0) }
+    }
+}
+
+/// The steady beat in a sound at `RATE`, or none if there isn't one.
+pub fn tempo(sound: &[f32]) -> Option<Tempo> {
+    let all = if sound.len() < RATE as usize * 2 { vec![] } else { beats(sound) };
+    let mut gaps: Vec<f32> = all.windows(2).map(|w| w[1] - w[0]).collect();
+    if gaps.len() < 4 {
+        return None;
+    }
+    gaps.sort_by(f32::total_cmp);
+    let mid = gaps[gaps.len() / 2];
+    let steady = gaps.iter().filter(|g| (*g / mid - 1.0).abs() < 0.08).count() as f32 / gaps.len() as f32;
+    if steady < 0.75 || mid < 0.1 {
+        return None;
+    }
+    // Which beat each of them is, and then the line that fits all: right to a few thousandths of a
+    // second at the end of a whole song, where the usual gap alone would be far off.
+    let mut n = 0f32;
+    let mut at = vec![(0f32, all[0])];
+    for w in all.windows(2) {
+        n += ((w[1] - w[0]) / mid).round().max(1.0);
+        at.push((n, w[1]));
+    }
+    let many = at.len() as f32;
+    let (mx, my) = at.iter().fold((0f32, 0f32), |s, a| (s.0 + a.0 / many, s.1 + a.1 / many));
+    let (up, across) = at.iter().fold((0f32, 0f32), |s, a| (s.0 + (a.0 - mx) * (a.1 - my), s.1 + (a.0 - mx).powi(2)));
+    let gap = up / across.max(1e-6);
+    Some(closer(sound, Tempo { gap, first: (my - mx * gap).rem_euclid(gap * 4.0) }))
+}
+
+/// The same, to about a thousandth of a second: by the very moment something is struck near each beat.
+fn closer(sound: &[f32], t: Tempo) -> Tempo {
+    let ms = RATE as usize / 1000;
+    let mut sum = vec![0f32];
+    for c in sound.chunks(ms) {
+        sum.push(sum[sum.len() - 1] + c.iter().map(|v| v * v).sum::<f32>());
+    }
+    let wide = 8;
+    let each = ms as f32 / RATE as f32;
+    let reach = (0.045f32.min(t.gap * 0.2) / each) as usize;
+    let mut hits: Vec<(f32, f32, f32)> = vec![];
+    for k in 0.. {
+        let near = ((t.first + k as f32 * t.gap) / each) as usize;
+        if near + reach + wide >= sum.len() {
+            break;
+        }
+        let up = |i: usize| (sum[i + wide] - sum[i]) - 2.0 * (sum[i] - sum[i - wide]);
+        let best = (near.saturating_sub(reach).max(wide)..near + reach).map(|i| (i, up(i))).max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, v)) = best {
+            hits.push((k as f32, i as f32 * each - t.first - k as f32 * t.gap, v));
+        }
+    }
+    // Only where something is struck, and most of them have to agree.
+    let top = hits.iter().map(|h| h.2).fold(0f32, f32::max);
+    hits.retain(|h| h.2 > top * 0.05);
+    let mut late: Vec<f32> = hits.iter().map(|h| h.1).collect();
+    late.sort_by(f32::total_cmp);
+    let Some(mid) = late.get(late.len() / 2).copied() else { return t };
+    let all = hits.len();
+    hits.retain(|h| (h.1 - mid).abs() < 0.008);
+    if hits.len() < 8 || hits.len() * 2 < all {
+        return t;
+    }
+    let many = hits.len() as f32;
+    let (mx, my) = hits.iter().fold((0f32, 0f32), |s, h| (s.0 + h.0 / many, s.1 + h.1 / many));
+    let (up, across) = hits.iter().fold((0f32, 0f32), |s, h| (s.0 + (h.0 - mx) * (h.1 - my), s.1 + (h.0 - mx).powi(2)));
+    let more = up / across.max(1e-6);
+    let gap = t.gap + more;
+    Tempo { gap, first: (t.first + my - mx * more).rem_euclid(gap * 4.0) }
+}
+
 pub fn beats(sound: &[f32]) -> Vec<f32> {
     let bands = jumps(sound, RATE, SIZE, HOP, &[(30.0, 150.0), (150.0, 2000.0), (2000.0, 10_000.0)], 30.0);
     let n = bands[0].len();

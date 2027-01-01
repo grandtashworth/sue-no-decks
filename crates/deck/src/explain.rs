@@ -47,6 +47,9 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Page(p) => here(match p {
             Page::Start => "Back to the first page, with all the jobs on it.",
             Page::Claude => STAGES[6].2,
+            Page::Notepad => STAGES[7].2,
+            Page::Sounds => STAGES[8].2,
+            Page::Band => STAGES[9].2,
             Page::Whole => "The decks and all of Suno's own tools at once. Pads and blocks are on BUILD A SONG.",
             p => CARDS.iter().find(|c| c.0 == p)?.1,
         }),
@@ -69,10 +72,15 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
                     format!("\"{w}\": {about}. Goes in the sound box. Press it again to take it out.")
                 }
             }
-            Guide::How(_) => "Goes in front of the word you picked. Press it again to take it off.".into(),
-            Guide::More => "Keeps this one. The next word you press is one more layer.".into(),
-            Guide::Any => "Picks a word and an adjective by luck. Press BACK or another word if you don't like it.".into(),
-            Guide::Layer(_) => "Press to change this layer. The words for it come up on the left.".into(),
+            Guide::How(_) => {
+                "Goes in front of the word you pressed last. Press it again to take it off. For an earlier one, press its layer on the right first."
+                    .into()
+            }
+            Guide::More => "Shows the next page of them. What you have picked stays picked.".into(),
+            Guide::Any => "Adds one by luck. Press it as often as you like. The X on the right takes one away.".into(),
+            Guide::Layer(_) => {
+                "Press to change this layer. The words for it come up on the left. Roll the wheel when there are more than fit.".into()
+            }
             Guide::Off(_) => "Takes this layer away.".into(),
             Guide::Avoid(_) => "Tells Suno to leave this out. Press again to allow it.".into(),
             Guide::Hear => {
@@ -130,6 +138,9 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Make::Music(_) => {
                 "What the first eight pads play. The beats, speeds and chords come from what real songs of each kind do. Drums from your own packs are used if there are any."
             }
+            Make::Sort(_) => {
+                "Which one of that kind. HIP HOP has boom bap, G-funk, trap, drill and many more. Every one has its own drums, bass, speed and players."
+            }
             Make::Weird(_) => {
                 "From how people really play it, to odd beats, wrong instruments and things that fall over. Your song stays, only its sounds change."
             }
@@ -183,6 +194,10 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             }
             Make::ToDeck => "Puts the finished song on deck B, for cutting, fading or sending to Suno.",
             Make::Save => "Asks for a name and place. End the name in .wav, .mp3 or .flac. CTRL+S does the same.",
+            Make::Keep => "Puts the song in your player as it sounds now, and saves it in the project. You can go on changing this one.",
+            Make::More => {
+                "Shows the rest of the keys and dials, here and on ALL TRACKS: speed and loudness by part, how it is played, effects, saving under a name. Again to put them away."
+            }
             Make::Chop => "Pick a song. Its beat is found, and up to 8 pieces of two bars go on your pads. The song itself stays as it is.",
             Make::Sound => {
                 "Pick a sound and put it on a pad. If it is nearly a whole number of beats, it is fitted to them. Dropping a file here does the same."
@@ -190,6 +205,10 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             Make::Empty => "Takes the sound off the pad you pressed last, and its blocks out of the song. The file stays.",
         }),
         Act::Take(_) => here("Puts this song on deck A, ready to be written down as notes."),
+        Act::Sing(3) => here(
+            "Put ideas on a stack, as many as you like, and Claude writes the words from them. You can change every line. It needs the internet.",
+        ),
+        Act::Sing(1) if !app.by_suno() => here("Your words decide the parts of the song: a verse, a chorus, a bridge. You sing them yourself."),
         Act::Sing(0) => here("You only say what the song should sound like and be about. Suno makes up the words and the title."),
         Act::Sing(1) => here("Suno sings what you write in the box."),
         Act::Sing(_) => here("Only instruments."),
@@ -199,12 +218,23 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Focus(f) => here(match f {
             Field::Title => "The song's title. Goes to Suno only when you SEND something that uses it.",
             Field::Script => "The words. Everything typed here stays here until you SEND.",
+            Field::Idea => {
+                "One idea at a time: a line, a feeling, a memory, something somebody said. ENTER puts it on the stack. Claude writes from all of them."
+            }
             Field::Style => "Describe the song you want Suno to make, in any words you like. They go with the keys you picked.",
             Field::Wish => "What should be different, in your own words. For example: slower, with a cello, and let a woman sing it.",
             Field::Part => "The words of this one part. They go in the words box with the rest.",
             Field::Own => "Any word you like. Press ENTER to use it. Suno has no fixed list.",
+            Field::Note => "Your own notes. They stay on this computer, and nobody gets them unless you copy or add them somewhere.",
+            Field::NoteName => "What the tab is called. Without a name it is called what it begins with.",
             Field::Say => "What is wrong with this player, in your own words. It is kept with the version.",
             Field::Music => "Finds songs in your own collection: artist, title, album, year or kind of music.",
+            Field::Thought => {
+                "Rain on a tin roof, a siren far away, a huge crowd going mad: anything you like. Press ENTER, and it is behind your voice."
+            }
+            Field::Sounds => "Looks through every drawer at once, by name, pack or kind. Favourites come first.",
+            Field::Charts => "Finds songs by any words of their title.",
+            Field::Plugins => "Finds plugins by name, maker or what they do. It looks through all of them.",
             Field::Search => "Finds songs in the list by title, style or model as you type.",
             Field::Patch => {
                 "The settings of the picked Suno tool. @script, @style, @title and @song stand for what is on the desk. Lines starting with # are off."
@@ -286,6 +316,7 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
         Act::Song(i) => match app.songs().get(i) {
             Some(s) => {
                 let (price, how) = match hear(app, s) {
+                    "HERE" | "FREE" if app.listing.is_some() => ("FREE", "Press it to play it."),
                     "HERE" => ("FREE", "Its sound is on this computer. Double-click to play."),
                     "FREE" => ("FREE", "You have downloaded it before, so playing it here is free. Double-click to play."),
                     _ => ("FREE TO PICK", "Not downloaded: hear it free with OPEN ON SUNO, or unlock it with DOWNLOAD."),
@@ -294,6 +325,18 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             }
             None => return None,
         },
+        Act::List => here(if app.listing.is_some() {
+            "Back to the page you came from. F5 does the same."
+        } else {
+            "Choose what plays: all your songs, and one press plays one. LIST again takes you back here. F5 does the same."
+        }),
+        Act::Go => match app.shown() {
+            Some(o) => here(format!("{}: plays it, or stops it there. The space bar does the same.", o.title)),
+            None => here("Plays the song in the player, or pauses it. The space bar does the same."),
+        },
+        Act::Halt => here("Stops, and goes back to the start."),
+        Act::Choose(false) => here("PLAY is for what you are making on this page."),
+        Act::Choose(true) => here("PLAY is for your songs. PREV, NEXT and LIST choose which."),
         Act::SongPlay => match song.map(|s| hear(app, s)) {
             Some("1 DL") => online(
                 "FREE",
@@ -302,8 +345,44 @@ pub fn explain(app: &App, act: Act) -> Option<Note> {
             _ => online("FREE", format!("Plays {name} here. Space does the same after you pick a song.")),
         },
         Act::SongStop => here("Stops and goes back to the start."),
+        Act::Hop(back) => here(if back {
+            "Plays the song you heard before this one. Again for the one before that."
+        } else {
+            "Plays what comes next. After PREV it goes back the way you came."
+        }),
         Act::SongStep(back) => here(if back { "The song above in the list." } else { "The song below in the list." }),
         Act::Seek => here("Click anywhere to jump there."),
+        Act::Loud(up) => here(if up {
+            "Everything you hear from the desk, louder. What you save or record stays as it is."
+        } else {
+            "Everything you hear from the desk, quieter. What you save or record stays as it is."
+        }),
+        Act::Plug(a) => here(crate::plug::about(app, a)),
+        Act::Booth(a) => here(crate::booth::about(app, a)),
+        Act::Mixer(a) => here(crate::mixer::about(app, a)),
+        Act::Show => here(crate::tour::about(app.page)),
+        Act::Note(a) => here(crate::notepad::about(app, a)),
+        Act::Rolo(a) => here(crate::rolo::about(app, a)),
+        Act::Jam(a) => here(crate::jam::about(app, a)),
+        Act::Like(a) => here(crate::like::about(app, a)),
+        Act::Levels(a) => here(crate::levels::about(app, a)),
+        Act::Record(a) => here(crate::records::about(app, a)),
+        Act::Write(a @ crate::maker::Wr::Words) => online("YOUR CLAUDE PLAN", crate::maker::about(app, a)),
+        Act::Write(a @ crate::maker::Wr::Make) if app.config.maker == crate::maker::CLAUDE => online("YOUR CLAUDE PLAN", crate::maker::about(app, a)),
+        Act::Write(a) => here(crate::maker::about(app, a)),
+        Act::Chart(a) => here(crate::charts::about(app, a)),
+        Act::Valves => here(crate::plug::valves(app)),
+        Act::Later => here(
+            "A new version is installed, and the desk goes on as it is. Close it and open it again when it suits you. Press this to put the notice away.",
+        ),
+        Act::SongWide => here(format!(
+            "Makes a stereo version of {name} and saves it as a new file, which goes in the player. The low end stays in the middle. A song that is stereo already gets a little wider. The one you have stays as it is."
+        )),
+        Act::Speakers => here(app.speakers.0.map_or_else(String::new, |s| {
+            let why = if s.uneven() { "so you hear only a part of every song" } else { "which is past full, so loud parts get cut off" };
+            format!("This computer has its left speaker at {}% and the right one at {}%, {why}. This sets both to {}%.", s.left, s.right, s.even())
+        })),
+        Act::SongOff => here(format!("Takes {name} off the list of what plays next. The file itself stays.")),
         Act::SongOpen => online("FREE", format!("Opens {name} on suno.com in your browser, where any song can be played.")),
         Act::SongGet => match song.map(|s| hear(app, s)) {
             Some("HERE") => here(format!("{name} is already on this computer.")),

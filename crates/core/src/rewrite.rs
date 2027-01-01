@@ -136,7 +136,7 @@ fn notes(now: &Script, was: &Script, raw: &Raw) -> (Vec<Track>, Vec<Note>) {
             }
             out.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
             out.dedup_by(|b, a| a.start == b.start && a.pitch == b.pitch);
-            Track { name: l.name.clone(), drums: l.drums(), notes: out }
+            Track { name: l.name.clone(), drums: l.drums(), notes: out, ..Track::default() }
         })
         .collect();
     (tracks, edited)

@@ -5,8 +5,9 @@ use crate::app::{Act, App, Field, KNOBS, Op, PLACES, Wire};
 use crate::editor::{Editor, wrap};
 use crate::explain::{Note, explain, hear};
 use crate::guide::{DIRECTIONS, Guide};
+use crate::levels::Lv;
 use crate::material::{BRASS, COPPER, GUNMETAL, Solid, Stuff};
-use crate::pages::{CARDS, CHANGES, Change, PAGES, Page, SING, STAGES, Sing, stage};
+use crate::pages::{CARDS, CHANGES, Change, PAGES, Page, STAGES, Sing, stage};
 use crate::paint::{Face, Fonts, Painter, Rect, Rgb, blend, ink};
 use decks_core::audio::RATE;
 use decks_core::files::Kind;
@@ -81,6 +82,8 @@ pub enum Look {
         at: f32,
     },
     Tile(crate::guide_desk::Tile),
+    /// How warm the valves in the head are, 0 to 100.
+    Valves(u8),
     Sheet(String),
     Pad(crate::bench_desk::Tile),
     /// The name of a line of the song, and how loud it is now.
@@ -99,11 +102,34 @@ pub enum Look {
     Times(crate::tracks_desk::Times),
     /// How loud a track is, and that in numbers.
     Level(u32, String),
+    /// On which side it stands, from -100 to 100.
+    Pan(i32),
+    /// How many lights of a meter are on.
+    Vu(u32),
     Stompbox(Box<crate::stomp_desk::Stompbox>),
     /// A pedal on the shelf, and whether there is no room for it.
     Shelf(usize, bool),
     Rig(Box<crate::stomp_desk::RigCard>),
     Stage(Box<crate::stomp_desk::Stage>),
+    PlugDial(Box<crate::plug_desk::Line>),
+    /// A timeline of the rap booth.
+    BoothLane(Box<crate::booth_desk::Lane>),
+    /// A bar of a chord chart.
+    ChartBar(Box<crate::charts_desk::Bar>),
+    /// The same of a tab.
+    TabBar(Box<crate::charts_desk::TabBar>),
+    /// The words of a rap with a ball that bounces along.
+    Verse(Box<crate::flow::Verse>),
+    /// A star: whether it is a favourite.
+    Star(bool),
+    /// A letter to turn to: whether the card that is out has it, and whether any has.
+    Tab {
+        text: String,
+        on: bool,
+        there: bool,
+    },
+    /// Somebody in the band, who plays or doesn't.
+    Light(crate::charts_desk::Light),
     Slide {
         name: &'static str,
         value: String,
@@ -213,6 +239,11 @@ pub struct Desk {
     pub rows: RefCell<[Option<(crate::bench_desk::Row, Pixmap)>; decks_core::song::LANES.len()]>,
 }
 
+/// The RAP BOOTH has more room at the top while the words are there.
+pub fn tall(app: &App) -> bool {
+    app.page == Page::Booth && app.booth.flow.on
+}
+
 /// Where a page begins, under the keys and what to do next.
 const TOP: f32 = 180.0;
 
@@ -250,7 +281,7 @@ impl Desk {
             return vec![Plate { at: Rect::new((self.w - w) / 2.0, (self.h - h) / 2.0, w, h), name: "" }];
         }
         if self.page != Page::Whole {
-            return self.page_plates();
+            return self.page_plates(tall(app));
         }
         let [here, words, suno] = self.zones();
         let console = Rect::new(suno.x, suno.y + suno.h + 6.0, suno.w, self.h - 8.0 - (suno.y + suno.h + 6.0));
@@ -299,27 +330,36 @@ impl Desk {
         let whole_ = app.page == Page::Whole;
         let mut bar = Rect::new(8.0, 74.0, self.w - 16.0, if whole_ { 42.0 } else { 36.0 });
         let now = stage(app.page);
-        let ends = 138.0f32.min(bar.w * 0.11);
-        let (first, last, talk) = (bar.left(ends), bar.right(ends), bar.right(ends));
+        let ends = 126.0f32.min(bar.w * 0.1);
+        // The band is next to the beginning: whoever has a tune in their head goes there first.
+        let (first, band) = (bar.left(ends), bar.left(ends));
+        let (last, talk, notes, sounds) = (bar.right(ends), bar.right(ends), bar.right(ends), bar.right(ends));
         for (i, (name, ..)) in STAGES.iter().enumerate() {
             let at = match i {
                 0 => first,
                 5 => last,
                 6 => talk,
-                _ => bar.cell(i - 1, STAGES.len() - 3, 1),
+                7 => notes,
+                8 => sounds,
+                9 => band,
+                _ => bar.cell(i - 1, STAGES.len() - 6, 1),
             };
             let name = if i == 6 && app.talking.calls { "CLAUDE CALLS" } else { name };
-            out.push(key(at.inset(2.0), Act::Step(i), name, i == now, if i == 5 { Tone::Amber } else { Tone::Green }, false));
+            out.push(key(at.inset(2.0), Act::Step(i), name, i == now, if matches!(i, 5 | 7..=9) { Tone::Amber } else { Tone::Green }, false));
         }
         let note = if whole_ {
             let mut at = Rect::new(8.0, 119.0, self.w - 16.0, 32.0);
+            show(&mut at, &mut out);
+            newer(app, &mut at, &mut out);
             if app.sounding() {
                 out.push(key(at.right(180.0).inset(1.0), Act::Hush, "STOP THE SOUND", false, Tone::Red, false));
             }
             at
         } else {
             self.pages_of(app, now, Rect::new(8.0, 110.0, self.w - 16.0, 31.0), &mut out);
-            let at = Rect::new(8.0, 142.0, self.w - 16.0, 36.0);
+            let mut at = Rect::new(8.0, 142.0, self.w - 16.0, 36.0);
+            show(&mut at, &mut out);
+            newer(app, &mut at, &mut out);
             out.push(Widget { at, act: Act::Nothing, look: next(app) });
             Rect::new(8.0, self.h - 40.0, self.w - 16.0, 32.0)
         };
@@ -354,12 +394,8 @@ impl Desk {
             let to = STAGES[now + 1].0;
             out.push(key(r.right(230.0f32.min(r.w * 0.2)).inset(2.0), Act::Step(now + 1), &format!("ON TO {to} >"), false, Tone::Green, false));
         }
-        // The pages keep their size whether something is heard or not.
-        let wide = r.w * 0.17;
-        if app.sounding() {
-            out.push(key(r.right(170.0f32.min(r.w * 0.16)).inset(2.0), Act::Hush, "STOP THE SOUND", false, Tone::Red, false));
-        }
         let pages = STAGES[now].1;
+        let wide = r.w * 0.17f32.min(0.99 / pages.len() as f32);
         if pages.len() > 1 {
             let mut keys = r.left(wide * pages.len() as f32);
             keys.w = keys.w.min(self.w);
@@ -376,13 +412,18 @@ impl Desk {
     }
 
     /// The plates of a page with one job on it. Their numbers are the order to work in.
-    fn page_plates(&self) -> Vec<Plate> {
+    fn page_plates(&self, tall: bool) -> Vec<Plate> {
         let mut all = Rect::new(8.0, TOP, self.w - 16.0, self.h - TOP - 44.0);
         // What the desk and Suno say has a place on every page.
-        let console = (all.bottom(66.0), "");
+        let mut low = all.bottom(66.0);
+        // The player too, always in the same place.
+        let player = (low.left(low.w * 0.62), "");
+        let console = (low, "");
         let (w, h) = (all.w, all.h);
         let mut out = match self.page {
             Page::Make => {
+                all.top(54.0);
+                let h = h - 54.0;
                 let style = all.left(w * 0.42);
                 let mut top = all.top(h * 0.58);
                 let words = top.left(top.w * 0.56);
@@ -428,6 +469,17 @@ impl Desk {
                 ]
             }
             Page::Tracks => vec![(all.left(w * 0.20), "1  PICK SOUNDS"), (all, "2  THE SONG, AND ALL YOU PUT WITH IT")],
+            Page::Mixer => {
+                let list = all.left(w * 0.17);
+                let mut low = all.bottom((h * 0.32).max(200.0));
+                let beat = low.left(w * 0.35);
+                vec![
+                    (list, "1  PICK SOUNDS"),
+                    (all, "2  EACH BY ITSELF, AND ALL TOGETHER"),
+                    (beat, "3  ON THE BEAT"),
+                    (low, "4  HOW IT COMES IN, SOUNDS, AND LEAVES"),
+                ]
+            }
             Page::Players => {
                 let who = all.left(w * 0.27);
                 let hear = all.left(w * 0.43);
@@ -439,6 +491,48 @@ impl Desk {
                 let stage = what.right(w * 0.24);
                 vec![(what, "1  WHO GOES THROUGH WHAT"), (all, "2  THE BOARD"), (low, "3  THE SHELF: PRESS ONE TO PUT IT ON"), (stage, "NEAR OR FAR")]
             }
+            Page::Booth => {
+                // Whoever raps reads from further away.
+                let lanes = all.top(h * if tall { 0.42 } else { 0.36 });
+                let rec = all.left(w * 0.24);
+                let voice = all.left(w * 0.38);
+                vec![
+                    (lanes, "1  THE TIMELINES"),
+                    (rec, "2  A BEAT, AND YOU"),
+                    (voice, "3  YOUR VOICE, AND ALL THE OTHERS"),
+                    (all, "4  WHAT IS BEHIND IT"),
+                ]
+            }
+            Page::Songbook => {
+                let list = all.left(w * 0.30);
+                let band = all.bottom((h * 0.30).max(172.0));
+                vec![(list, "1  PICK A SONG"), (all, "2  ITS CHORDS, OR ITS TAB"), (band, "3  THE BAND")]
+            }
+            Page::Band => {
+                let who = all.left(w * 0.42);
+                let play = all.bottom(164.0);
+                vec![(who, "1  WHO PLAYS?"), (all, "2  YOUR BAND"), (play, "3  PLAY")]
+            }
+            Page::Like => {
+                let list = all.left(w * 0.36);
+                let hear = all.bottom(148.0);
+                vec![(list, "1  WHOSE SOUND?"), (all, "2  ON WHAT?"), (hear, "3  HEAR IT, AND KEEP IT")]
+            }
+            Page::Levels => {
+                let sides = all.top(132.0);
+                let end = all.bottom(112.0);
+                vec![(sides, "1  LEFT AND RIGHT"), (all, "2  EVERY PLAYER"), (end, "3  KEEP IT")]
+            }
+            Page::Records => {
+                let who = all.left(w * 0.36);
+                let there = all.bottom(150.0);
+                vec![(who, "1  WHO?"), (all, "2  WHICH SONG?"), (there, "3  ON THE BRENNAN NOW")]
+            }
+            Page::Plugins => {
+                let list = all.left(w * 0.30);
+                let hear = all.bottom((h * 0.30).max(172.0));
+                vec![(list, "1  PICK A PLUGIN"), (all, "2  TURN ITS DIALS"), (hear, "3  HEAR IT, AND KEEP IT")]
+            }
             Page::Voice => {
                 let a = all.top(h * 0.46);
                 let rack = all.top(all.h * 0.48);
@@ -446,15 +540,22 @@ impl Desk {
                 vec![(a, "1  RECORD (DECK A)"), (rack, "2  CLEAN IT UP"), (make, "3  MAKE MY SUNO VOICE"), (all, "OR USE IT AS IT IS")]
             }
             Page::Claude => vec![(all, "CLAUDE CODE")],
+            Page::Sounds => {
+                let drawers = all.left(w * 0.25);
+                let card = all.right(w * 0.27);
+                vec![(drawers, "1  OPEN A DRAWER"), (all, "2  PRESS A SOUND TO HEAR IT"), (card, "3  USE IT")]
+            }
+            Page::Notepad => vec![(all.left(w * 0.78), "WRITE IT DOWN"), (all, "WHAT TO DO WITH IT")],
             _ => vec![],
         };
+        out.push(player);
         out.push(console);
         out.into_iter().map(|(r, name)| Plate { at: r.inset(3.0), name }).collect()
     }
 
     /// The glass Claude's page is behind.
     pub fn glass(&self) -> Option<Rect> {
-        (self.page == Page::Claude).then(|| Self::room(&self.page_plates()[0]))
+        (self.page == Page::Claude).then(|| Self::room(&self.page_plates(false)[0]))
     }
 
     fn page(&self, app: &App, fonts: &Fonts, plates: &[Plate], out: &mut Vec<Widget>) {
@@ -482,15 +583,30 @@ impl Desk {
         }
         match self.page {
             Page::Claude => self.talk(app, fonts, at(0), out),
+            Page::Sounds => self.rolo(app, fonts, [at(0), at(1), at(2)], out),
+            Page::Band => self.band(app, [at(0), at(1), at(2)], out),
+            Page::Like => self.likes(app, fonts, [at(0), at(1), at(2)], out),
+            Page::Records => self.records(app, fonts, [at(0), at(1), at(2)], out),
+            Page::Levels => self.levels(app, [at(0), at(1), at(2)], out),
+            Page::Notepad => self.notepad(app, fonts, [at(0), at(1)], out),
             Page::Start => {
-                let all = self.start();
+                let mut all = self.start();
+                let first = all.top(46.0);
+                let three = [
+                    (Page::Band, "THE BAND: any instruments, playing together"),
+                    (Page::Like, "BAND SOUND: sound like a band you love"),
+                    (Page::Records, "MY RECORDS: everything on your Brennan"),
+                ];
+                for (i, (p, text)) in three.into_iter().enumerate() {
+                    out.push(key(first.cell(i, 3, 1).inset(5.0), Act::Page(p), text, false, Tone::Amber, false));
+                }
                 // A column for each stage, in the order of the work.
                 for (n, s) in STAGES[1..5].iter().enumerate() {
                     let mut column = all.cell(n, 4, 1);
-                    let head = column.top(34.0).inset(6.0);
+                    let head = column.top(28.0).inset(3.0);
                     let look = Look::Words { text: s.0.into(), face: Face::Bold, size: 19.0, color: ink::AMBER, middle: true };
                     out.push(Widget { at: head, act: Act::Nothing, look });
-                    for (i, p) in s.1.iter().enumerate() {
+                    for (i, p) in s.1.iter().filter(|p| !matches!(p, Page::Like | Page::Records | Page::Levels)).enumerate() {
                         let Some((_, text, tag)) = CARDS.iter().find(|c| c.0 == *p) else { continue };
                         let title = PAGES.iter().find(|x| x.0 == *p).map_or("", |x| x.1);
                         let look = Look::Card { title: title.into(), text: (*text).into(), tag: (*tag).into(), lit: false, dead: false };
@@ -499,25 +615,19 @@ impl Desk {
                 }
             }
             Page::Make => {
+                Self::makers(app, Rect::new(8.0, TOP, self.w - 16.0, 50.0), out);
                 self.style(app, fonts, at(0), out);
                 let mut r = at(1);
                 let who = r.top(36.0);
-                for (i, (s, name)) in SING.into_iter().enumerate() {
-                    out.push(key(who.cell(i, 3, 1).inset(2.0), Act::Sing(i), name, app.sing == s, Tone::Green, false));
-                }
+                Self::singers(app, who, Act::Sing, out);
                 r.top(4.0);
-                if app.sing == Sing::Mine {
-                    self.script(app, fonts, r, out);
-                } else {
-                    let text = if app.sing == Sing::Suno {
-                        "Suno makes up the words and a title from what you say in 1. So say there what the song is about as well: \"a slow blues about a harbour where nobody works any more\"."
-                    } else {
-                        "Only instruments, nobody sings."
-                    };
-                    r.top(8.0);
-                    out.push(words(r, text.into(), 16.0, ink::DIM));
+                match app.wordsmith() {
+                    _ if app.maker.on_voice && app.records() => Self::voices(app, r, out),
+                    Sing::Mine => self.script(app, fonts, r, out),
+                    Sing::Claude => self.ideas(app, fonts, r, out),
+                    _ => self.no_words(app, r, out),
                 }
-                Self::make(app, at(2), "MAKE THE SONG", out);
+                Self::song_maker(app, at(2), out);
                 self.songs(app, fonts, at(3), 0.0, out);
             }
             Page::Guide => {
@@ -634,7 +744,11 @@ impl Desk {
             }
             Page::Players => self.players(app, fonts, [at(0), at(1), at(2)], out),
             Page::Tracks => self.tracks(app, [at(0), at(1)], out),
+            Page::Mixer => self.mixer(app, [at(0), at(1), at(2), at(3)], out),
             Page::Apart => self.apart(app, fonts, [at(0), at(1), at(2), at(3), at(4)], out),
+            Page::Booth => self.booth(app, fonts, [at(0), at(1), at(2), at(3)], out),
+            Page::Songbook => self.songbook(app, fonts, [at(0), at(1), at(2)], out),
+            Page::Plugins => self.plugins(app, fonts, [at(0), at(1), at(2)], out),
             Page::Pedals => self.pedals(app, [at(0), at(1), at(2), at(3)], out),
             Page::Voice => {
                 let a = [
@@ -661,6 +775,9 @@ impl Desk {
                 ));
             }
             Page::Whole => {}
+        }
+        if let [.., player, _] = plates {
+            Self::transport(app, player.at.inset(6.0), out);
         }
         if let Some(p) = plates.last() {
             self.console(app, fonts, p.at.inset(6.0), out);
@@ -778,6 +895,10 @@ impl Desk {
         r.left(16.0);
         let name = app.project.as_ref().map(|p| p.name()).unwrap_or_default();
         put(r.left(160.0), Act::Nothing, Look::Words { text: name, face: Face::Bold, size: 17.0, color: ink::AMBER, middle: false });
+
+        if let Some((shelf, _)) = self.valve_shelf() {
+            put(Rect::new(shelf.x, 9.0, shelf.w, 60.0), Act::Valves, Look::Valves((app.plugs.heat * 100.0).round() as u8));
+        }
 
         let (label, lit, tone) = match app.wire {
             Wire::Out => ("SIGN IN TO SUNO", false, Tone::Amber),
@@ -1076,9 +1197,9 @@ impl Desk {
         }
         let text = app.style_text();
         let text = if text.is_empty() {
-            "What Suno will be told appears here. The keys are only shortcuts for common words.".into()
+            "What you picked appears here. The keys are only shortcuts for common words.".into()
         } else {
-            format!("SENT AS: {text}")
+            format!("{}: {text}", if app.by_suno() { "SENT AS" } else { "THE SOUND" })
         };
         out.push(Widget { at: sent, act: Act::Nothing, look: Look::Words { text, face: Face::Text, size: SMALL, color: ink::DIM, middle: false } });
         out.push(self.text(
@@ -1089,6 +1210,68 @@ impl Desk {
             "Type any style you like, or press the keys below for common words",
             fonts,
         ));
+    }
+
+    /// The player, at the bottom of every page: whatever is heard can be stopped and moved in from there.
+    fn transport(app: &App, mut r: Rect, out: &mut Vec<Widget>) {
+        let own = app.shown();
+        // Something else is heard: it is named, and STOP is for that.
+        let other = app.other_sound().filter(|_| !own.as_ref().is_some_and(|o| o.runs));
+        let song = app.player.as_ref().is_some_and(|p| p.deck == 2);
+        let mut put = |at: Rect, act, label: &str, lit, tone, dead| out.push(key(at.inset(2.0), act, label, lit, tone, dead));
+        let wide = (r.w * 0.082).clamp(50.0, 80.0);
+        // A page that has music of its own says so, and the songs are one press away.
+        let has = app.own();
+        let side = r.left(wide * 1.25);
+        put(side.cell(0, 1, 2), Act::Choose(false), "THIS PAGE", own.is_some(), Tone::Green, has.is_none_or(|o| o.empty));
+        put(side.cell(1, 1, 2), Act::Choose(true), "MY SONGS", own.is_none(), Tone::Green, false);
+        put(r.left(wide), Act::Hop(true), "PREV", false, Tone::Green, app.songs().is_empty());
+        let none = own.is_none() && app.track.is_none() && app.song.is_none() && app.library.next.is_empty();
+        let (runs, waits) = own.as_ref().map_or((song, false), |o| (o.runs, o.waits));
+        let play = if runs {
+            "PAUSE"
+        } else if waits {
+            "WAIT.."
+        } else {
+            "PLAY"
+        };
+        put(r.left(wide * 1.3), Act::Go, play, runs, Tone::Green, none);
+        put(r.left(wide), Act::Halt, "STOP", false, Tone::Green, app.player.is_none() && !runs);
+        put(r.left(wide), Act::Hop(false), "NEXT", false, Tone::Green, app.songs().is_empty());
+        put(r.left(wide), Act::List, "LIST", app.listing.is_some(), Tone::Amber, app.songs().is_empty() && app.search.text.is_empty());
+        let mut loud = r.right(108.0);
+        put(r.right(66.0), Act::Levels(Lv::Open), "LEVELS", app.page == Page::Levels, Tone::Amber, false);
+        put(loud.left(34.0), Act::Loud(false), "-", false, Tone::Green, app.config.quieter >= 10);
+        put(loud.right(34.0), Act::Loud(true), "+", false, Tone::Green, app.config.quieter == 0);
+        let text = format!("{}", 10 - app.config.quieter.min(10));
+        out.push(Widget {
+            at: loud,
+            act: Act::Nothing,
+            look: Look::Words { text, face: Face::Bold, size: 17.0, color: ink::PHOSPHOR, middle: true },
+        });
+        // Half of every song is missing, and it isn't the song: that is said where it is played.
+        if app.speakers.0.is_some_and(crate::speakers::Speakers::wrong) {
+            let at = r.right((r.w * 0.45).clamp(84.0, 116.0)).inset(2.0);
+            out.push(key(at, Act::Speakers, "FIX SPEAKERS", true, Tone::Amber, false));
+        }
+        let clock = |f: usize| format!("{}:{:02}", f / RATE as usize / 60, f / RATE as usize % 60);
+        if let Some(o) = own.filter(|_| other.is_none()) {
+            let time = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
+            let (time, at) =
+                if o.long > 0.0 { (format!("{} / {}", time(o.at), time(o.long)), (o.at / o.long).clamp(0.0, 1.0)) } else { (String::new(), 0.0) };
+            let look = Look::Seek { title: o.title, time, at: (at * 500.0).round() / 500.0 };
+            return out.push(Widget { at: r.inset(4.0), act: Act::Seek, look });
+        }
+        let (title, at, all) = match (other, app.player.as_ref(), &app.track) {
+            (Some(name), Some(p), _) => (name, p.at(), p.all()),
+            (_, p, Some(t)) => (t.title.clone(), p.filter(|p| p.deck == 2).map_or(t.at, |p| p.at()), t.clip.frames.len().max(1)),
+            _ => {
+                let look = Look::Seek { title: "Nothing in the player".into(), time: String::new(), at: 0.0 };
+                return out.push(Widget { at: r.inset(4.0), act: Act::Seek, look });
+            }
+        };
+        let look = Look::Seek { title, time: format!("{} / {}", clock(at), clock(all)), at: (at as f32 / all as f32 * 500.0).round() / 500.0 };
+        out.push(Widget { at: r.inset(4.0), act: Act::Seek, look });
     }
 
     /// The account's songs, and the player for them.
@@ -1114,23 +1297,30 @@ impl Desk {
             _ => ("DOWNLOAD", "ASKS"),
         };
         let web = how == Some("1 DL");
+        // On every other page the player is at the bottom.
+        let whole = app.page == Page::Whole;
         let cells: [(Act, &str, &str, bool, Tone, bool); 7] = [
-            (Act::SongStep(true), "PREV", "", false, Tone::Green, false),
+            (Act::Hop(true), "PREV", "", false, Tone::Green, false),
             (Act::SongPlay, if playing.is_some() && same { "PAUSE" } else { "PLAY" }, "", playing.is_some(), Tone::Green, none || web),
             (Act::SongStop, "STOP", "", false, Tone::Green, playing.is_none()),
-            (Act::SongStep(false), "NEXT", "", false, Tone::Green, false),
-            (Act::SongOpen, "OPEN ON SUNO", "", web, Tone::Green, none),
+            (Act::Hop(false), "NEXT", "", false, Tone::Green, false),
+            if song.is_some_and(|s| s.file.is_some()) {
+                (Act::SongOff, "OFF THE LIST", "", false, Tone::Green, false)
+            } else {
+                (Act::SongOpen, "OPEN ON SUNO", "", web, Tone::Green, none)
+            },
             (Act::SongGet, get, tag, app.locked.is_some(), Tone::Amber, none || how == Some("HERE")),
             if app.page == Page::Whole {
                 (Act::SongDeck(0), "TO DECK A", "", false, Tone::Green, none || web)
             } else {
-                (Act::Take(Page::Cut), "CUT IT UP", "", false, Tone::Green, none || web)
+                (Act::SongWide, if app.widening { "MAKING IT.." } else { "MAKE IT STEREO" }, "", app.widening, Tone::Green, how != Some("HERE"))
             },
         ];
         let widths = [0.10, 0.11, 0.10, 0.10, 0.18, 0.21, 0.20];
         let mut row = keys;
-        for ((act, label, tag, lit, tone, dead), w) in cells.into_iter().zip(widths) {
-            put(row.left(keys.w * w), act, label, tag, lit, tone, dead);
+        let (skip, wide) = if whole { (0, 1.0) } else { (4, 1.0 / 0.59) };
+        for ((act, label, tag, lit, tone, dead), w) in cells.into_iter().zip(widths).skip(skip) {
+            put(row.left(keys.w * w * wide), act, label, tag, lit, tone, dead);
         }
         r.bottom(3.0);
         let time = |f: usize| format!("{}:{:02}", f / RATE as usize / 60, f / RATE as usize % 60);
@@ -1145,8 +1335,10 @@ impl Desk {
             }
             None => Look::Seek { title: "Nothing in the player".into(), time: String::new(), at: 0.0 },
         };
-        out.push(Widget { at: r.bottom(34.0), act: Act::Seek, look });
-        r.bottom(3.0);
+        if whole {
+            out.push(Widget { at: r.bottom(34.0), act: Act::Seek, look });
+            r.bottom(3.0);
+        }
         let songs = app.songs();
         let high = 24.0;
         let lines = (r.h / high).max(1.0) as usize;
@@ -1320,8 +1512,10 @@ impl Desk {
         let rail = Rect::new(-6.0, -4.0, self.w + 12.0, 13.0);
         p.halo(rail, 3.0, 9.0, (0, 0, 0), 0.7);
         p.solid(rail, Solid::new(BRASS, 3.0, 5.0));
-        if app.project.is_some() {
-            self.valves(&mut p);
+        if app.project.is_some()
+            && let Some((shelf, _)) = self.valve_shelf()
+        {
+            p.halo(shelf, 2.0, 5.0, (0, 0, 0), 0.7);
         }
         if app.project.is_some() && self.page == Page::Start {
             self.sue(&mut p);
@@ -1393,24 +1587,29 @@ impl Desk {
         }
     }
 
-    /// Valves in the empty part of the head. They do nothing but glow.
-    fn valves(&self, p: &mut Painter) {
-        let (from, to) = (if self.page == Page::Whole { 470.0 } else { 440.0 }, self.w - if self.page == Page::Whole { 1150.0 } else { 930.0 });
-        let n = ((to - from) / 38.0) as usize;
-        if to - from < 76.0 {
-            return;
-        }
-        let shelf = Rect::new(from, 58.0, n.min(6) as f32 * 38.0, 9.0);
-        p.halo(shelf, 2.0, 5.0, (0, 0, 0), 0.7);
-        for i in 0..n.min(6) {
-            let x = from + 19.0 + i as f32 * 38.0;
-            let glass = Rect::new(x - 11.0, 15.0, 22.0, 45.0);
-            p.halo(Rect::new(x - 5.0, 34.0, 10.0, 18.0), 5.0, 17.0, (255, 120, 30), 0.34);
-            p.solid(glass, Solid::new(Stuff::Lens((104, 82, 66), 0.12), 10.0, 5.0));
+    /// Where the valves stand, in the empty part of the head, and how many there is room for.
+    fn valve_shelf(&self) -> Option<(Rect, usize)> {
+        let (from, to) = (if self.page == Page::Whole { 470.0 } else { 442.0 }, self.w - if self.page == Page::Whole { 1150.0 } else { 930.0 });
+        let n = (((to - from) / 38.0).max(0.0) as usize).min(6);
+        (to - from >= 76.0).then(|| (Rect::new(from, 58.0, n as f32 * 38.0, 9.0), n))
+    }
+
+    /// The valves warm up one after the other while the plugins load. `heat` is 0 to 100 for all of them.
+    fn draw_valves(&self, p: &mut Painter, heat: u8) {
+        let Some((shelf, n)) = self.valve_shelf() else { return };
+        for i in 0..n {
+            let x = shelf.x + 19.0 + i as f32 * 38.0;
+            let hot = (f32::from(heat) / 100.0 * n as f32 - i as f32).clamp(0.0, 1.0);
+            // Iron glows dark red long before it is bright.
+            let bright = hot * hot;
+            let wire = blend(blend((58, 40, 34), (206, 44, 12), (hot * 2.5).min(1.0)), (255, 226, 160), bright);
+            let glow = blend((190, 30, 8), (255, 130, 36), hot);
+            p.halo(Rect::new(x - 5.0, 34.0, 10.0, 18.0), 5.0, 12.0, glow, 0.36 * hot);
+            p.solid(Rect::new(x - 11.0, 15.0, 22.0, 45.0), Solid::new(Stuff::Lens(blend((44, 44, 46), (104, 82, 66), hot), 0.12), 10.0, 5.0));
             // The plate, the grid, and the wire that is hot.
             p.solid(Rect::new(x - 6.0, 26.0, 12.0, 25.0), Solid::new(GUNMETAL, 2.0, 3.0).worn(0.0, i as u32));
-            p.halo(Rect::new(x - 1.0, 30.0, 2.0, 17.0), 1.0, 6.0, (255, 130, 36), 0.85);
-            p.fill(Rect::new(x - 0.9, 30.0, 1.8, 17.0), 0.9, (255, 226, 160), 1.0);
+            p.halo(Rect::new(x - 1.0, 30.0, 2.0, 17.0), 1.0, 6.0, glow, 0.85 * hot);
+            p.fill(Rect::new(x - 0.9, 30.0, 1.8, 17.0), 0.9, wire, 1.0);
             for k in 0..5 {
                 p.line((x - 6.0, 30.0 + k as f32 * 4.2), (x + 6.0, 30.0 + k as f32 * 4.2), 0.6, (40, 30, 24), 0.8);
             }
@@ -1457,7 +1656,18 @@ impl Desk {
             Look::Row(w) => self.draw_row(app, p, r, w),
             Look::Track(t) => self.draw_track(w.act, p, r, t),
             Look::Times(t) => self.draw_times(p, r, t),
+            Look::PlugDial(l) => self.draw_plug_dial(p, r, l),
+            Look::BoothLane(l) => self.draw_booth_lane(p, r, l),
+            Look::ChartBar(b) => self.draw_bar(p, r, b),
+            Look::TabBar(b) => self.draw_tab_bar(p, r, b),
+            Look::Light(l) => self.draw_light(p, r, l),
+            Look::Star(on) => self.draw_star(p, r, *on),
+            Look::Tab { text, on, there } => Self::draw_tab(p, r, text, *on, *there),
+            Look::Verse(v) => self.draw_verse(p, r, v),
+            Look::Pan(v) => self.draw_pan(p, r, *v),
+            Look::Vu(n) => self.draw_vu(p, r, *n),
             Look::Level(at, text) => self.draw_level(p, r, *at, text),
+            Look::Valves(heat) => self.draw_valves(p, *heat),
             Look::Who { name, who, picked, other } => self.draw_who(p, r, name, who, *picked, *other),
             Look::Loops(l) => self.draw_loops(w.act, p, r, l),
             Look::Grid(g) => self.draw_grid(p, r, g),
@@ -1514,7 +1724,7 @@ impl Desk {
                 }
                 let big = r.h > 90.0;
                 let (pad, head, body) = card_text(p.fonts, r, title, text, tag);
-                let mut y = r.y + if big { 54.0 } else { 24.0 };
+                let mut y = r.y + if big { 54.0 - lift(r.h) } else { 24.0 };
                 p.engraved(r.x + pad, y, Face::Tube, head, 1.0, if *dead { ink::FAINT } else { (250, 224, 164) }, title);
                 y += if big { 14.0 } else { 4.0 };
                 for l in p.fonts.lines(Face::Text, body, text, r.w - pad * 2.0) {
@@ -1524,7 +1734,7 @@ impl Desk {
                 if !tag.is_empty() {
                     // A wide, low card has no room under the text, so it goes at the other end.
                     let x = if r.h < 160.0 { r.x + r.w - 20.0 - p.fonts.width(Face::Bold, 16.0, 0.0, tag) } else { r.x + pad };
-                    let y = if r.h < 160.0 { r.y + 50.0 } else { r.y + r.h - 20.0 };
+                    let y = if r.h < 160.0 { r.y + 50.0 - lift(r.h) } else { r.y + r.h - 20.0 };
                     p.text(x, y, Face::Bold, 16.0, 0.0, if tag.starts_with("ABOUT") { ink::AMBER } else { ink::BRIGHT }, tag);
                 }
             }
@@ -1795,13 +2005,15 @@ impl Desk {
 fn size_of(f: Field) -> f32 {
     match f {
         Field::Title => 15.0,
-        Field::Script => 14.0,
+        Field::Script | Field::Idea => 14.0,
         Field::Style => 14.0,
         Field::Wish => 16.0,
         Field::Part => 17.0,
         Field::Own => 14.0,
-        Field::Search | Field::Music | Field::Say => 14.0,
+        Field::Search | Field::Sounds | Field::Plugins | Field::Charts | Field::Music | Field::Say | Field::Thought => 14.0,
         Field::Patch => 13.0,
+        Field::Note => 17.0,
+        Field::NoteName => 15.0,
     }
 }
 
@@ -1852,10 +2064,12 @@ const PLUM: Rgb = (80, 38, 52);
 const OCHRE: Rgb = (116, 78, 34);
 const NAVY: Rgb = (38, 50, 82);
 const SLATE: Rgb = (52, 58, 66);
+const UMBER: Rgb = (74, 46, 32);
 
 /// The colour of each stage of the work, in the order of `STAGES`.
 fn enamel(stage: usize) -> Rgb {
-    [NAVY, PETROL, VERDIGRIS, PLUM, OCHRE, PETROL, SLATE][stage]
+    const ALL: [Rgb; STAGES.len()] = [NAVY, PETROL, VERDIGRIS, PLUM, OCHRE, PETROL, SLATE, NAVY, UMBER, PLUM];
+    ALL[stage]
 }
 
 /// Whether this is something that goes down when it is pressed.
@@ -1868,6 +2082,18 @@ pub fn pushed(p: &mut Painter, r: Rect) {
     p.fill(r, 3.0, ink::VOID, 0.42);
     p.fill(Rect { h: 3.5, ..r }, 2.0, ink::VOID, 0.75);
     p.outline(r, 3.0, 1.6, ink::BRIGHT, 0.75);
+}
+
+/// A new version is installed. It waits here until it is pressed away: only the person restarts the desk.
+fn show(at: &mut Rect, out: &mut Vec<Widget>) {
+    out.push(key(at.right(130.0).inset(1.0), Act::Show, "SHOW ME", false, Tone::Blue, false));
+}
+
+fn newer(app: &App, at: &mut Rect, out: &mut Vec<Widget>) {
+    let Some(n) = &app.update.ready else { return };
+    let label = if n.is_empty() { "NEW VERSION: RESTART WHEN READY".into() } else { format!("VERSION {n}: RESTART WHEN READY") };
+    let r = at.right(400.0f32.min(at.w * 0.36)).inset(1.0);
+    out.push(Widget { at: r, act: Act::Later, look: Look::Key { label, tag: "DISMISS".into(), lit: true, tone: Tone::Amber, dead: false } });
 }
 
 /// The answer to what was just pressed, or else what to do now.
@@ -1894,6 +2120,11 @@ const PLATE: f32 = 15.0;
 
 /// The margin of a card, and how large its title and its text are. All of both has to fit, a little
 /// smaller if need be, and the price keeps its own line.
+/// On a low card everything stands a little higher.
+fn lift(h: f32) -> f32 {
+    if h < 128.0 { 10.0 } else { 0.0 }
+}
+
 fn card_text(fonts: &Fonts, r: Rect, title: &str, text: &str, tag: &str) -> (f32, f32, f32) {
     if r.h <= 90.0 {
         return (16.0, 24.0, 13.5);
@@ -1904,7 +2135,7 @@ fn card_text(fonts: &Fonts, r: Rect, title: &str, text: &str, tag: &str) -> (f32
     while head > 20.0 && fonts.width(Face::Tube, head, 1.0, title) > r.w - pad * 2.0 - price {
         head -= 1.0;
     }
-    let room = r.h - if tag.is_empty() || r.h < 160.0 { 90.0 } else { 122.0 };
+    let room = r.h - if tag.is_empty() || r.h < 160.0 { 90.0 - lift(r.h) } else { 122.0 };
     let high = |body: f32| fonts.lines(Face::Text, body, text, r.w - pad * 2.0).len() as f32 * body * 1.35;
     while body > 13.0 && high(body) > room {
         body -= 0.5;
@@ -2051,19 +2282,56 @@ mod tests {
         for (page, _) in PAGES {
             for i in 0..4 {
                 app.turn(page);
+                app.config.more = i % 2 == 1;
                 app.apart = Default::default();
                 app.tracks = Default::default();
+                app.plugs = Default::default();
+                app.charts = Default::default();
+                app.booth = Default::default();
+                app.notepad = Default::default();
+                app.rolo = Default::default();
+                app.like = Default::default();
+                app.records = Default::default();
+                if i > 0 {
+                    app.records.demo();
+                    app.like.demo();
+                    app.levels.demo();
+                    app.like.from = i - 1;
+                }
+                app.band = Default::default();
+                app.band.demo([&[][..], &[3], &[4, 7], &[4, 7, 5, 6, 10, 2]][i]);
+                app.band.family = [5, 0, 4, 7][i];
                 if i > 0 {
                     app.apart.demo();
                     app.apart.one = i == 2;
                     app.tracks.demo();
+                    app.tracks.place = i - 1;
                     app.casting.demo();
+                    app.plugs.demo();
+                    app.charts.demo();
+                    app.booth.demo();
+                    app.notepad.demo();
+                    app.rolo.demo();
+                    if i == 3 {
+                        (0..9).for_each(|_| app.notepad.tabs.extend(app.notepad.tabs.first().cloned()));
+                    }
+                    app.booth.takes = i == 2;
+                    // With words, and with none to be found.
+                    app.booth.flow.on = i >= 2;
+                    (app.booth.group, app.booth.kind) = (i, i * 2);
+                    if i == 3 {
+                        app.plugs.picked = app.plugs.all.iter().position(|p| p.instrument());
+                    }
                 }
                 app.talking = Default::default();
                 if i == 2 {
                     app.talk_demo();
                 }
-                app.sing = SING[i % 3].0;
+                // A whole orchestra, and more than fit.
+                app.walk = Default::default();
+                app.tags = if i >= 2 { words::QUESTIONS[2].what[..i * 24 - 12].iter().map(|w| w.0.into()).collect() } else { vec![] };
+                (app.walk.step, app.walk.sheet) = (i, if i == 2 { 3 } else { 0 });
+                app.sing = crate::pages::SING[i % 4].0;
                 app.change = CHANGES[i].0;
                 app.song = (i > 0).then(|| "a".into());
                 if i > 0 {
@@ -2071,7 +2339,26 @@ mod tests {
                     app.wish.set("slower");
                 }
                 app.wire = if i == 3 { Wire::Out } else { Wire::On };
+                app.config.maker = [2, 0, 1, 2][i % 4];
+                app.maker.ideas =
+                    (0..i * 7).map(|n| format!("idea {n}: the last train home, and nobody on it but me and the driver's radio")).collect();
+                app.maker.on_words = i == 2;
                 each(&app, page);
+                if i == 1 && matches!(page, Page::Make | Page::Guide) {
+                    app.maker.studio = true;
+                    app.walk.step = crate::guide::LAST;
+                    each(&app, page);
+                    app.maker.taken = Some("Slow blues, a violin that cries, and rain".into());
+                    each(&app, page);
+                    app.maker.on_voice = true;
+                    for g in 0..decks_core::voices::GROUPS.len() {
+                        app.maker.group = g;
+                        each(&app, page);
+                    }
+                    app.maker.on_voice = false;
+                    app.maker.studio = false;
+                    app.maker.taken = None;
+                }
             }
         }
     }
@@ -2098,7 +2385,7 @@ mod tests {
                         let (pad, head, body) = card_text(&fonts, a.at, title, text, tag);
                         assert!(fonts.width(Face::Tube, head, 1.0, title) <= a.at.w - pad * 2.0, "{page:?} at {size:?}: {title} is cut off");
                         let lines = fonts.lines(Face::Text, body, text, a.at.w - pad * 2.0).len() as f32;
-                        let room = a.at.h - if tag.is_empty() || a.at.h < 160.0 { 90.0 } else { 122.0 };
+                        let room = a.at.h - if tag.is_empty() || a.at.h < 160.0 { 90.0 - lift(a.at.h) } else { 122.0 };
                         assert!(lines * body * 1.35 <= room, "{page:?} at {size:?}: the text of {title} runs into its price");
                     }
                     if !matches!(a.act, Act::Nothing | Act::Console) {
@@ -2171,7 +2458,18 @@ mod tests {
                 let a = t.elapsed();
                 let back = desk.chrome(app, wall.clone(), &fonts);
                 let b = t.elapsed();
-                let mut v = crate::View { desk, frame: back.clone(), back, wall, shown: Vec::new(), gate: false, page, down: None, kept: Vec::new() };
+                let mut v = crate::View {
+                    desk,
+                    frame: back.clone(),
+                    back,
+                    wall,
+                    shown: Vec::new(),
+                    gate: false,
+                    page,
+                    tall: false,
+                    down: None,
+                    kept: Vec::new(),
+                };
                 v.update(app, &fonts, None);
                 println!("{page:?}: wall {a:?}, plates {:?}, controls {:?}", b - a, t.elapsed() - b);
                 was = Some(v);

@@ -108,6 +108,11 @@ pub struct Talking {
 
 /// Where Claude Code is. A desk that was opened from the menu doesn't know every place the person's
 /// own terminal does.
+pub fn find() -> Option<PathBuf> {
+    let (home, path) = (std::env::var_os("HOME").unwrap_or_default(), std::env::var_os("PATH").unwrap_or_default());
+    program(home.as_ref(), &path)
+}
+
 fn program(home: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
     let known: Vec<PathBuf> = std::env::split_paths(path).collect();
     let more = [home.join(".local/bin"), home.join(".claude/local"), "/usr/local/bin".into(), home.join(".npm-global/bin")];
@@ -116,7 +121,7 @@ fn program(home: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
 
 /// What must not be handed on when the desk itself was opened by a Claude: that one's own marks,
 /// or the new one takes itself for a part of it.
-fn marks(names: impl Iterator<Item = String>) -> Vec<String> {
+pub fn marks(names: impl Iterator<Item = String>) -> Vec<String> {
     let all: Vec<String> = names.collect();
     let inside = all.iter().any(|n| n == "CLAUDECODE");
     all.into_iter().filter(|n| inside && (n == "CLAUDECODE" || n.starts_with("CLAUDE_"))).collect()
@@ -397,8 +402,7 @@ impl App {
             return;
         }
         let Some(p) = &self.project else { return };
-        let (home, path) = (std::env::var_os("HOME").unwrap_or_default(), std::env::var_os("PATH").unwrap_or_default());
-        let Some(claude) = program(home.as_ref(), &path) else {
+        let Some(claude) = find() else {
             return self.fault(Fault::deck("Claude Code isn't on this computer. How to get it: https://claude.com/claude-code"));
         };
         self.talking.count += 1;

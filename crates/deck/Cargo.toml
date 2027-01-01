@@ -13,6 +13,7 @@ decks-core.workspace = true
 decks-suno.workspace = true
 decks-link.workspace = true
 decks-score.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 cpal = "0.16"
@@ -30,11 +31,12 @@ license-file = ["../../LICENSE", "0"]
 section = "sound"
 extended-description = "A one-window audio desk for Suno: slice, splice, record and shape sound locally, then send it. Unofficial, and not connected with Suno."
 # The window libraries are opened while running, so no tool can find them in the binary.
-depends = ["$auto", "libx11-6", "libx11-xcb1", "libxcb1", "libxcursor1", "libxi6", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0"]
+depends = ["$auto", "ffmpeg", "libx11-6", "libx11-xcb1", "libxcb1", "libxcursor1", "libxi6", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0"]
 recommends = ["fluid-soundfont-gm", "pulseaudio-utils", "zenity | kdialog", "xdg-utils"]
 assets = [
     ["target/release/sue-no-decks", "usr/bin/", "755"],
     ["target/release/sue-no-decks-ear", "usr/bin/", "755"],
+    ["target/release/sue-no-decks-plug", "usr/bin/", "755"],
     ["../../assets/models/LICENSE-basic-pitch.txt", "usr/share/doc/sue-no-decks/", "644"],
     ["../../packaging/sue-no-decks.desktop", "usr/share/applications/", "644"],
     ["../../packaging/sue-no-decks.png", "usr/share/icons/hicolor/256x256/apps/sue-no-decks.png", "644"],

@@ -1,0 +1,326 @@
+[
+ {
+  "name": "Alto Saxophone",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.weresax"
+ },
+ {
+  "name": "Baritone Saxophone",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.bear-sax"
+ },
+ {
+  "name": "Tenor Saxophone",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VCSL"
+ },
+ {
+  "name": "Solo Cello",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken) and bigcat",
+  "from": "https://github.com/sfzinstruments/karoryfer-bigcat.cello"
+ },
+ {
+  "name": "Solo Violin",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Violins",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Violas",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Cellos",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Contrabass",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Trumpet",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Trombone",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "French Horn",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Tuba",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Flute",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Clarinet",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Oboe",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Bassoon",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Timpani",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VSCO-2-CE"
+ },
+ {
+  "name": "Harmonica",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VCSL"
+ },
+ {
+  "name": "Chromatic Harmonica",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VCSL"
+ },
+ {
+  "name": "Concert Harp",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VCSL"
+ },
+ {
+  "name": "Vibraphone",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VCSL"
+ },
+ {
+  "name": "Xylophone",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios",
+  "from": "https://github.com/sgossner/VCSL"
+ },
+ {
+  "name": "Steel Drum",
+  "licence": "CC0 1.0",
+  "credit": "J. Learman",
+  "from": "https://github.com/jlearman/jSteelDrum1"
+ },
+ {
+  "name": "Accordion",
+  "licence": "CC0 1.0",
+  "credit": "FreePats project",
+  "from": "https://github.com/freepats/button-accordion-HN"
+ },
+ {
+  "name": "Drawbar Organ (emulated)",
+  "licence": "CC0 1.0",
+  "credit": "FreePats project",
+  "from": "https://github.com/freepats"
+ },
+ {
+  "name": "Rock Organ (emulated)",
+  "licence": "CC0 1.0",
+  "credit": "FreePats project",
+  "from": "https://github.com/freepats"
+ },
+ {
+  "name": "Percussive Organ (emulated)",
+  "licence": "CC0 1.0",
+  "credit": "FreePats project",
+  "from": "https://github.com/freepats"
+ },
+ {
+  "name": "Upright Bass",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.sneakybass"
+ },
+ {
+  "name": "Fingered Bass",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.black-and-blue-basses"
+ },
+ {
+  "name": "Picked Bass",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.black-and-blue-basses"
+ },
+ {
+  "name": "Archtop Guitar",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.shinyguitar"
+ },
+ {
+  "name": "Archtop Guitar (by the microphone)",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.shinyguitar"
+ },
+ {
+  "name": "Electric Guitar (straight in)",
+  "licence": "CC0 1.0",
+  "credit": "FreePats project",
+  "from": "https://github.com/freepats/electric-guitar-FSBS-direct"
+ },
+ {
+  "name": "Rock Kit",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.big-rusty-drums"
+ },
+ {
+  "name": "Jazz Kit",
+  "licence": "CC0 1.0",
+  "credit": "Versilian Studios and Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/virtuosity_drums"
+ },
+ {
+  "name": "Garage Kit",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.unruly-drums"
+ },
+ {
+  "name": "Vintage Kit",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.gogodze-phu-vol-ii"
+ },
+ {
+  "name": "Hand Percussion",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.swirly-drums"
+ },
+ {
+  "name": "Steel Guitar",
+  "licence": "CC0 1.0",
+  "credit": "Meta Open Sound",
+  "from": "https://github.com/facebookincubator/Meta-open-sound"
+ },
+ {
+  "name": "Nylon Guitar",
+  "licence": "CC0 1.0",
+  "credit": "Meta Open Sound",
+  "from": "https://github.com/facebookincubator/Meta-open-sound"
+ },
+ {
+  "name": "Jazz Bass",
+  "licence": "CC0 1.0",
+  "credit": "Meta Open Sound",
+  "from": "https://github.com/facebookincubator/Meta-open-sound"
+ },
+ {
+  "name": "Studio Piano",
+  "licence": "CC0 1.0",
+  "credit": "Meta Open Sound",
+  "from": "https://github.com/facebookincubator/Meta-open-sound"
+ },
+ {
+  "name": "Solo Saxophones",
+  "licence": "CC-BY 4.0",
+  "credit": "MTG, kinwie",
+  "from": "https://github.com/sfzinstruments/MTG.SoloSax"
+ },
+ {
+  "name": "Bagpipe",
+  "licence": "CC0 1.0",
+  "credit": "FreePats project",
+  "from": "https://github.com/freepats/bagpipe"
+ },
+ {
+  "name": "Erhu",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/aliexpress-erhu"
+ },
+ {
+  "name": "Hungarian Zither",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/hungarian_zither"
+ },
+ {
+  "name": "Hang",
+  "licence": "CC0 1.0",
+  "credit": "FreePats project",
+  "from": "https://github.com/freepats/hang-D-minor"
+ },
+ {
+  "name": "Singer",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/legato_vocal_tutorial"
+ },
+ {
+  "name": "War Tuba",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.war-tuba"
+ },
+ {
+  "name": "Choir",
+  "licence": "CC-BY 4.0",
+  "credit": "thepok, from VocalSet by Wilkins, Seetharaman, Wahl and Pardo",
+  "from": "https://github.com/thepok/epic-choir"
+ },
+ {
+  "name": "Body Percussion",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/body_percussion"
+ },
+ {
+  "name": "Lyre",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/cithara-barbarica"
+ },
+ {
+  "name": "Squidpipes",
+  "licence": "CC0 1.0",
+  "credit": "Karoryfer Samples (D. Smolken)",
+  "from": "https://github.com/sfzinstruments/karoryfer.squidpipes"
+ }
+]

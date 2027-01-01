@@ -97,12 +97,33 @@ fn a_midi_file_with_every_part() {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Track {
     pub name: String,
+    /// Which track of the file it is in, from 0.
+    pub track: usize,
     pub drums: bool,
     pub notes: Vec<Note>,
 }
 
+/// One message for an instrument: notes, bends, pedals, wheels, everything that has a channel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Message {
+    /// Seconds from the beginning.
+    pub at: f32,
+    /// Which track of the file it is in, from 0.
+    pub track: usize,
+    pub bytes: [u8; 3],
+}
+
 /// Read a MIDI file: any number of tracks and any number of speeds. `None` if it isn't one.
 pub fn read(file: &[u8]) -> Option<Vec<Track>> {
+    Some(both(file)?.0)
+}
+
+/// Everything in it that an instrument has to be told, in the order of time.
+pub fn messages(file: &[u8]) -> Option<Vec<Message>> {
+    Some(both(file)?.1)
+}
+
+fn both(file: &[u8]) -> Option<(Vec<Track>, Vec<Message>)> {
     let word = |at: usize| file.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
     let half = |at: usize| file.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
     if file.get(..4)? != b"MThd" {
@@ -131,28 +152,33 @@ pub fn read(file: &[u8]) -> Option<Vec<Track>> {
         }
         ((t + f64::from(tick - from) * f64::from(speed)) / f64::from(per_beat) / 1e6) as f32
     };
-    let mut out = Vec::new();
-    for (name, notes) in raw {
+    let (mut out, mut told) = (Vec::new(), Vec::new());
+    for (track, (name, notes, all)) in raw.into_iter().enumerate() {
+        told.extend(all.into_iter().map(|(tick, bytes)| Message { at: time(tick), track, bytes }));
         for drums in [false, true] {
             let mut notes: Vec<Note> = (notes.iter().filter(|n| (n.0 == 9) == drums))
                 .map(|&(_, pitch, loud, a, b)| Note { start: time(a), end: time(b), pitch, loud: f32::from(loud) / 127.0 })
                 .collect();
             notes.sort_by(|a, b| a.start.total_cmp(&b.start));
             if !notes.is_empty() {
-                out.push(Track { name: name.clone(), drums, notes });
+                out.push(Track { name: name.clone(), track, drums, notes });
             }
         }
     }
-    Some(out)
+    // Those at the same time stay in the order of the file.
+    told.sort_by(|a: &Message, b| a.at.total_cmp(&b.at));
+    Some((out, told))
 }
 
+/// A track before its speeds are known: its name, its notes, and all that is told, by ticks.
+type Chunk = (String, Vec<Raw>, Vec<(u32, [u8; 3])>);
 /// Channel, pitch, how hard, and the ticks it starts and ends at.
 type Raw = (u8, u8, u8, u32, u32);
 
-fn events(b: &[u8], speeds: &mut Vec<(u32, u32)>) -> Option<(String, Vec<Raw>)> {
+fn events(b: &[u8], speeds: &mut Vec<(u32, u32)>) -> Option<Chunk> {
     let (mut i, mut tick, mut status, mut name) = (0, 0u32, 0, String::new());
     let mut on: Vec<(u8, u8, u8, u32)> = Vec::new();
-    let mut notes: Vec<Raw> = Vec::new();
+    let (mut notes, mut all): (Vec<Raw>, _) = (Vec::new(), Vec::new());
     let number = |i: &mut usize| {
         let mut n = 0u32;
         for _ in 0..4 {
@@ -187,6 +213,9 @@ fn events(b: &[u8], speeds: &mut Vec<(u32, u32)>) -> Option<(String, Vec<Raw>)> 
         let (ch, x) = (status & 15, *b.get(i)?);
         let y = if matches!(status >> 4, 0xC | 0xD) { 0 } else { *b.get(i + 1)? };
         i += if matches!(status >> 4, 0xC | 0xD) { 1 } else { 2 };
+        if status >> 4 >= 8 {
+            all.push((tick, [status, x & 127, y & 127]));
+        }
         if matches!(status >> 4, 8 | 9) {
             // The same note struck again ends the one before.
             if let Some(k) = on.iter().position(|n| (n.0, n.1) == (ch, x)) {
@@ -199,7 +228,7 @@ fn events(b: &[u8], speeds: &mut Vec<(u32, u32)>) -> Option<(String, Vec<Raw>)> 
         }
     }
     notes.extend(on.into_iter().map(|n| (n.0, n.1, n.2, n.3, tick)));
-    Some((name, notes))
+    Some((name, notes, all))
 }
 
 #[test]
@@ -215,5 +244,9 @@ fn a_file_read_back_has_the_same_notes() {
             assert!((a.start - b.0).abs() < 0.03, "{} at {} not {}", a.pitch, a.start, b.0);
         }
     }
+    let told = messages(&midi(&song)).unwrap();
+    let struck = told.iter().filter(|m| m.bytes[0] >> 4 == 9 && m.bytes[2] > 0).count();
+    assert_eq!(struck, song.parts.iter().map(|p| p.notes.len()).sum::<usize>());
+    assert!(told.is_sorted_by(|a, b| a.at <= b.at));
     assert!(read(b"not a song").is_none() && read(&midi(&song)[..60]).is_none());
 }

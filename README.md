@@ -40,11 +40,35 @@ Suno has dozens of tools, and knowing which one you need is the hard part. So th
 | 2 GET ITS NOTES | **TAKE APART** | get the beats, fills and riffs out of a song, change them, use them in a new one, swap every instrument, or change the whole song note by note | free |
 | | **ALL TRACKS** | the whole song on a time line, each instrument on its own track: sing over it, set the levels, add as many clips of yours as you like | free |
 |  | **GET THE NOTES** | guitar tab, sheet music and MIDI, every instrument on its own | free |
-| 3 THE PLAYERS | **PLAYERS** | one instrument at a time: hear each version beside a real one, say what is wrong, and approve it when it is right | free |
-|  | **PEDALS** | see who goes through what, step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
-| 4 FINISH IT | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
-|  | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
+|  | **SONGBOOK** | chord charts (Band-in-a-Box) and guitar tabs (Guitar Pro 1 to 4), searched by artist and title, in any key, played by the desk's own band, with or without your part | free |
+| 3 PLAYERS + VOICE | **RAP BOOTH** | rap over a beat, and your voice becomes a crew, a choir or a demon, with whatever you type behind it | free |
 |  | **MY VOICE** | record, clean it up, make a Suno voice | free to record |
+|  | **PLAYERS** | one instrument at a time: hear each version beside a real one, say what is wrong, and approve it when it is right | free |
+|  | **PEDALS** | see who goes through what, step on pedals and amplifiers while a sound plays, match them to the sound of a song, and place each player near or far | free |
+| 4 FINISH IT | **MIXER** | beats, loops and voices of any tempo on one beat, clips that come back every few bars, and for each track its own way to come in, to sound and to leave | free |
+|  | **CUT + REMIX** | open a recording, cut out what you like, build a mix | free |
+|  | **PLUGINS** | send a sound through the halls, echoes and other effects that are installed on this computer (CLAP plugins, and old 32-bit Windows ones, without Wine), or have an instrument play your MIDI files, and turn the dials while it plays | free |
+|  | **CHANGE A SONG** | pick one and say in plain words what should be different, make it longer, or mix two | about 10 credits |
+
+**SHOW ME**, beside NEXT, or F1, goes through every page and says what each control is for, on a desk of its own.
+
+**A RECORDING** on MAKE A SONG makes a whole song on this computer, without the internet. It uses [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp) and the ACE-Step 1.5 models, both MIT, which don't come with the desk. Put `ace-lm`, `ace-synth` and their libraries in `~/.local/share/sue-no-decks/studio/bin`, built with Vulkan or CUDA if you have a graphics chip, and in `studio/models` the VAE, the Qwen3 embedding, one `acestep-5Hz-lm` and one `acestep-v15-turbo` or `acestep-v15-xl-turbo`. For FINE, one with `-sft` in its name as well. With several of a kind there, the desk takes the largest that fits in the free memory. It works a graphics chip very hard and the desk doesn't watch its heat, so make one song at a time and let it cool.
+
+**MY RECORDS** is for a Brennan music player with the open software: under `[music]` in `config.toml`, `index` is the address of its list. The page plays your records here or there, and LEARN THEIR SOUND makes a band sound of any artist on it.
+
+**BAND SOUND** is under 4 FINISH IT, and on the first page: pick a band, and your song gets the sound of its records, player by player. Teach it any band with LEARN A BAND FROM ITS RECORDS and a folder of your own records. Only numbers are kept, on your computer.
+
+**THE BAND** is next to START at the top, or press F6 on any page: pick any instruments, as many as you like, press PLAY, and they play together. SOMETHING NEW gives them another piece. Every instrument was recorded, and what they play was played by people ([GuitarSet](https://zenodo.org/records/3371780) by Xi, Bittner, Pauwels, Ye and Bello, and the Groove MIDI Dataset by Google LLC, both CC BY 4.0). `tools/performances.py` prepares that once.
+
+**Without the internet**, MAKE A SONG still makes songs: pick THIS COMPUTER, press some words or none, set the line from CALMER to WILDER, and press MAKE THE SONG. CLAUDE composes one instead, or writes the words from a stack of your ideas, and SUNO sings one. Those two need a connection.
+
+**PLAY**, in the player at the bottom, plays what the page you are on is making, and says what that is. MY SONGS, beside it, is for your own songs.
+
+**LIST**, in the player at the bottom of every page (or F5), shows all your songs: press one and it plays, press LIST again and you are back where you were.
+
+**SOUNDS** is next to NOTEPAD at the top, or press F4 on any page: every sound you have as cards in drawers, from A to Z. While REAL ONLY is lit you only get what somebody recorded, there and in the songs you build. Press one to hear it, press the star to keep it, and put it on a pad, in the mixer or behind your rap.
+
+**NOTEPAD** is next to CLAUDE at the top, or press F3 on any page: tabs for ideas and lines, saved while you type, and the same in every project.
 
 The four stages are along the top, in the order of the work. A key on the right goes on to the next one.
 
@@ -56,7 +80,7 @@ Each page is numbered in the order you work. The **NEXT** line along the top alw
 
 ![Answering one question at a time](docs/guide.jpg)
 
-STEP BY STEP asks what kind of music, how it should feel, what plays and who sings. Every answer is a word and, if you like, another in front of it: **mournful** + **cello**. Each becomes a coloured layer. Beside them you see the two boxes Suno really gets, filling up as you go. They are the same boxes the other pages use, so this is also how to learn what those do.
+STEP BY STEP asks what kind of music, how it should feel, what plays and who sings. Every answer is a word and, if you like, another in front of it: **mournful** + **cello**. Press as many as you like: three instruments or twenty-seven. Each becomes a coloured layer. Beside them you see the two boxes Suno really gets, filling up as you go. They are the same boxes the other pages use, so this is also how to learn what those do.
 
 | In the words | What it is | How it looks |
 |---|---|---|
@@ -79,7 +103,7 @@ Suno has no fixed list of words or directions, and treats them as hints. The tip
 
 **COUNT IN** gives a bar of clicks before the song, in its own time and at its own speed.
 
-**Kinds of music.** Pick one of 17 above the pads and the eight sounds play it. For twelve of them the speeds, the beats, the bass and the chords were measured: averages over more than 2,000 songs written out as tab, so a snare lands where punk puts it and a hi-hat swings where jazz does. The rest are by the book. HOW WEIRD goes from how people play it to things falling over.
+**Kinds of music.** Pick one of 17 above the pads, and for the blues and hip hop which of dozens it should be, and the eight sounds play it. For twelve of them the speeds, the beats, the bass and the chords were measured: averages over more than 2,000 songs written out as tab, so a snare lands where punk puts it and a hi-hat swings where jazz does. The rest are by the book. HOW WEIRD goes from how people play it to things falling over.
 
 **Moods.** Pick one and the drums, bass, instruments, speed and key follow. Which sounds are dark or hopeful isn't guesswork: every sound is measured for how bright and rough it is and how long it rings. A FEELING picked in STEP BY STEP is the mood here too.
 
@@ -91,7 +115,7 @@ Suno has no fixed list of words or directions, and treats them as hints. The tip
 
 **Your own drums.** Put packs of drum sounds in `~/.local/share/sue-no-decks/sounds`, or links to them (WAV, FLAC, AIFF). They are sorted by their names, and every kind of music picks a kit that suits it. Check what a pack's licence allows before you publish a song with it.
 
-You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z` takes back, and SAVE SONG AS makes a WAV, MP3 or FLAC. The sounds the desk makes itself are in A minor or A major, so SURPRISE ME puts only its drums under your own pieces.
+You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z` takes back, KEEP IT puts it in your player, and MORE KEYS has the rest, such as SAVE SONG AS for a WAV, MP3 or FLAC. The sounds the desk makes itself are in A minor or A major, so SURPRISE ME puts only its drums under your own pieces.
 
 **WHOLE DESK** is the decks and Suno at once, with every tool Suno gives your account:
 
@@ -102,7 +126,7 @@ You can change all of it while it plays. The space bar plays and pauses, `Ctrl+Z
 Green is your own sound, on this computer: free, and nothing leaves it. Amber is Suno: at the bottom left the words for a new song, and on the right Suno itself, with the price on every key that has one. Point at any control and the strip along the top says what it does, where, and what it costs.
 
 - **Script**: title, words, and keys for section marks.
-- **Decks A and B**: load WAV, MP3, FLAC, OGG, M4A or AIFF, or record from any input and channel. The whole sound is a graph: click to move there and play, mark a cut as it runs, and keep it as a sample. Insert or overlay one deck on the other, trim, erase, fade, level, reverse, undo. A dial and a slider make it faster or slower, with or without the pitch, and what you cut then has that speed. Joins are crossfaded so they don't click. Your original files are never changed, and recordings are saved the moment you stop.
+- **Decks A and B**: load any file with sound in it, also a film (WAV, MP3, FLAC, OGG, Opus, AAC and AIFF it reads itself, the rest goes through ffmpeg), or record from any input and channel. The whole sound is a graph: click to move there and play, mark a cut as it runs, and keep it as a sample. Insert or overlay one deck on the other, trim, erase, fade, level, reverse, undo. A dial and a slider make it faster or slower, with or without the pitch, and what you cut then has that speed. Joins are crossfaded so they don't click. Your original files are never changed, and recordings are saved the moment you stop.
 - **Files**: your folders, samples, parts and takes, one double-click from a deck.
 - **Split + score**: see [below](#splitting-and-scores).
 - **Voice rack**: low cut, gate, warmth, presence, squeeze, pitch and gain, for getting your own voice right before you spend anything on it.
@@ -256,14 +280,14 @@ flowchart LR
 
 ## Install
 
-Linux, x86-64, from Debian 13 or Ubuntu 24.04 on. Take the `.deb` from [Releases](https://github.com/grandtashworth/sue-no-decks/releases), or build it with Rust 1.92 or newer and `libasound2-dev`:
+Linux, x86-64, from Debian 13 or Ubuntu 24.04 on. Take the `.deb` from [Releases](https://github.com/grandtashworth/sue-no-decks/releases), or build it with Rust 1.92 or newer, `cmake` and `libasound2-dev`:
 
 ```sh
 cargo build --release
 target/release/sue-no-decks install     # adds it to your applications menu
 ```
 
-After that it opens like any other program. Recording uses `parec` (`pulseaudio-utils`) and the file window uses `zenity` or `kdialog`. Saving as MP3 or FLAC uses `ffmpeg`.
+After that it opens like any other program. Recording uses `parec` (`pulseaudio-utils`) and the file window uses `zenity` or `kdialog`. Saving as MP3 uses `ffmpeg`, and so does opening films and the rarer kinds of sound.
 
 Suno's MCP server is in beta and may ask you to [request access](https://suno.com/mcp).
 

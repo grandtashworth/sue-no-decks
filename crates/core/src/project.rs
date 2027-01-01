@@ -43,6 +43,8 @@ pub struct Prefs {
     pub wish: String,
     /// The layers of the sound: a word each, with another in front of it or not.
     pub tags: Vec<String>,
+    /// What Claude writes the words from.
+    pub ideas: Vec<String>,
     /// What the song should do without.
     pub avoid: Vec<String>,
     /// Words Suno gets in another spelling: the real one, then Suno's.
@@ -117,6 +119,25 @@ impl Project {
 pub struct Config {
     /// Keep the Suno sign-in somewhere other than beside this file.
     pub credentials: Option<PathBuf>,
+    /// How many of ten steps the desk was turned down.
+    pub quieter: u8,
+    /// BUILD A SONG with all its keys and dials.
+    pub more: bool,
+    /// Who makes a new song: this computer, Claude or Suno. And from 0 to 10 how wild it is.
+    pub maker: u8,
+    pub wild: Option<u8>,
+    /// THIS COMPUTER: the band at once, and not a whole recording that takes minutes.
+    pub at_once: bool,
+    /// How many seconds a recording lasts, whose sound it gets, and how many seconds of work a second of it takes.
+    pub song_long: Option<u16>,
+    pub song_like: Option<String>,
+    pub pace: Option<f32>,
+    /// Where the singer comes from, by the name in `voices`, and who sings.
+    pub song_voice: Option<String>,
+    pub singer: u8,
+    /// The slower player with the clearer sound, and its own pace.
+    pub fine: bool,
+    pub pace_fine: Option<f32>,
     pub window: Option<Window>,
     pub recent: Vec<PathBuf>,
     /// The person's own collection of music.

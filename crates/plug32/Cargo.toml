@@ -1,0 +1,19 @@
+[package]
+name = "sue-no-decks-plug32"
+description = "Opens old 32-bit Windows plugins (VST 2) on Linux by itself, without Windows and without Wine."
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+rust-version = "1.92"
+publish = false
+
+# Apart from the others: it is 32-bit code, and it is packed inside sue-no-decks-plug.
+[workspace]
+
+[profile.release]
+opt-level = 2
+panic = "abort"
+strip = true
+
+[dependencies]
+libc = "0.2"

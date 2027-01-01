@@ -15,7 +15,8 @@ trap 'kill $pid $screen 2>/dev/null || true; wait 2>/dev/null; pactl unload-modu
 fail() { echo "FAIL: $*"; exit 1; }
 until_ok() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep .1; done; return 1; }
 export DISPLAY=${SCREEN:-:104} PULSE_SINK=$sink XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_DATA_HOME=$work/data
-unset WAYLAND_DISPLAY WAYLAND_SOCKET
+mkdir -p "$work/config/sue-no-decks"; echo "more = true" > "$work/config/sue-no-decks/config.toml"   # with all the keys
+unset WAYLAND_DISPLAY WAYLAND_SOCKET SUE_NO_DECKS_DESK   # never the desk this may have been started from
 "${XVFB:-Xvfb}" ${SCREEN:-:104} -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 & screen=$!
 page() { xdotool mousemove $(( 240 + $1 * 9 / 10 )) $(( 135 + $2 * 9 / 10 )) click 1; }
 say() {
@@ -39,7 +40,7 @@ until_ok xdotool search --name '^Sue-No-Decks$' || fail "no window: $(cat "$work
 xdotool windowfocus "$(xdotool search --name '^Sue-No-Decks$')"; sleep 1
 until_ok has deck_status '{}' '"project"' || fail "Claude can't reach the desk"
 picture() { [ -z "$keep" ] || { mkdir -p "$keep"; ffmpeg -loglevel error -y -f x11grab -video_size 1920x1080 -i "$DISPLAY" -frames:v 1 "$keep/$1.png"; }; }
-page 585 92; page 123 125; sleep 1; page 245 258; sleep 1   # TAKE APART, and the song
+page 570 92; page 123 125; sleep 1; page 245 258; sleep 1   # TAKE APART, and the song
 page 353 125; sleep 1; picture tracks                       # ALL TRACKS
 page 460 310; sleep 1; picture ready; sleep 6; picture singing   # RECORD OVER IT, after a bar of clicks
 page 460 310; sleep 1; picture sung                         # STOP REC
@@ -59,8 +60,8 @@ assert max(map(abs, off)) < 15, "the take isn't where it was sung"
 P
 page 1500 310; until_ok ls "$work/My Song/for other programs/Harbour - every track/open in Reaper.rpp" || fail "SAVE EACH TRACK: $(say deck_console | tail -5)"
 ls "$work/My Song/for other programs/Harbour - every track"
-page 292 92; page 813 125; sleep .5; page 327 505           # BUILD A SONG: SURPRISE ME
-until_ok has deck_build '{}' '"blocks"'; sleep 3; page 1073 505; sleep 1
+page 363 92; page 813 125; sleep .5; page 446 505           # BUILD A SONG: SURPRISE ME
+until_ok has deck_build '{}' '"blocks"'; sleep 3; page 930 544; sleep 1
 until_ok grep -q '"DRUMS"' "$work/My Song/tracks/no song.json" || { picture built; fail "TO ALL TRACKS: $(say deck_console | tail -5)"; }
 picture built
 echo "sing: ok"

@@ -7,11 +7,14 @@ use crate::app::{App, Event, Pick};
 use crate::pages::Page;
 use crate::sound::{Player, Recorder};
 use decks_core::audio::{Clip, RATE};
+use decks_core::beat::Tempo;
 use decks_core::pattern::Pattern;
-use decks_core::recipe::RECIPES;
+use decks_core::recipe;
+use decks_core::ring::Ring;
 use decks_core::tracks::{Ask, By, LEVELS, Mix, Piece, Reel, Table, Track};
 use decks_core::{Fault, Level, Origin, files, fx, mine, pressure, replay, shelf, touch, touch::Way};
 use decks_score::Kind;
+use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -28,6 +31,7 @@ const TASTE: usize = 3000;
 /// What is tried has no file yet.
 const TRIED: &str = "tried";
 const SOON: &str = "soon";
+const WET: &str = "wet";
 /// The most files the list shows.
 const MANY: usize = 2000;
 
@@ -53,6 +57,8 @@ pub enum Tk {
     Split,
     Copy,
     Fit,
+    /// The picked clip goes round without a seam, and back.
+    Ring,
     Remove,
     /// The song's own instrument, or others.
     Own,
@@ -88,10 +94,17 @@ pub enum TracksNews {
     /// Sounds that were read, to be put down: where, and on which track, or each on its own.
     Add(Vec<(String, PathBuf, Reel)>, Vec<Fault>, f32, Onto),
     Fit(Piece, Result<(PathBuf, Reel), Fault>),
+    Ring(PathBuf, Option<Ring>),
     Shelf(bool, Vec<(String, PathBuf)>),
     /// The lanes of a song from the pads, when its beats fall, and whose sounds they are.
     Built(Result<Vec<(String, PathBuf, Reel, bool)>, Fault>, (Vec<f32>, Vec<f32>), Vec<String>),
     Each(Result<(PathBuf, usize, f32), Fault>),
+    /// A track with its moves done, and by how many dB it is softer than it should be.
+    Wet(Box<Table>, Reel, f32),
+    Tempo(PathBuf, Option<Tempo>),
+    /// Clips as they were, and as they are on the beat.
+    Aligned(Vec<(Piece, Piece)>, Vec<(PathBuf, Reel)>, Vec<Fault>),
+    Kept(Result<(PathBuf, String, Clip), Fault>),
     Taste(PathBuf, Result<Clip, Fault>),
 }
 
@@ -112,8 +125,16 @@ struct Take {
 }
 
 /// How much later than the song itself a sound is that goes out and comes straight back in, in seconds.
-/// Measured with tests/sing.sh. A real room and sound card add a few thousandths.
-const LATE: f32 = 0.083;
+/// Measured with tests/sing.sh and tests/rap.sh: PipeWire is quicker than PulseAudio itself. A real room
+/// and sound card add a few thousandths.
+pub fn late() -> f32 {
+    static LATE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *LATE.get_or_init(|| {
+        let ask = std::process::Command::new("pactl").arg("info").env("LC_ALL", "C").output();
+        let own = ask.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == "Server Name: pulseaudio"));
+        if own { 0.100 } else { 0.083 }
+    })
+}
 
 /// Others who are learning a whole track. They stop when nobody waits for it any more.
 struct Lesson {
@@ -162,10 +183,10 @@ pub enum Snap {
 pub struct Tracks {
     pub table: Table,
     /// Changed, and not saved yet.
-    dirty: Option<Instant>,
+    pub dirty: Option<Instant>,
     pub reels: HashMap<PathBuf, Arc<Reel>>,
     made: Vec<(PathBuf, By, Arc<Reel>)>,
-    asked: HashSet<PathBuf>,
+    pub asked: HashSet<PathBuf>,
     /// The tracks that other people are just learning.
     lessons: HashMap<PathBuf, Lesson>,
     soon: Vec<Soon>,
@@ -192,9 +213,20 @@ pub struct Tracks {
     take: Option<Take>,
     /// Record without a bar of clicks first.
     no_count: bool,
+    /// Tracks as they sound with their moves: what they were made of, the sound, and its level.
+    wet: Vec<(Table, Arc<Reel>, f32)>,
+    pub wetting: bool,
+    /// Whose own speed was looked for already.
+    timed: HashMap<PathBuf, Option<Tempo>>,
+    /// What all of it together looks like.
+    pub all: Option<Arc<Reel>>,
+    /// Which moves the mixer shows.
+    pub place: usize,
+    pub keeping: bool,
+    pub aligning: bool,
     /// The tracks are being written to files.
     pub writing: bool,
-    fixed: bool,
+    pub fixed: bool,
 }
 
 impl Tracks {
@@ -251,8 +283,73 @@ impl Tracks {
         t.stem.as_ref().and_then(|s| self.who.get(s)).map_or("OTHERS", |s| s)
     }
 
+    /// What the moves of a track, or of all of it, are done to. None if there are none, or if some of it
+    /// isn't there yet.
+    fn dry(&self, track: Option<usize>) -> Option<Table> {
+        let there = |t: &Table| t.pieces.iter().all(|p| p.file.as_os_str().is_empty() || self.reels.contains_key(&p.file));
+        let Some(i) = track else {
+            let t = &self.table;
+            let ready = |k: &Track| if k.by.is_some() { self.learned(k) } else { k.stem.is_none() || self.reel(k).is_some() };
+            return (!t.moves.is_empty() && there(t) && t.wrap.is_none() && t.tracks.iter().all(ready)).then(|| t.clone());
+        };
+        let own = self.table.tracks.get(i).filter(|t| !t.moves.is_empty())?;
+        if own.by.is_some() && !self.learned(own) || own.stem.is_some() && self.reel(own).is_none() {
+            return None;
+        }
+        let whole = self.stems();
+        let mut pieces = vec![];
+        for p in self.table.pieces.iter().filter(|p| p.track == i) {
+            let one = Piece { track: 0, every: 0, over: None, ..p.clone() };
+            pieces.extend(self.table.again(p, whole).into_iter().map(|at| Piece { at, ..one.clone() }));
+            pieces.push(one);
+        }
+        // Where something else is played instead.
+        let over = self.table.pieces.iter().filter(|p| p.over.is_some() && p.over == own.stem && self.table.heard(p.track));
+        pieces.extend(over.map(|p| Piece { track: 1, at: p.at, long: p.long, over: p.over.clone(), ..Default::default() }));
+        let track = Track { level: 0.0, pan: 0.0, quiet: false, solo: false, marks: vec![], ..own.clone() };
+        let t = Table { tracks: vec![track, Track::default()], pieces, beats: self.table.beats.clone(), ..Default::default() };
+        there(&t).then_some(t)
+    }
+
+    pub fn stems(&self) -> f32 {
+        self.table.tracks.iter().filter_map(|t| self.reel(t)).map(|r| r.seconds()).fold(0.0, f32::max)
+    }
+
+    fn wet(&self, dry: &Table) -> Option<&(Table, Arc<Reel>, f32)> {
+        self.wet.iter().find(|w| w.0 == *dry)
+    }
+
+    /// Whether there are moves that aren't heard yet.
+    pub fn soaking(&self) -> bool {
+        self.wetting || (0..self.table.tracks.len()).map(Some).chain([None]).filter_map(|i| self.dry(i)).any(|d| self.wet(&d).is_none())
+    }
+
     pub fn mix(&self) -> Mix {
+        match self.dry(None).and_then(|d| self.wet(&d)) {
+            Some((_, r, level)) if self.trial.is_none() => {
+                let p = Piece { file: WET.into(), long: r.seconds(), level: *level, ..Default::default() };
+                Table { tracks: vec![Track::default()], pieces: vec![p], ..Default::default() }.mix(|_| Some(r.clone()))
+            }
+            _ => self.parts(),
+        }
+    }
+
+    /// The same without what is done to all of it together, so each track can still be told apart.
+    pub fn parts(&self) -> Mix {
         let mut t = self.table.clone();
+        let mut wets = vec![];
+        for i in 0..self.table.tracks.len() {
+            let Some((_, r, level)) = self.dry(Some(i)).and_then(|d| self.wet(&d)) else { continue };
+            // Its clips make way for what became of them. Those that silence the song's own still do.
+            t.pieces.iter_mut().filter(|p| p.track == i).for_each(|p| (p.level, p.every) = (-200.0, 0));
+            let file = Path::new(WET).join(wets.len().to_string());
+            t.pieces.push(Piece { track: i, file, long: r.seconds(), level: *level, ..Default::default() });
+            // The song's own is silent all the way: it is in there.
+            if let Some(s) = &t.tracks[i].stem {
+                t.pieces.push(Piece { track: i, long: r.seconds() + 1.0, over: Some(s.clone()), ..Default::default() });
+            }
+            wets.push(r.clone());
+        }
         for (i, track) in self.table.tracks.iter().enumerate().filter(|t| !self.learned(t.1)) {
             for s in self.stretches(track) {
                 let file = Path::new(SOON).join(self.soon.iter().position(|x| std::ptr::eq(x, s)).unwrap_or(0).to_string());
@@ -272,6 +369,7 @@ impl Tracks {
         t.mix(|a| match a {
             Ask::Track(t) => self.reel(t).cloned(),
             Ask::File(f) if f == Path::new(TRIED) => self.trial.as_ref().map(|t| t.reel.clone()),
+            Ask::File(f) if f.starts_with(WET) => f.file_name()?.to_str()?.parse().ok().and_then(|i: usize| wets.get(i)).cloned(),
             Ask::File(f) if f.starts_with(SOON) => {
                 f.file_name()?.to_str()?.parse().ok().and_then(|i: usize| self.soon.get(i)).map(|s| s.reel.clone())
             }
@@ -321,7 +419,16 @@ impl Tracks {
                 });
             }
         }
-        (self.piece, self.track) = (Some(1), Some(4));
+        for (i, on) in [(0, vec!["FROM A RADIO"]), (3, vec!["FILTER OPENS", "PUMP", "TAPE STOPS"]), (4, vec!["ECHO", "ECHO AWAY"])] {
+            t.tracks[i].moves.on = on.into_iter().map(String::from).collect();
+        }
+        (t.tracks[5].pan, t.tracks[6].pan) = (-0.4, 0.6);
+        for (i, p) in t.pieces.iter_mut().enumerate() {
+            p.tempo = Some(Tempo { gap: if i % 3 == 0 { 0.612 } else { 0.55 }, first: 0.0 });
+        }
+        t.pieces[1].every = 8;
+        self.all = Some(wave(3, 214.0));
+        (self.piece, self.track) = (Some(1), t.pieces.get(1).map(|p| p.track));
         self.shelf = names.iter().map(|n| (format!("{}.wav", n.to_lowercase()), (*n).into())).collect();
         self.chosen = [1, 3, 4].into();
     }
@@ -349,7 +456,7 @@ fn parts(raw: &mine::Raw, stem: &Path) -> Vec<usize> {
     (0..raw.song.parts.len()).filter(|i| on(&raw.song.parts[*i].name)).collect()
 }
 
-fn sounds_in(dir: &Path, name: &str, deep: usize, out: &mut Vec<(String, PathBuf)>) {
+pub fn sounds_in(dir: &Path, name: &str, deep: usize, out: &mut Vec<(String, PathBuf)>) {
     let mut all: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
     all.sort();
     for p in all {
@@ -425,7 +532,7 @@ impl App {
             Ok(t) => self.tracks.table = t,
             Err(f) => self.fault(f),
         }
-        if self.page == Page::Tracks {
+        if crate::mixer::has_tracks(self.page) {
             self.set_table();
         }
         self.look_shelf();
@@ -563,8 +670,12 @@ impl App {
     }
 
     /// Something about it is different: hear it at once, in the same place.
-    fn heard_table(&mut self) {
+    pub fn heard_table(&mut self) {
         self.set_table();
+        self.soak();
+        self.time_clips();
+        let t = &mut self.tracks;
+        t.all = Some(t.parts().picture().into());
         let t = &self.tracks;
         if self.player.as_ref().is_none_or(|p| p.deck != WHOLE) {
             return;
@@ -576,6 +687,64 @@ impl App {
             self.apart.song_at = at;
             self.roll_table();
         }
+    }
+
+    /// Do the moves of every track that changed, one after another. Until then it is heard without them.
+    fn soak(&mut self) {
+        let t = &mut self.tracks;
+        if t.fixed || t.wetting {
+            return;
+        }
+        let all: Vec<Table> = (0..t.table.tracks.len()).map(Some).chain([None]).filter_map(|i| t.dry(i)).collect();
+        t.wet.retain(|w| all.contains(&w.0));
+        // All of it together comes last, when its tracks are done.
+        let Some(dry) = all.into_iter().find(|d| t.wet(d).is_none()) else { return };
+        let mix = if dry.moves.is_empty() {
+            let own = dry.tracks[0].clone();
+            dry.mix(|a| match a {
+                Ask::Track(_) => t.reel(&own).cloned(),
+                Ask::File(f) => t.reels.get(f).cloned(),
+            })
+        } else {
+            t.parts()
+        };
+        t.wetting = true;
+        let post = self.post.clone();
+        std::thread::spawn(move || {
+            let moves = if dry.moves.is_empty() { &dry.tracks[0].moves } else { &dry.moves };
+            let mut f = mix.raw();
+            let heard = |x: &[f32; 2]| x[0].abs().max(x[1].abs()) > 0.002;
+            let span = (f.iter().position(heard).unwrap_or(0), f.iter().rposition(heard).map_or(0, |i| i + 1));
+            f.resize(f.len() + frame(moves.tail()), [0.0; 2]);
+            moves.run(&mut f, span, 60.0 / dry.bpm(), dry.beats.first().copied().unwrap_or(0.0));
+            f.truncate(f.iter().rposition(|x| x[0].abs().max(x[1].abs()) > 0.0004).map_or(0, |i| i + 1).max(mix.end));
+            let top = f.iter().flatten().fold(1f32, |m, v| m.max(v.abs()));
+            f.iter_mut().for_each(|x| *x = x.map(|v| v / top));
+            post(Event::Tracks(TracksNews::Wet(dry.into(), Reel::new(&Clip { frames: f }), 20.0 * top.log10())));
+        });
+    }
+
+    /// Find out how fast each clip goes by itself.
+    fn time_clips(&mut self) {
+        let t = &mut self.tracks;
+        if self.page != Page::Mixer || t.fixed || t.reading() > 0 {
+            return;
+        }
+        for p in t.table.pieces.iter_mut().filter(|p| p.tempo.is_none()) {
+            p.tempo = t.timed.get(&p.file).copied().flatten();
+        }
+        let new: Vec<(PathBuf, Arc<Reel>)> = {
+            let ask = t.table.pieces.iter().filter(|p| p.tempo.is_none() && !t.timed.contains_key(&p.file));
+            // In the order they are in: the first one with a beat may become the beat of the song.
+            let mut seen = HashSet::new();
+            ask.filter(|p| seen.insert(&p.file)).filter_map(|p| Some((p.file.clone(), t.reels.get(&p.file)?.clone()))).collect()
+        };
+        if new.is_empty() {
+            return;
+        }
+        t.timed.extend(new.iter().map(|n| (n.0.clone(), None)));
+        let post = self.post.clone();
+        std::thread::spawn(move || new.into_iter().for_each(|(f, r)| post(Event::Tracks(TracksNews::Tempo(f, r.tempo())))));
     }
 
     /// Play all of it from where the line is.
@@ -594,20 +763,27 @@ impl App {
             return;
         }
         let m = Arc::new(t.mix());
-        let (from, end) = match t.round {
-            Some(r) => (frame(r.0), frame(r.1).min(m.end)),
-            None => (frame(self.apart.song_at), m.end),
+        // Whoever sings does it once.
+        let once = t.take.is_some();
+        let line = frame(self.apart.song_at);
+        let round = t.round.or(t.table.wrap.map(|w| (0.0, w))).filter(|_| !once);
+        let (from, into, end) = match (round, t.round) {
+            (Some(r), _) => {
+                let (from, end) = (frame(r.0), frame(r.1).min(m.end));
+                // From the line, if that is inside, and then round from the beginning.
+                (from, line.checked_sub(from).filter(|n| from + n + RATE as usize / 10 <= end).unwrap_or(0), end)
+            }
+            (None, Some(r)) => (frame(r.0), 0, frame(r.1).min(m.end)),
+            (None, None) => (line, 0, m.end),
         };
         let from = if from + RATE as usize / 10 > end { 0 } else { from };
-        // Whoever sings does it once.
-        let round = t.round.is_some() && t.take.is_none();
         // Whoever sings is counted in.
         let lead = (t.count() && t.take.is_some()).then(|| {
             let (many, gap) = t.table.bar_at(from as f32 / RATE as f32);
             decks_core::meter::count_in(many, gap)
         });
-        match Player::mix(WHOLE, &m, from, end, lead) {
-            Ok(p) => self.player = Some(if round { p.around() } else { p }),
+        match Player::mix(WHOLE, &m, from, into, end, lead) {
+            Ok(p) => self.player = Some(if round.is_some() { p.around() } else { p }),
             Err(f) => self.fault(f),
         }
         self.wire();
@@ -666,6 +842,7 @@ impl App {
 
     pub fn tracks_news(&mut self, n: TracksNews) {
         match n {
+            TracksNews::Ring(f, r) => self.ringed(&f, r),
             TracksNews::Reel(f, r) => {
                 if !self.tracks.asked.contains(&f) {
                     return;
@@ -678,10 +855,30 @@ impl App {
                 self.tracks.reels.insert(f, r.into());
                 if self.tracks.reading() == 0
                     && std::mem::take(&mut self.tracks.wanted)
-                    && matches!(self.page, Page::Apart | Page::Tracks | Page::Pedals)
+                    && matches!(self.page, Page::Apart | Page::Tracks | Page::Mixer | Page::Pedals)
                 {
                     self.roll_table();
                     self.try_it();
+                }
+                if self.tracks.reading() == 0 {
+                    self.heard_table();
+                }
+            }
+            TracksNews::Wet(dry, r, level) => {
+                self.tracks.wetting = false;
+                self.tracks.wet.push((*dry, r.into(), level));
+                self.heard_table();
+            }
+            TracksNews::Tempo(f, tempo) => {
+                self.tracks.timed.insert(f.clone(), tempo);
+                self.timed(&f, tempo);
+            }
+            TracksNews::Aligned(all, reels, faults) => self.aligned(all, reels, faults),
+            TracksNews::Kept(r) => {
+                self.tracks.keeping = false;
+                match r {
+                    Ok((f, title, c)) => self.made(&f, title, c),
+                    Err(f) => self.fault(f),
                 }
             }
             TracksNews::Made(stem, by, r) => {
@@ -797,7 +994,7 @@ impl App {
                     self.tracks.reels.insert(file.clone(), reel.into());
                     self.change_table(|t| {
                         if let Some(x) = t.pieces.iter_mut().find(|x| **x == p) {
-                            (x.file, x.from, x.long) = (file, 0.0, long);
+                            (x.file, x.from, x.long, x.tempo) = (file, 0.0, long, None);
                         }
                     });
                 }
@@ -809,8 +1006,12 @@ impl App {
                 }
             }
             TracksNews::Built(r, beats, thanks) => match r {
-                Err(f) => self.fault(f),
+                Err(f) => {
+                    self.band.laying = false;
+                    self.fault(f);
+                }
                 Ok(all) => {
+                    self.band.laying = false;
                     let named: Vec<_> = all.iter().map(|a| (a.0.clone(), a.1.clone(), a.2.seconds(), a.3)).collect();
                     let folder = named.first().and_then(|n| n.1.parent()).map(Path::to_path_buf).unwrap_or_default();
                     for (_, f, r, _) in all {
@@ -1048,6 +1249,9 @@ impl App {
                 if let Some(who) = self.learning() {
                     return self.fault(Fault::deck(format!("Others are still learning {who}. Save it when they know all of it")));
                 }
+                if self.tracks.soaking() {
+                    return self.fault(Fault::deck("The effects are still being made. Try again in a moment"));
+                }
                 self.pick(Pick::Save(WHOLE));
             }
             Tk::Blank => {
@@ -1080,6 +1284,7 @@ impl App {
                 self.tracks.piece = Some(self.tracks.table.pieces.len() - 1);
             }
             Tk::Fit => self.fit(),
+            Tk::Ring => self.ring(),
             Tk::Remove => {
                 let (piece, track) = (self.tracks.piece, self.tracks.track);
                 match (piece, track) {
@@ -1101,10 +1306,7 @@ impl App {
             }
             Tk::Another => self.by(|b| b.turn += 1),
             Tk::Music(up) => self.by(|b| {
-                let n = RECIPES.len() + 1;
-                let now = RECIPES.iter().position(|r| r.name == b.music).map_or(0, |i| i + 1);
-                let to = (now + if up { 1 } else { n - 1 }) % n;
-                (b.music, b.turn) = (to.checked_sub(1).map_or("", |i| RECIPES[i].name).into(), 0);
+                (b.music, b.turn) = (recipe::next(&b.music, up).into(), 0);
             }),
             Tk::Style(up) => self.by(|b| b.style = touch::next(&b.style, up).into()),
             Tk::Effects(up) => self.by(|b| b.effects = fx::next(&b.effects, up).into()),
@@ -1238,7 +1440,7 @@ impl App {
         }
         t.ahead.sort_by(f32::total_cmp);
         // Where in the song the first moment of the recording is.
-        let begins = t.ahead.get(t.ahead.len() / 2).map_or(t.from, |a| a - LATE);
+        let begins = t.ahead.get(t.ahead.len() / 2).map_or(t.from, |a| a - late());
         // Many songs begin with a word before the bar, so the last beat of the count is kept.
         let first = if self.tracks.count() { (t.from - self.tracks.table.bar_at(t.from).1).max(0.0) } else { t.from };
         let early = frame(first - begins).min(clip.frames.len());
@@ -1290,12 +1492,15 @@ impl App {
         if let Some(who) = self.learning() {
             return self.fault(Fault::deck(format!("Others are still learning {who}. Save it when they know all of it")));
         }
+        if self.tracks.soaking() {
+            return self.fault(Fault::deck("The effects are still being made. Try again in a moment"));
+        }
         if self.tracks.fixed || std::mem::replace(&mut self.tracks.writing, true) {
             return;
         }
         let t = &self.tracks.table;
         let names: Vec<String> = t.tracks.iter().map(|t| t.name.clone()).collect();
-        let (mix, title, bpm, thanks, post) = (self.tracks.mix(), t.title.clone(), t.bpm(), t.thanks(), self.post.clone());
+        let (mix, title, bpm, thanks, post) = (self.tracks.parts(), t.title.clone(), t.bpm(), t.thanks(), self.post.clone());
         self.deck_says("Writing every track to a file of its own..");
         std::thread::spawn(move || {
             let make = || {
@@ -1358,6 +1563,125 @@ impl App {
         });
     }
 
+    /// The picked clip goes round without a seam to the end of what is here, or no more.
+    fn ring(&mut self) {
+        let Some((i, p)) = self.tracks.piece.and_then(|i| Some((i, self.tracks.table.pieces.get(i)?.clone()))) else { return };
+        let Some(reel) = self.tracks.reels.get(&p.file).cloned() else { return };
+        if p.ring.is_some() {
+            return self.change_table(|t| {
+                let p = &mut t.pieces[i];
+                (p.ring, p.long) = (None, p.long.min((reel.seconds() - p.from).max(0.1)));
+            });
+        }
+        self.say(Origin::Deck, Level::Info, format!("{}: looking for the best place to go round..", p.name));
+        let post = self.post.clone();
+        std::thread::spawn(move || post(Event::Tracks(TracksNews::Ring(p.file, reel.ring()))));
+    }
+
+    fn ringed(&mut self, file: &Path, ring: Option<Ring>) {
+        let Some(r) = ring else {
+            return self.fault(Fault::deck(
+                "That sound is too short or dies away, so there is no place where it could go round. Its right edge can still be dragged",
+            ));
+        };
+        let table = &self.tracks.table;
+        // The one that was asked for, unless another was picked meanwhile.
+        let Some(i) = self.tracks.piece.filter(|i| table.pieces.get(*i).is_some_and(|p| p.file == *file && p.ring.is_none())) else { return };
+        let turn = r.long() as f32 / RATE as f32;
+        // As far as the others go, and at least four times round.
+        let others = table.pieces.iter().enumerate().filter(|p| p.0 != i).map(|p| p.1.end()).fold(0.0, f32::max);
+        let end = table.wrap.unwrap_or(others);
+        self.change_table(|t| {
+            let p = &mut t.pieces[i];
+            p.ring = Some(r);
+            if p.end() < end || end == 0.0 {
+                p.long = (end - p.at).max(if t.wrap.is_some() { 0.0 } else { turn * 4.0 }).max(p.long);
+            }
+        });
+        let name = &self.tracks.table.pieces[i].name;
+        let how = if r.like > 0.8 { "The two ends are nearly the same" } else { "The two ends fade into each other" };
+        self.say(Origin::Deck, Level::Good, format!("{name} goes round every {turn:.1} seconds. {how}"));
+    }
+
+    /// What Claude may do on this page. Nothing of a person's is lost: what was on the table goes in a
+    /// file of its own first, and UNDO brings it back.
+    pub fn claude_tracks(&mut self, ask: &Value) -> Result<Value, Fault> {
+        let num = |k: &str| ask[k].as_f64().map(|v| v as f32);
+        let action = ask["action"].as_str().unwrap_or("");
+        if self.recorder.is_some() && !action.is_empty() {
+            return Err(Fault::deck("Somebody is recording. Wait until they stop"));
+        }
+        match action {
+            "" => {}
+            "show" => {
+                let new = match ask["file"].as_str() {
+                    Some(f) => {
+                        let root = self.project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
+                        let t = Table::load(&root.join(f))?;
+                        if t.song.is_some() || t.pieces.iter().any(|p| p.track >= t.tracks.len()) {
+                            return Err(Fault::deck("That file isn't a table of tracks without a song"));
+                        }
+                        Some((root, t))
+                    }
+                    None => None,
+                };
+                self.turn(Page::Tracks);
+                if let Some((root, new)) = new {
+                    if self.tracks.table.song.is_some() {
+                        self.player.take_if(|p| p.deck == WHOLE);
+                        self.apart.song_at = 0.0;
+                        self.lay_table(None);
+                    }
+                    let old = &self.tracks.table;
+                    if !old.tracks.is_empty() && *old != new {
+                        old.save(&files::free(&root.join("tracks"), "no song before", ".json"))?;
+                    }
+                    (self.tracks.round, self.tracks.view, self.tracks.scroll) = (None, None, 0);
+                    self.change_table(|t| *t = new);
+                }
+            }
+            "play" => {
+                self.turn(Page::Tracks);
+                if let Some(t) = num("from") {
+                    self.apart.song_at = t.max(0.0);
+                }
+                self.roll_table();
+            }
+            "stop" => {
+                self.apart.song_at = self.song_line().0;
+                self.table_stays();
+                self.player.take_if(|p| p.deck == WHOLE);
+            }
+            "round" => self.table_round(num("from").zip(num("to"))),
+            "undo" => self.table(Tk::Undo),
+            "loop_clip" => {
+                let i = ask["clip"].as_u64().map(|i| i as usize).filter(|i| *i < self.tracks.table.pieces.len());
+                let i = i.ok_or_else(|| Fault::deck("loop_clip needs `clip`, a number from the list of clips"))?;
+                if !self.tracks.reels.contains_key(&self.tracks.table.pieces[i].file) {
+                    return Err(Fault::deck("That clip is still being read. Try again in a moment"));
+                }
+                (self.tracks.piece, self.tracks.track) = (Some(i), Some(self.tracks.table.pieces[i].track));
+                self.ring();
+            }
+            a => return Err(Fault::deck(format!("There is no action called {a} on ALL TRACKS"))),
+        }
+        let t = &self.tracks;
+        let tracks = t
+            .table
+            .tracks
+            .iter()
+            .map(|x| json!({ "name": x.name, "level": x.level, "mute": x.quiet, "solo": x.solo, "sounds_inside": x.marks.len() }));
+        let clips = t.table.pieces.iter().enumerate().map(|(i, p)| {
+            let every = p.ring.map(|r| rounded(r.long() as f32 / RATE as f32));
+            json!({ "clip": i, "track": p.track, "name": p.name, "at": rounded(p.at), "seconds": rounded(p.long), "goes_round_every": every })
+        });
+        Ok(json!({
+            "title": t.table.title, "seconds": rounded(t.long()), "whole_loop": t.table.wrap, "line": rounded(self.song_line().0),
+            "playing": self.player.as_ref().is_some_and(|p| p.deck == WHOLE), "still_reading": t.reading(),
+            "round": t.round, "tracks": tracks.collect::<Value>(), "clips": clips.collect::<Value>(),
+        }))
+    }
+
     pub fn tracks_next(&self) -> (usize, String) {
         let t = &self.tracks;
         let some = t.chosen.len();
@@ -1374,9 +1698,13 @@ impl App {
         } else if self.player.as_ref().is_some_and(|p| p.deck == WHOLE) {
             (2, "It's playing. All you change is heard at once: MUTE, SOLO, the level, and clips you drag.".into())
         } else {
-            (2, "PLAY it. RECORD OVER IT to sing or play along, or click sounds on the left and add them. SAVE SONG AS when it is right.".into())
+            (2, "PLAY it. RECORD OVER IT to sing or play along, or click sounds on the left and add them. KEEP IT when it is right.".into())
         }
     }
+}
+
+fn rounded(t: f32) -> f64 {
+    (f64::from(t) * 100.0).round() / 100.0
 }
 
 pub fn frame(t: f32) -> usize {
@@ -1405,6 +1733,8 @@ pub fn about(app: &App, a: Tk) -> String {
         Tk::Undo => "Takes back the last change to the tracks.",
         Tk::Split => "Cuts the picked clip in two at the line.",
         Tk::Copy => "Puts the same clip once more, right after this one.",
+        Tk::Ring if t.piece.and_then(|i| t.table.pieces.get(i)).is_some_and(|p| p.ring.is_some()) => "The picked clip stops going round without a seam, and is as long as its sound again.",
+        Tk::Ring => "Finds the best place for the picked clip to go round, and fades its end into what came before, so there is no seam. Every clip goes round in its own time: several together hardly ever meet the same way twice. Your file stays as it is.",
         Tk::Fit => "Makes the picked clip a little faster or slower, so it lasts whole beats of this song. The pitch stays, and so does your file.",
         Tk::Remove => "Takes the picked clip away, or the picked track with all on it when no clip is picked. Your files stay.",
         Tk::Own => "This track the way it is in the song.",
@@ -1506,6 +1836,70 @@ mod tests {
         wait(&mut a, &|a| a.tracks.reading() == 0);
         assert!((a.tracks.long() - 8.0).abs() < 0.01);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Claude puts a loop on the page. What a person had there is kept, and one of its clips goes round.
+    #[test]
+    fn claude_shows_a_loop_and_nothing_is_lost() {
+        let root = std::env::temp_dir().join(format!("decks-shown-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("tracks")).unwrap();
+        let tone = Clip { frames: (0..RATE as usize * 3).map(|i| [(i as f32 * 0.05).sin() * 0.1; 2]).collect() };
+        tone.save(&root.join("tracks/pad.wav")).unwrap();
+        let mut new = Table { title: "CALM".into(), wrap: Some(9.0), ..Default::default() };
+        new.add(&[("PAD".into(), root.join("tracks/pad.wav"), 3.0)], 0.0, true);
+        new.tracks[0].marks = vec![decks_core::tracks::Mark { at: 1.0, long: 1.0, note: 60, name: "C4".into() }];
+        new.save(&root.join("tracks/calm.json")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = App::new(root.clone(), Arc::new(move |e| drop(tx.send(e))));
+        a.project = Some(decks_core::project::Project::create(&root).unwrap());
+        a.turn(Page::Tracks);
+        a.change_table(|t| t.tracks.push(Track { name: "MINE".into(), ..Default::default() }));
+        assert!(a.claude_tracks(&json!({ "action": "show", "file": "tracks/none.json" })).is_err() && a.tracks.table.tracks[0].name == "MINE");
+        a.claude_tracks(&json!({ "action": "show", "file": "tracks/calm.json" })).unwrap();
+        assert_eq!((a.tracks.table.title.as_str(), a.tracks.table.tracks[0].marks.len()), ("CALM", 1));
+        let kept = Table::load(&root.join("tracks/no song before.json")).unwrap();
+        assert_eq!(kept.tracks[0].name, "MINE");
+        let wait = |a: &mut App, ok: &dyn Fn(&App) -> bool| {
+            for _ in 0..1500 {
+                if ok(a) {
+                    return;
+                }
+                if let Ok(e) = rx.recv_timeout(Duration::from_millis(20)) {
+                    a.hear(e);
+                }
+            }
+            panic!("it never came");
+        };
+        wait(&mut a, &|a| a.tracks.reading() == 0);
+        a.claude_tracks(&json!({ "action": "loop_clip", "clip": 0 })).unwrap();
+        wait(&mut a, &|a| a.tracks.table.pieces[0].ring.is_some());
+        assert_eq!(a.tracks.table.pieces[0].long, 9.0, "to the end of the whole");
+        a.table(Tk::Ring);
+        assert_eq!((a.tracks.table.pieces[0].ring, a.tracks.table.pieces[0].long), (None, 3.0));
+        for _ in 0..3 {
+            a.table(Tk::Undo);
+        }
+        assert_eq!(a.tracks.table.tracks[0].name, "MINE");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// What Claude makes is in the player and listed, and doesn't start by itself.
+    #[test]
+    fn what_is_made_is_ready_to_play() {
+        let root = std::env::temp_dir().join(format!("decks-made-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut a = App::new(root.clone(), Arc::new(|_| {}));
+        // Never the list of whoever runs the tests.
+        a.library = decks_core::library::Library::at(&root);
+        let clip = || Clip { frames: vec![[0.1; 2]; RATE as usize] };
+        a.hear(Event::Made(root.join("one.wav"), "One".into(), Ok(clip())));
+        a.hear(Event::Made(root.join("two.wav"), "Two".into(), Ok(clip())));
+        assert_eq!(a.library.next.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Two", "One"]);
+        assert_eq!((a.track.as_ref().unwrap().title.as_str(), a.song.as_ref()), ("Two", Some(&a.library.next[0].id)));
+        assert!(a.player.is_none());
+        a.act(crate::app::Act::SongOff);
+        assert!(a.track.is_none() && a.library.next.len() == 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// With a real song: `SONG=/folder/of/a/song cargo test --release -p sue-no-decks -- --ignored tried --nocapture`.

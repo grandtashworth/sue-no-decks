@@ -17,7 +17,8 @@ AUDIO = {".wav", ".flac", ".aif", ".aiff", ".ogg", ".mp3"}
 TEXT = re.compile(r"licen[cs]e|copying|copyright|readme|credits", re.I)
 # The folders of a pack, in the order they are listed.
 KINDS = ["kick", "snare", "clap", "hat", "open-hat", "crash", "ride", "tom", "percussion", "hits", "loops",
-         "chords", "guitar", "bass", "keys", "organ", "pads", "synth", "strings", "wind", "voices", "effects", "instruments", "midi", "other"]
+         "chords", "guitar", "bass", "keys", "organ", "pads", "synth", "strings", "wind", "voices", "effects", "instruments", "midi", "other",
+         "bites", "people", "animals", "nature", "traffic", "machines", "house", "bangs", "places"]
 
 
 def listed(src):
@@ -225,7 +226,20 @@ def moods(rows):
     return out
 
 
+def head(f):
+    """The same from the first bytes of a FLAC. Asking ffprobe takes a hundred times as long."""
+    with open(f, "rb") as o:
+        b = o.read(42)
+    if b[:4] != b"fLaC" or b[4] & 127:
+        return None
+    n = int.from_bytes(b[18:26], "big")
+    rate, ch, many = n >> 44, (n >> 41 & 7) + 1, n & (1 << 36) - 1
+    return (round(many / rate, 2), str(rate), ch) if rate and many else None
+
+
 def look(f):
+    if f.suffix == ".flac" and (h := head(f)):
+        return h
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=sample_rate,channels:format=duration", "-of", "json", f], capture_output=True, text=True)
     try:
         d = json.loads(r.stdout)
@@ -249,12 +263,23 @@ def catalogue():
             rows.append({"path": str(rel), "bytes": str(f.stat().st_size), "half": half, "pack": d.name, "kind": rel.parts[2],
                          "bpm": bpm[1] if bpm and rel.parts[2] == "loops" else "", "licence": info.get("licence", "unknown")})
         table.append((half, d.name, info, n))
-    new = [r for r in rows if (r["path"], r["bytes"]) not in old]
+    # Whole sounds have a book of their own, which knows all of this already.
+    for b in sorted((HOME / "world").glob("*/BOOK.csv")):
+        n, said = collections.Counter(), collections.Counter()
+        with open(b, newline="") as f:
+            for r in csv.DictReader(f):
+                file = b.parent / r["path"]
+                if file.exists():
+                    n[r["kind"]] += 1
+                    said[r["licence"]] += 1
+                    rows.append({"path": str(file.relative_to(HOME)), "bytes": str(file.stat().st_size), "half": "world", "pack": r["by"], "kind": r["kind"], "seconds": r["seconds"], "licence": r["licence"], "sha256": "-"})
+        table.append(("world", b.parent.name, {"licence": " / ".join(k for k, _ in said.most_common(4)), "credit": "each in its BOOK.csv"}, n))
+    new = [r for r in rows if r["half"] != "world" and (r["path"], r["bytes"]) not in old]
     with ThreadPoolExecutor(4) as pool:
         sounds = [r for r in new if r["kind"] not in ("instruments", "midi")]
         for r, (s, rate, ch) in zip(sounds, pool.map(lambda r: look(HOME / r["path"]), sounds)):
             r.update(seconds=s, rate=rate, channels=ch)
-        felt = [r for r in rows if r["kind"] in FELT and not old.get((r["path"], r["bytes"]), {}).get("bright")]
+        felt = [r for r in rows if r["half"] != "world" and r["kind"] in FELT and not old.get((r["path"], r["bytes"]), {}).get("bright")]
         batches = [[HOME / r["path"] for r in felt[i:i + 40]] for i in range(0, len(felt), 40)]
         for r, (b, l, n) in zip(felt, itertools.chain.from_iterable(pool.map(feel_many, batches))):
             r.update(bright=b, rings=l, rough=n)
@@ -262,7 +287,7 @@ def catalogue():
             r["sha256"] = h
     for r in rows:
         was = old.get((r["path"], r["bytes"]))
-        if was:
+        if was and r["half"] != "world":
             r.update({k: was[k] for k in ("seconds", "rate", "channels", "sha256", "bright", "rings", "rough") if was.get(k) not in ("", None)})
     with open(HOME / "CATALOGUE.csv", "w", newline="") as f:
         w = csv.DictWriter(f, ["path", "half", "pack", "kind", "seconds", "bpm", "rate", "channels", "bytes", "licence", "bright", "rings", "rough", "sha256"])
@@ -272,7 +297,7 @@ def catalogue():
     (HOME / "MOODS.json").write_text(json.dumps({m: sorted(l) for m, l in felt.items()}, ensure_ascii=False))
     all_ = sum((n for *_, n in table), collections.Counter())
     text = [f"# What is in here\n\n{len(rows)} sounds, written {datetime.date.today()} by `tools/sounds.py catalogue`. Every file is in `CATALOGUE.csv`.\n"]
-    for half, title in (("free", "Free: the licence is known"), ("private", "Private: nobody knows whose these are, so don't publish songs made with them")):
+    for half, title in (("world", "World: whole sounds, each with its own licence"), ("free", "Free: the licence is known"), ("private", "Private: nobody knows whose these are, so don't publish songs made with them")):
         text.append(f"\n## {title}\n\n| Pack | Sounds | What | Licence | By |\n|---|---|---|---|---|\n")
         for h, name, info, n in table:
             if h == half:

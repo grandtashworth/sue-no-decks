@@ -20,10 +20,17 @@ pub struct Entry {
     pub bytes: u64,
 }
 
+/// Every file the desk can take the sound of. The second row is read by ffmpeg, and so is Opus in any of them.
+pub const SOUNDS: [&str; 37] = [
+    "wav", "mp3", "flac", "ogg", "m4a", "aac", "aif", "aiff", //
+    "opus", "oga", "wma", "webm", "mka", "m4b", "caf", "au", "snd", "ape", "wv", "mpc", "tta", "ac3", "eac3", "dts", "amr", "mp2", "w64", "mp4",
+    "m4v", "mov", "mkv", "avi", "mpg", "mpeg", "wmv", "flv", "3gp",
+];
+
 pub fn kind(path: &Path) -> Option<Kind> {
     let e = path.extension()?.to_str()?.to_lowercase();
     match e.as_str() {
-        "wav" | "mp3" | "flac" | "ogg" | "m4a" | "aac" | "aif" | "aiff" => Some(Kind::Sound),
+        e if SOUNDS.contains(&e) => Some(Kind::Sound),
         "gp" | "gp3" | "gp4" | "gp5" | "gpx" | "tg" | "ptb" | "mid" | "midi" | "musicxml" | "mxl" | "mscz" | "mscx" | "pdf" => Some(Kind::Score),
         _ => None,
     }
@@ -41,6 +48,10 @@ impl Entry {
             (_, "ogg") => "OGG",
             (_, "m4a" | "aac") => "M4A",
             (_, "aif" | "aiff") => "AIFF",
+            (_, "opus") => "OPUS",
+            (_, "wma") => "WMA",
+            (_, "mp4" | "m4v" | "mov" | "mkv" | "avi" | "mpg" | "mpeg" | "wmv" | "flv" | "3gp" | "webm") => "FILM",
+            (Kind::Sound, _) => "SND",
             (_, "mid" | "midi") => "MIDI",
             (_, "musicxml" | "mxl" | "mscz" | "mscx" | "pdf") => "NOTE",
             _ => "TAB",

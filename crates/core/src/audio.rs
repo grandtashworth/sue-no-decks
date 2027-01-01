@@ -60,6 +60,44 @@ fn plain_wav(file: &mut std::fs::File) -> Option<Vec<u8>> {
     Some(all)
 }
 
+/// What the desk reads itself: everything symphonia knows, and Opus.
+fn codecs() -> &'static symphonia::core::codecs::CodecRegistry {
+    static ALL: std::sync::OnceLock<symphonia::core::codecs::CodecRegistry> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut r = symphonia::core::codecs::CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut r);
+        r.register_all::<symphonia_adapter_libopus::OpusDecoder>();
+        r
+    })
+}
+
+/// An MP4 keeps what the Opus reader has to know in its own way: the channels only in the head, and its
+/// numbers the other way round. Version 0 there is version 1 elsewhere.
+fn known(p: &symphonia::core::codecs::CodecParameters) -> symphonia::core::codecs::CodecParameters {
+    use symphonia::core::{audio::Channels, codecs::CODEC_TYPE_OPUS};
+    let mut p = p.clone();
+    if p.codec == CODEC_TYPE_OPUS
+        && let Some(h) = p.extra_data.as_mut().filter(|h| h.len() > 11 && h[8] == 0)
+    {
+        h[8] = 1;
+        h.swap(10, 11);
+        p.channels = match h[9] {
+            1 => Some(Channels::FRONT_LEFT),
+            2 => Some(Channels::FRONT_LEFT | Channels::FRONT_RIGHT),
+            _ => None,
+        };
+        p.sample_rate = Some(48_000);
+    }
+    p
+}
+
+/// For the rare kinds only. It uses one processor, and only what the other programs leave it.
+pub fn ffmpeg() -> std::process::Command {
+    let mut c = std::process::Command::new("nice");
+    c.args(["-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1"]);
+    c
+}
+
 impl Clip {
     pub fn seconds(&self) -> f32 {
         self.frames.len() as f32 / RATE as f32
@@ -78,7 +116,37 @@ impl Clip {
         Clip::read(path, Some((from.max(0.0), to)))
     }
 
+    /// What the desk can't read itself, such as Opus in an M4A, or the sound of a video, ffmpeg reads for it.
     fn read(path: &Path, only: Option<(f32, f32)>) -> Result<Clip, Fault> {
+        match Clip::read_here(path, only) {
+            Err(why) if path.is_file() => Clip::read_there(path, only).map_err(|also| Fault::deck(format!("{why}. {also}"))),
+            r => r,
+        }
+    }
+
+    fn read_there(path: &Path, only: Option<(f32, f32)>) -> Result<Clip, Fault> {
+        let mut c = ffmpeg();
+        if let Some((from, to)) = only {
+            c.args(["-ss", &from.to_string(), "-t", &(to - from).max(0.0).to_string()]);
+        }
+        // "file:" so that a name with a colon in it isn't taken for an address
+        let mut name = std::ffi::OsString::from("file:");
+        name.push(path);
+        c.arg("-i").arg(name).args(["-map", "0:a:0", "-ac", "2", "-ar", &RATE.to_string(), "-f", "f32le", "-"]);
+        let out = c.output().map_err(|e| Fault::deck(format!("For this kind of file the desk needs ffmpeg: {e}")))?;
+        let frames: Vec<[f32; 2]> = out
+            .stdout
+            .chunks_exact(8)
+            .map(|b| [f32::from_le_bytes([b[0], b[1], b[2], b[3]]), f32::from_le_bytes([b[4], b[5], b[6], b[7]])])
+            .collect();
+        if frames.is_empty() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            return Err(Fault::deck(format!("ffmpeg found no sound in it either: {}", said.trim().lines().last().unwrap_or("it is empty"))));
+        }
+        Ok(Clip { frames })
+    }
+
+    fn read_here(path: &Path, only: Option<(f32, f32)>) -> Result<Clip, Fault> {
         use symphonia::core::{
             audio::SampleBuffer,
             errors::Error,
@@ -101,7 +169,7 @@ impl Clip {
         let mut format = probed.format;
         let track = format.default_track().ok_or_else(|| Fault::deck(format!("{name} has no sound in it")))?;
         let id = track.id;
-        let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(unknown)?;
+        let mut decoder = codecs().make(&known(&track.codec_params), &Default::default()).map_err(unknown)?;
         let (mut frames, mut rate) = (Vec::new(), RATE);
         // Where the first frame that is read really is, in frames of the file.
         let mut first = 0u64;
@@ -177,7 +245,24 @@ impl Clip {
         Ok(out.into_inner())
     }
 
+    /// 24-bit FLAC: the same sound in about half the room.
+    pub fn flac(&self) -> Result<Vec<u8>, Fault> {
+        use flacenc::{component::BitRepr, error::Verify};
+        let told = |e: String| Fault::deck(format!("It can't be saved as FLAC: {e}"));
+        let set = flacenc::config::Encoder::default().into_verified().map_err(|e| told(format!("{e:?}")))?;
+        let all: Vec<i32> = self.frames.iter().flatten().map(|s| (s.clamp(-1.0, 1.0) * 8_388_607.0) as i32).collect();
+        let from = flacenc::source::MemSource::from_samples(&all, 2, 24, RATE as usize);
+        let made = flacenc::encode_with_fixed_block_size(&set, from, set.block_size).map_err(|e| told(format!("{e:?}")))?;
+        let mut out = flacenc::bitsink::ByteSink::new();
+        made.write(&mut out).map_err(|e| told(format!("{e:?}")))?;
+        Ok(out.into_inner())
+    }
+
+    /// WAV, or FLAC when the name ends in that.
     pub fn save(&self, path: &Path) -> Result<(), Fault> {
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("flac")) {
+            return crate::write_file(path, &self.flac()?, false).map_err(|e| Fault::deck(format!("Can't save {}: {e}", path.display())));
+        }
         crate::write_file(path, &self.wav()?, false).map_err(|e| Fault::deck(format!("Can't save {}: {e}", path.display())))
     }
 
@@ -362,18 +447,34 @@ pub fn resample(src: &[Frame], step: f64) -> Vec<Frame> {
             })
             .collect();
     }
+    // Any other step falls anywhere between two samples. The weights are worked out for so many places
+    // there, and what lies between two of those is so nearly straight that nobody can hear it.
+    const PLACES: usize = 1024;
+    let all: Vec<[f32; HALF as usize * 2]> = (0..=PLACES)
+        .map(|p| {
+            let part = p as f32 / PLACES as f32;
+            let mut w: [f32; HALF as usize * 2] = std::array::from_fn(|k| weight(part - (k as isize - HALF + 1) as f32));
+            let sum: f32 = w.iter().sum();
+            w.iter_mut().for_each(|w| *w /= sum);
+            w
+        })
+        .collect();
+    let last = src.len() as isize - 1;
     (0..len)
         .map(|i| {
             let pos = i as f64 * step;
-            let mid = pos.floor() as isize;
-            let (mut out, mut sum) = ([0f32; 2], 0f32);
-            for k in mid - HALF + 1..=mid + HALF {
-                let w = weight((pos - k as f64) as f32);
-                let s = src[k.clamp(0, src.len() as isize - 1) as usize];
+            let mid = pos.floor();
+            let place = (pos - mid) * PLACES as f64;
+            let (p, part) = (place as usize, place.fract() as f32);
+            let (a, b) = (&all[p], &all[p + 1]);
+            let from = mid as isize - HALF + 1;
+            let mut out = [0f32; 2];
+            for k in 0..a.len() {
+                let s = src[(from + k as isize).clamp(0, last) as usize];
+                let w = a[k] + (b[k] - a[k]) * part;
                 out = [out[0] + s[0] * w, out[1] + s[1] * w];
-                sum += w;
             }
-            [out[0] / sum, out[1] / sum]
+            out
         })
         .collect()
 }
@@ -399,21 +500,25 @@ fn stretch(src: &[Frame], ratio: f64) -> Vec<Frame> {
     let mut out = vec![[0f32; 2]; want + WIN];
     let (mut at, mut last) = (0usize, None::<usize>);
     while at < want {
-        let ideal = (at as f64 / ratio) as isize;
+        // The middle of a slice is what is heard of it, so that has to be in its place.
+        let ideal = ((at + HOP) as f64 / ratio) as isize - HOP as isize;
         let top = (src.len() - WIN) as isize;
         let start = match last {
             None => 0,
             // Find the slice nearest the ideal place that carries on from the last one.
             Some(prev) => {
                 let follow = (prev + HOP).min(src.len() - WIN);
+                let like = (0..HOP).step_by(4).map(|i| mono[follow + i] * mono[follow + i]).sum::<f32>().sqrt() + 1e-4;
                 let score = |c: isize| -> f32 {
+                    // As near as it can be: in silence every place is as good as the other.
+                    let far = (c - ideal) as f32 / SEEK as f32;
                     let c = c as usize;
                     let (mut dot, mut power) = (0f32, 1e-6f32);
                     for i in (0..HOP).step_by(4) {
                         dot += mono[c + i] * mono[follow + i];
                         power += mono[c + i] * mono[c + i];
                     }
-                    dot / power.sqrt()
+                    dot / power.sqrt() / like - 0.2 * far * far
                 };
                 let (lo, hi) = ((ideal - SEEK).clamp(0, top), (ideal + SEEK).clamp(0, top));
                 let best = |r: Vec<isize>| r.into_iter().map(|c| (score(c), c)).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(lo, |b| b.1);
@@ -538,6 +643,60 @@ impl Voice {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_flac_comes_back_as_it_was() {
+        let was = Clip { frames: (0..50_000).map(|i| [(i as f32 * 0.03).sin() * 0.7, (i as f32 * 0.011).sin() * 0.4]).collect() };
+        let p = std::env::temp_dir().join(format!("sue-no-decks-{}.flac", std::process::id()));
+        was.save(&p).unwrap();
+        let is = Clip::load(&p).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(was.frames.len(), is.frames.len());
+        assert!(was.frames.iter().zip(&is.frames).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6));
+    }
+
+    /// Needs ffmpeg, which also makes the files: one of each kind the desk can't read itself.
+    #[test]
+    fn what_the_desk_cannot_read_itself_it_opens_all_the_same() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("sue-no-decks-kinds-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for (name, how) in [
+            ("opus: in.m4a", &["-ac", "2", "-c:a", "libopus", "-f", "mp4"][..]),
+            ("a.opus", &["-ac", "2", "-c:a", "libopus"]),
+            ("a.wma", &["-c:a", "wmav2"]),
+            ("a.ac3", &["-c:a", "ac3"]),
+            ("film.mkv", &["-f", "lavfi", "-i", "color=s=32x32:d=2", "-c:a", "aac"]),
+        ] {
+            let p = d.join(name);
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=440:r=48000:d=2"])
+                .args(how)
+                .arg(format!("file:{}", p.display()))
+                .status()
+                .unwrap();
+            assert!(ok.success(), "{name}");
+            let c = Clip::load(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!((c.seconds() - 2.0).abs() < 0.15, "{name}: {} s", c.seconds());
+            assert!(c.frames.iter().any(|f| f[0].abs() > 0.05), "{name} is silent");
+            let part = Clip::part(&p, 0.5, 1.0).unwrap();
+            assert!((part.seconds() - 0.5).abs() < 0.06, "{name}: a part of {} s", part.seconds());
+        }
+        // Opus in an M4A is so common that the desk reads it without help.
+        for name in ["opus: in.m4a", "a.opus"] {
+            let (own, other) = (Clip::read_here(&d.join(name), None).unwrap(), Clip::read_there(&d.join(name), None).unwrap());
+            assert!(own.frames.len().abs_diff(other.frames.len()) < 1000, "{name}: {} and {}", own.frames.len(), other.frames.len());
+            // and in the same place
+            let off: f32 = own.frames.iter().zip(&other.frames).skip(20_000).take(20_000).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0, f32::max);
+            assert!(off < 0.01, "{name} is out by {off}");
+        }
+        let p = d.join("no.m4a");
+        std::fs::write(&p, "these are words").unwrap();
+        assert!(Clip::load(&p).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     fn tone(hz: f32, seconds: f32) -> Clip {
         let n = (seconds * RATE as f32) as usize;
         Clip { frames: (0..n).map(|i| [(TAU * hz * i as f32 / RATE as f32).sin() * 0.5; 2]).collect() }
@@ -592,6 +751,16 @@ mod tests {
     fn resampling_keeps_the_note() {
         let r = resample(&tone(440.0, 1.0).frames, 44_100.0 / 48_000.0);
         assert!((pitch(&r) - 440.0 * 44_100.0 / 48_000.0).abs() < 2.0);
+        // By half notes: as clean as the tone itself would be, up to its edges.
+        for by in [-7i32, 1, 5] {
+            let step = 2f64.powf(f64::from(by) / 12.0);
+            let r = resample(&tone(440.0, 0.5).frames, step);
+            let own = tone(440.0, 1.0).frames;
+            let k = own[100][0] / (100.0 * 440.0 * TAU / RATE as f32).sin();
+            let miss =
+                (200..r.len() - 200).map(|i| (r[i][0] - k * (i as f64 * step * 440.0 * std::f64::consts::TAU / f64::from(RATE)).sin() as f32).abs());
+            assert!(miss.fold(0f32, f32::max) < 0.002, "{by}");
+        }
     }
 
     #[test]

@@ -10,14 +10,17 @@ use decks_core::{Fault, Level, Origin};
 
 pub const STEPS: [&str; 11] =
     ["MUSIC", "FEELING", "INSTRUMENTS", "VOICE", "LANGUAGE", "LEAVE OUT", "SHAPE", "DIRECTIONS", "WORDS", "TRICKY WORDS", "MAKE IT"];
+const VOICE: usize = 3;
 pub const AVOID: usize = 5;
 pub const SHAPE: usize = 6;
 pub const DIRECTIONS: usize = 7;
 pub const WORDS: usize = 8;
 pub const TRICKY: usize = 9;
 pub const LAST: usize = 10;
-/// More than this and Suno drops some anyway.
-const LAYERS: usize = 10;
+/// The letters Suno takes for the sound. The only end to how many layers there can be.
+pub const LETTERS: usize = 1000;
+/// The words of a question that are on show at once.
+pub const SHEET: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Guide {
@@ -27,7 +30,7 @@ pub enum Guide {
     /// A word of this question, and the word in front of it.
     What(usize),
     How(usize),
-    /// The next word is one more, not another in its place.
+    /// The next words of this question, where there are more than fit.
     More,
     /// Leave it to luck.
     Any,
@@ -64,15 +67,20 @@ pub struct Walk {
     pub step: usize,
     /// The layer being worked on.
     pub layer: Option<usize>,
+    /// Which words of the question are on show, when there are more than fit.
+    pub sheet: usize,
+    /// The first layer in sight, when there are very many.
+    pub scroll: usize,
     pub part: usize,
     kept: Vec<Kept>,
 }
 
 impl App {
-    /// The layer in hand, taken apart, if it belongs to the question on show.
+    /// The layer in hand: which, what is in front, and its word. Only if it belongs to the question on show.
     pub fn in_hand(&self) -> Option<(usize, String, String)> {
-        let l = words::split(self.tags.get(self.walk.layer?)?);
-        (l.0 == self.walk.step || l.0 == 5).then_some(l)
+        let at = self.walk.layer?;
+        let (q, how, word) = words::split(self.tags.get(at)?);
+        (q == self.walk.step || q == 5).then_some((at, how, word))
     }
 
     pub fn song_parts(&self) -> Vec<Part> {
@@ -101,36 +109,55 @@ impl App {
         let i = self.walk.part.min(parts.len() - 1);
         parts[i].body = self.part.text.clone();
         self.script.set(&words::script(&parts));
-        if words::has_words(&self.script.text) {
+        if words::has_words(&self.script.text) && self.wordsmith() != Sing::Claude {
             self.sing = Sing::Mine;
         }
         self.edited();
     }
 
-    /// One more layer, or this one changed.
+    /// One more layer. Those that are there stay.
     fn lay(&mut self, phrase: String) {
-        if self.tags.contains(&phrase) {
-            self.walk.layer = self.tags.iter().position(|t| *t == phrase);
+        if let Some(at) = self.tags.iter().position(|t| *t == phrase) {
+            self.walk.layer = Some(at);
             return;
         }
-        match self.walk.layer.filter(|_| self.in_hand().is_some()) {
-            Some(i) => self.tags[i] = phrase,
-            None if self.tags.len() >= LAYERS => {
-                return self.fault(Fault::deck("That is a lot already, and Suno would leave some out. Take one away with its x first"));
-            }
-            None => {
-                self.tags.push(phrase);
-                self.walk.layer = Some(self.tags.len() - 1);
-            }
+        let mut tags = self.tags.clone();
+        // Somebody sings, or nobody does.
+        if phrase == "no vocals" {
+            tags.retain(|t| words::split(t).0 != VOICE);
+        } else if words::split(&phrase).0 == VOICE {
+            tags.retain(|t| t != "no vocals");
         }
-        if self.tags.iter().any(|t| t == "no vocals") {
+        tags.push(phrase);
+        if self.put(tags) {
+            self.walk.layer = Some(self.tags.len() - 1);
+        }
+    }
+
+    /// These are the layers now, if Suno's box has room for them.
+    fn put(&mut self, tags: Vec<String>) -> bool {
+        if words::style(&tags, &self.style.text).chars().count() > LETTERS {
+            self.fault(Fault::deck("Suno takes 1000 letters for the sound, and they are used up. Take a layer away with its X first"));
+            return false;
+        }
+        let silent = |t: &[String]| t.iter().any(|t| t == "no vocals");
+        if silent(&tags) {
             self.sing = Sing::Nobody;
+        } else if silent(&self.tags) && self.sing == Sing::Nobody {
+            self.sing = Sing::Suno;
         }
+        self.tags = tags;
         self.edited();
+        true
+    }
+
+    /// How many sheets of words this question has.
+    pub fn sheets(&self) -> usize {
+        QUESTIONS.get(self.walk.step).map_or(1, |q| q.what.len().div_ceil(SHEET))
     }
 
     fn step_to(&mut self, step: usize) {
-        self.walk.step = step.min(LAST);
+        (self.walk.step, self.walk.sheet) = (step.min(LAST), 0);
         self.own.set("");
         (self.focus, self.armed) = (None, false);
         // Coming back to a question means going on with its answer.
@@ -167,7 +194,7 @@ impl App {
             return;
         }
         match self.walk.step {
-            0..5 => self.lay(text),
+            0..5 => text.split(',').map(str::trim).filter(|t| !t.is_empty()).for_each(|t| self.lay(t.into())),
             AVOID if self.avoid.contains(&text) => {}
             AVOID => {
                 self.avoid.push(text);
@@ -198,40 +225,40 @@ impl App {
             Guide::Back => self.step_to(self.walk.step.saturating_sub(1)),
             Guide::Next => {
                 // Nothing to spell when the words aren't here.
-                let skip = self.walk.step == WORDS && self.sing != Sing::Mine;
+                let skip = self.walk.step == WORDS && !self.words_here();
                 self.step_to(self.walk.step + if skip { 2 } else { 1 });
             }
             Guide::What(i) => {
                 let Some((word, _)) = QUESTIONS.get(self.walk.step).and_then(|q| q.what.get(i)) else { return };
-                let how = match self.in_hand() {
-                    // The same one again takes it away.
-                    Some((_, _, w)) if w == *word => return self.guide(Guide::Off(self.walk.layer.unwrap_or(0))),
-                    Some((_, h, _)) if !h.is_empty() => format!("{h} "),
-                    _ => String::new(),
-                };
                 match self.tags.iter().position(|t| words::split(t).2 == *word && words::split(t).0 == self.walk.step) {
-                    // It is a layer already, so go on with that one.
-                    Some(at) => self.walk.layer = Some(at),
-                    None => self.lay(format!("{how}{word}")),
+                    // The same one again takes it away.
+                    Some(at) => self.guide(Guide::Off(at)),
+                    None => self.lay((*word).into()),
                 }
             }
             Guide::How(i) => {
                 let Some(how) = QUESTIONS.get(self.walk.step).and_then(|q| q.how.get(i)) else { return };
                 match self.in_hand() {
-                    Some((_, h, w)) if h == *how => self.lay(w),
-                    Some((_, _, w)) => self.lay(format!("{how} {w}")),
+                    Some((at, h, w)) => {
+                        let mut tags = self.tags.clone();
+                        tags[at] = if h == *how { w } else { format!("{how} {w}") };
+                        self.put(tags);
+                    }
                     None => self.fault(Fault::deck("Press a word above first. Then this goes in front of it")),
                 }
             }
-            Guide::More => self.walk.layer = None,
+            Guide::More => self.walk.sheet = (self.walk.sheet + 1) % self.sheets(),
             Guide::Any => {
                 let Some(q) = QUESTIONS.get(self.walk.step) else { return };
                 let luck = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize / 1000);
                 // Never silence, and never a language nobody asked for.
-                let sung = if q.layer == "LANGUAGE" { 1 } else { q.what.len() };
-                let (word, _) = q.what[luck % sung];
+                let there = |w: &str| w == "no vocals" || self.tags.iter().any(|t| words::split(t).2 == w);
+                let new: Vec<usize> = (0..if q.layer == "LANGUAGE" { 1 } else { q.what.len() }).filter(|i| !there(q.what[*i].0)).collect();
+                let Some(at) = new.get(luck % new.len().max(1)).copied() else { return };
+                let word = q.what[at].0;
+                self.walk.sheet = at / SHEET;
                 let how = q.how[luck / 97 % q.how.len()];
-                if word == "no vocals" || q.layer == "LANGUAGE" || how.split(' ').any(|h| word.contains(h)) {
+                if q.layer == "LANGUAGE" || how.split(' ').any(|h| word.contains(h)) {
                     self.lay(word.into())
                 } else {
                     self.lay(format!("{how} {word}"))
@@ -239,20 +266,21 @@ impl App {
             }
             Guide::Layer(i) => {
                 let Some(t) = self.tags.get(i) else { return };
-                let (q, ..) = words::split(t);
+                let (q, _, word) = words::split(t);
                 if q < 5 && q != self.walk.step {
                     self.step_to(q);
+                }
+                if let Some(at) = QUESTIONS.get(q).and_then(|q| q.what.iter().position(|w| w.0 == word)) {
+                    self.walk.sheet = at / SHEET;
                 }
                 self.walk.layer = Some(i);
             }
             Guide::Off(i) => {
                 if i < self.tags.len() {
-                    let gone = self.tags.remove(i);
-                    if gone == "no vocals" && self.sing == Sing::Nobody {
-                        self.sing = Sing::Suno;
-                    }
+                    let mut tags = self.tags.clone();
+                    tags.remove(i);
                     self.walk.layer = None;
-                    self.edited();
+                    self.put(tags);
                 }
             }
             Guide::Avoid(i) => {
@@ -325,6 +353,8 @@ impl App {
                 self.armed = false;
                 if self.sing == Sing::Mine {
                     self.focus = Some(Field::Part);
+                } else if self.sing == Sing::Claude {
+                    self.focus = Some(Field::Idea);
                 }
             }
             Guide::Fix(i, j) => {
@@ -396,20 +426,24 @@ impl App {
             0..5 if self.in_hand().is_some() => {
                 let (_, h, w) = self.in_hand().unwrap_or_default();
                 let more = if h.is_empty() && !QUESTIONS[s].how.is_empty() {
-                    format!("What kind of {w}? Pick a word below, or press NEXT.")
+                    format!("What kind of {w}? Or press more words, as many as you like. Then NEXT.")
                 } else {
-                    format!("\"{h} {w}\". Press + for another, or NEXT.").replace("\" ", "\"")
+                    format!("\"{h} {w}\". Press more words, as many as you like, or NEXT.").replace("\" ", "\"")
                 };
                 if s == 0 { format!("{more} This is already enough to make a song.") } else { more }
             }
-            0..5 => format!("{} Press one, or press NEXT to let Suno decide.", QUESTIONS[s].ask),
+            0..5 => format!("{} Press as many as you like, or press NEXT and it is decided for you.", QUESTIONS[s].ask),
             AVOID => "Press what you don't want to hear, or press NEXT.".into(),
-            SHAPE if self.song_parts().is_empty() => "Press a shape. SIMPLE SONG is a good first one. Or press NEXT and Suno decides.".into(),
+            SHAPE if self.song_parts().is_empty() => {
+                "Press a shape. SIMPLE SONG is a good first one. Or press NEXT and it is decided for you.".into()
+            }
             SHAPE => "The parts are on the right now. Press NEXT to say how each one should sound.".into(),
             DIRECTIONS => "Pick a part, then press how it should sound. One or two for each part is plenty. Or press NEXT.".into(),
             WORDS if self.sing == Sing::Mine => "Write one part at a time. Then press NEXT.".into(),
-            WORDS => "Suno can write the words, or you can. Press one, then NEXT.".into(),
+            WORDS if self.wordsmith() == Sing::Claude => self.ideas_next(),
+            WORDS => "Who writes the words? Press one, then NEXT.".into(),
             TRICKY => "Suno may sing these wrong. Press the way that is right, or press NEXT.".into(),
+            _ if !self.by_suno() => return (1, self.write_next().1),
             _ => return (1, self.make_next()),
         };
         (1, text)
@@ -447,32 +481,54 @@ mod tests {
     }
 
     #[test]
-    fn layers_are_built_from_an_adjective_and_a_word_and_plus_adds_one() {
+    fn every_word_adds_and_the_same_one_again_takes_it_away() {
         let mut a = app();
         press(&mut a, "slow");
         assert!(a.tags.is_empty(), "nothing to put it in front of");
         press(&mut a, "blues");
         press(&mut a, "slow");
         press(&mut a, "folk");
-        assert_eq!(a.tags, ["slow folk"], "another word takes its place and keeps the adjective");
+        assert_eq!(a.tags, ["slow blues", "folk"], "another word is one more");
         a.guide(Guide::Step(2));
         press(&mut a, "cello");
         press(&mut a, "mournful");
-        a.guide(Guide::More);
         press(&mut a, "piano");
-        assert_eq!(a.style_text(), "slow folk, mournful cello, piano");
-        press(&mut a, "cello");
-        assert_eq!((a.tags.len(), a.walk.layer), (3, Some(1)), "a word that is there already is taken in hand");
+        assert_eq!(a.style_text(), "slow blues, folk, mournful cello, piano");
+        a.guide(Guide::Layer(2));
         press(&mut a, "mournful");
-        assert_eq!(a.tags[1], "cello");
+        assert_eq!(a.tags[2], "cello", "one from before is changed by its layer");
         press(&mut a, "cello");
-        assert_eq!(a.tags, ["slow folk", "piano"]);
-        a.own.set("hurdy-gurdy");
+        assert_eq!(a.tags, ["slow blues", "folk", "piano"]);
+        a.own.set("nose flute, musical saw");
         a.own_word();
-        assert_eq!(a.style_text(), "slow folk, piano, hurdy-gurdy");
+        assert_eq!(a.style_text(), "slow blues, folk, piano, nose flute, musical saw");
         a.guide(Guide::Step(3));
+        press(&mut a, "duet");
         press(&mut a, "no vocals");
-        assert_eq!(a.sing, Sing::Nobody);
+        assert_eq!((a.sing, a.tags.contains(&"duet".into())), (Sing::Nobody, false));
+        press(&mut a, "raspy");
+        assert_eq!((a.sing, a.tags.contains(&"no vocals".into())), (Sing::Suno, false), "somebody sings after all");
+    }
+
+    #[test]
+    fn a_song_has_as_many_instruments_as_one_wants() {
+        let mut a = app();
+        a.guide(Guide::Step(2));
+        let all = QUESTIONS[2].what;
+        for i in 0..40 {
+            a.guide(Guide::What(i));
+        }
+        assert_eq!(a.tags.len(), 40);
+        assert!(all[..40].iter().all(|w| a.style_text().contains(w.0)));
+        // Every sheet, and round again.
+        assert_eq!(a.sheets(), 4);
+        (0..4).for_each(|_| a.guide(Guide::More));
+        assert_eq!((a.walk.sheet, a.tags.len()), (0, 40));
+        a.guide(Guide::Layer(30));
+        assert_eq!(a.walk.sheet, 1, "its word is in sight");
+        // Only Suno's own box ends it, and says so.
+        (40..all.len()).for_each(|i| a.guide(Guide::What(i)));
+        assert!(a.tags.len() > 60 && a.style_text().len() <= LETTERS, "{}", a.tags.len());
     }
 
     #[test]

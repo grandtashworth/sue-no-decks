@@ -398,7 +398,7 @@ mod tests {
         let hits = (0..64).map(|i| note(0.35 + i as f32 * 0.6, 0.4 + i as f32 * 0.6, if i % 2 == 0 { 36 } else { 38 }));
         let mut hits: Vec<Note> = hits.collect();
         hits.extend((0..8).map(|i| note(0.35 + i as f32 * 4.8, 1.0 + i as f32 * 4.8, 49)));
-        let b = beats(&[Track { name: "Drums".into(), drums: true, notes: hits }], 100.3);
+        let b = beats(&[Track { name: "Drums".into(), drums: true, notes: hits, ..Track::default() }], 100.3);
         assert!((b[0] - 0.35).abs() < 0.03 && (b[40] - b[0] - 24.0).abs() < 0.05, "{} {}", b[0], b[40] - b[0]);
     }
 

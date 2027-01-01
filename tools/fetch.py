@@ -188,9 +188,12 @@ def whole(p, go):
 
 
 def credits(packs):
+    # Those that tools/real.py made have the same facts in a list of their own.
+    real = HOME / "real.json"
+    packs = packs + [p for p in (json.loads(real.read_text()) if real.exists() else []) if p["name"] not in {q["name"] for q in packs}]
     text = ["# Credits\n\nThe sounds these people recorded and gave away. The desk doesn't come with them: `tools/fetch.py get --execute`\ndownloads them from their makers.\n\n",
             "CC-BY and CC-BY-SA ask for the maker's name wherever the sounds are used, so put it with a song you publish.\n\n| Pack | By | Licence |\n|---|---|---|\n"]
-    text += [f"| [{p['name']}]({p['page']}) | {p['credit']} | {p['licence']} |\n" for p in sorted(packs, key=lambda p: p["name"].lower())]
+    text += [f"| [{p['name']}]({p.get('page') or p['from']}) | {p['credit']} | {p['licence']} |\n" for p in sorted(packs, key=lambda p: p["name"].lower())]
     (HOME / "CREDITS.md").write_text("".join(text))
 
 

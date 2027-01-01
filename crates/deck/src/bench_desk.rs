@@ -7,6 +7,7 @@ use crate::material::{BRASS, Solid, Stuff};
 use crate::paint::{Face, Painter, Rect, Rgb, blend, ink};
 use decks_core::kit::KIT;
 use decks_core::meter::{LOUD, Meter, Touch};
+use decks_core::recipe;
 use decks_core::song::{LANES, SLOTS, Song};
 
 /// Red, amber and plain green mean something on this desk, so sounds have other colours.
@@ -103,25 +104,34 @@ impl Desk {
         side.left(12.0);
         let own = b.held.is_some_and(|s| s >= KIT.len() && b.song.pad(s).is_some());
         let plain = b.song.music.is_empty();
-        let h = (side.h * 0.128).min(37.0);
+        let sorts = recipe::sorts(&b.song.music);
+        let alone = plain || sorts.len() < 2;
+        // Three dials are enough to begin with.
+        let more = app.config.more;
+        let h = if more { (side.h * 0.106).min(37.0) } else { (side.h * 0.2).min(52.0) };
         let mut set = |mut row: Rect, down, up, name, value: String| {
             // The desk's own plain sounds have no players who could do it another way.
-            let dead = plain && matches!(down, Make::Style(_) | Make::Effects(_) | Make::Weird(_) | Make::Hand(_));
+            let dead =
+                alone && matches!(down, Make::Sort(_)) || plain && matches!(down, Make::Style(_) | Make::Effects(_) | Make::Weird(_) | Make::Hand(_));
             out.push(key(row.left(38.0).inset(2.0), Act::Make(down), "<", false, Tone::Green, dead));
             out.push(key(row.right(38.0).inset(2.0), Act::Make(up), ">", false, Tone::Green, dead));
             out.push(Widget { at: row.inset(2.0), act: Act::Nothing, look: Look::Readout { name, value, tone: Tone::Green } });
         };
-        let music = if b.song.music.is_empty() { "PLAIN".into() } else { b.song.music.clone() };
+        let music = if plain { "PLAIN".into() } else { recipe::family(&b.song.music).to_string() };
         set(side.top(h), Make::Music(false), Make::Music(true), "KIND OF MUSIC", music);
+        let which = if alone || sorts[0].name == b.song.music { "ANY".into() } else { b.song.music.clone() };
+        set(side.top(h), Make::Sort(false), Make::Sort(true), "WHICH ONE", which);
         let mood = if b.song.mood.is_empty() { "ANY".into() } else { b.song.mood.clone() };
         set(side.top(h), Make::Mood(false), Make::Mood(true), "MOOD", mood);
-        let style = if b.song.style.is_empty() { "AS THE MUSIC".into() } else { b.song.style.clone() };
-        set(side.top(h), Make::Style(false), Make::Style(true), "PLAYED LIKE", style);
-        let effects = if b.song.effects.is_empty() { "AS THE MUSIC".into() } else { b.song.effects.clone() };
-        set(side.top(h), Make::Effects(false), Make::Effects(true), "EFFECTS", effects);
-        let hand = if b.song.hand.is_empty() { "WHAT SUITS".into() } else { b.song.hand.clone() };
-        set(side.top(h), Make::Hand(false), Make::Hand(true), "STRUCK WITH", hand);
-        set(side.top(h), Make::Weird(false), Make::Weird(true), "HOW WEIRD", ["NOT", "A BIT", "STRANGE", "VERY"][b.song.weird.min(3)].into());
+        if more {
+            let style = if b.song.style.is_empty() { "AS THE MUSIC".into() } else { b.song.style.clone() };
+            set(side.top(h), Make::Style(false), Make::Style(true), "PLAYED LIKE", style);
+            let effects = if b.song.effects.is_empty() { "AS THE MUSIC".into() } else { b.song.effects.clone() };
+            set(side.top(h), Make::Effects(false), Make::Effects(true), "EFFECTS", effects);
+            let hand = if b.song.hand.is_empty() { "WHAT SUITS".into() } else { b.song.hand.clone() };
+            set(side.top(h), Make::Hand(false), Make::Hand(true), "STRUCK WITH", hand);
+            set(side.top(h), Make::Weird(false), Make::Weird(true), "HOW WEIRD", ["NOT", "A BIT", "STRANGE", "VERY"][b.song.weird.min(3)].into());
+        }
         side.top(3.0);
         let keys = [
             (Make::Chop, if b.chopping { "LISTENING.." } else { "CHOP A SONG.." }, b.chopping, false),
@@ -164,24 +174,28 @@ impl Desk {
         let none = b.song.blocks.is_empty();
         let picked = b.picked.is_some();
         let run = app.running();
-        let mut bar = r.top(42.0);
+        let more = app.config.more;
+        let mut bar = r.top(if more { 42.0 } else { 50.0 });
+        out.push(key(bar.right(130.0).inset(2.0), Act::Make(Make::More), if more { "FEWER KEYS" } else { "MORE KEYS" }, more, Tone::Green, false));
         let speed = bar.right(220.0);
+        let wide = bar.w / 8.0;
+        let play = if run {
+            "PAUSE"
+        } else if b.waits() {
+            "WAIT.."
+        } else {
+            "PLAY THE SONG"
+        };
         let keys = [
-            (Make::Play, if run { "PAUSE" } else { "PLAY SONG" }, run, none),
-            (Make::Start, "FROM THE START", false, none),
-            (Make::Surprise, "SURPRISE ME", none, false),
-            (Make::Add, "ADD AT THE LINE", false, b.held.is_none()),
-            (Make::Copy, "COPY BLOCK", false, !picked),
-            (Make::Remove, "REMOVE BLOCK", false, !picked),
-            (Make::Undo, "UNDO", false, false),
-            (Make::Again, "CLEAR THE SONG", false, none),
-            (Make::ToTracks, "TO ALL TRACKS", false, none),
-            (Make::ToDeck, "TO CUT + REMIX", false, none),
-            (Make::Save, "SAVE SONG AS..", false, none),
+            (Make::Play, play, run, Tone::Green, none, 2.0),
+            (Make::Surprise, "SURPRISE ME", none, Tone::Amber, false, 1.7),
+            (Make::Keep, "KEEP IT", false, Tone::Amber, none, 1.1),
+            (Make::Copy, "COPY BLOCK", false, Tone::Green, !picked, 1.2),
+            (Make::Remove, "REMOVE BLOCK", false, Tone::Green, !picked, 1.2),
+            (Make::Undo, "UNDO", false, Tone::Green, false, 0.8),
         ];
-        let n = keys.len();
-        for (i, (m, name, lit, dead)) in keys.into_iter().enumerate() {
-            out.push(key(bar.cell(i, n, 1).inset(2.0), Act::Make(m), name, lit, Tone::Green, dead));
+        for (m, name, lit, tone, dead, w) in keys {
+            out.push(key(bar.left(wide * w).inset(2.0), Act::Make(m), name, lit, tone, dead));
         }
         out.push(key(speed.cell(0, 3, 1).inset(2.0), Act::Make(Make::Slower), "SLOWER", false, Tone::Green, false));
         let value = format!("{:.0}", b.song.bpm);
@@ -191,7 +205,21 @@ impl Desk {
             look: Look::Readout { name: "BEATS/MIN", value, tone: Tone::Green },
         });
         out.push(key(speed.cell(2, 3, 1).inset(2.0), Act::Make(Make::Faster), "FASTER", false, Tone::Green, false));
-        self.part_row(app, r.top(40.0), out);
+        if more {
+            let row = r.top(36.0);
+            let keys = [
+                (Make::Start, "FROM THE START", none),
+                (Make::Add, "ADD AT THE LINE", b.held.is_none()),
+                (Make::Again, "CLEAR THE SONG", none),
+                (Make::ToTracks, "TO ALL TRACKS", none),
+                (Make::ToDeck, "TO CUT + REMIX", none),
+                (Make::Save, "SAVE SONG AS..", none),
+            ];
+            for (i, (m, name, dead)) in keys.into_iter().enumerate() {
+                out.push(key(row.cell(i, 6, 1).inset(2.0), Act::Make(m), name, false, Tone::Green, dead));
+            }
+            self.part_row(app, r.top(40.0), out);
+        }
         r.top(4.0);
         let (levels, _) = app.meters();
         let head = (app.beat() * FINE) as u32;

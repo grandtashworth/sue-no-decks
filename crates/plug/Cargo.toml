@@ -1,0 +1,21 @@
+[package]
+name = "sue-no-decks-plug"
+description = "Runs audio plugins (CLAP) for the desk, in a program of their own: one that crashes takes nothing with it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+decks-core.workspace = true
+decks-score.workspace = true
+serde_json.workspace = true
+clack-host = "0.2"
+rustix = { version = "1", features = ["fs"] }
+clack-extensions = { version = "0.2", features = ["clack-host", "audio-ports", "params", "latency", "render"] }
+
+# Not the workspace's: opening somebody else's library can't be checked by Rust. It is done in one place.
+[lints.rust]
+unsafe_code = "deny"

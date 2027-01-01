@@ -3,24 +3,30 @@
 pub mod audio;
 pub mod band;
 pub mod beat;
+pub mod beats;
 pub mod board;
 pub mod cast;
 pub mod console;
 pub mod files;
 pub mod fx;
 mod gear;
+pub mod gm;
 pub mod hear;
+pub mod jam;
 pub mod jury;
 pub mod kit;
 pub mod ledger;
 pub mod library;
+pub mod likeness;
 pub mod limits;
 pub mod listen;
 pub mod live;
 pub mod meter;
 pub mod mine;
 pub mod mood;
+pub mod moves;
 pub mod music;
+pub mod noise;
 pub mod patch;
 pub mod pattern;
 pub mod pedals;
@@ -31,12 +37,19 @@ pub mod real;
 pub mod recipe;
 pub mod replay;
 pub mod rewrite;
+pub mod ring;
+pub mod rolo;
 pub mod rudiments;
 pub mod shelf;
 pub mod song;
+pub mod stereo;
+pub mod stretches;
 pub mod touch;
 pub mod tracks;
+pub mod voices;
+pub mod vox;
 pub mod words;
+pub mod write;
 
 pub use console::{Entry, Fault, Level, Origin};
 
@@ -63,6 +76,20 @@ pub fn state_dir() -> PathBuf {
 /// The song library: the catalogue, and the sound of downloaded songs.
 pub fn data_dir() -> PathBuf {
     base("XDG_DATA_HOME", ".local/share")
+}
+
+/// What came with the program: `share` or `lib` beside the `bin` it is in. So the whole tree can stand
+/// anywhere, in /usr as well as on a stick.
+pub fn came_with(kind: &str, name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let there = exe.parent()?.parent()?.join(kind).join("sue-no-decks").join(name);
+    there.exists().then_some(there)
+}
+
+/// The person's own, or else what came with the program.
+pub fn shared(name: &str) -> PathBuf {
+    let own = data_dir().join(name);
+    if own.exists() { own } else { came_with("share", name).unwrap_or(own) }
 }
 
 /// Write beside the file and swap it in, so a crash never leaves half a file.

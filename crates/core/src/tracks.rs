@@ -3,6 +3,9 @@
 //! time as it is heard, so a change to it never has to be waited for.
 
 use crate::audio::{Clip, Frame, RATE};
+use crate::beat::{self, Tempo};
+use crate::moves::Moves;
+use crate::ring::Ring;
 use crate::song::rounded;
 use crate::{Fault, write_file};
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,8 @@ pub struct Reel {
     frames: Vec<[i16; 2]>,
     /// How loud it is all along, `FINE` times a second.
     pub shape: Vec<f32>,
+    /// How high it is there: 0 is all bass, 255 all hiss.
+    pub tone: Vec<u8>,
     long: usize,
 }
 
@@ -39,13 +44,15 @@ impl Reel {
         Reel {
             frames: c.frames.iter().map(|f| f.map(short)).collect(),
             shape: c.frames.chunks(RATE as usize / FINE).map(top).collect(),
+            tone: c.frames.chunks(RATE as usize / FINE).map(tone).collect(),
             long: c.frames.len(),
         }
     }
 
     /// Only what it looks like, to draw a page without a real song.
     pub fn picture(shape: Vec<f32>) -> Reel {
-        Reel { frames: vec![], long: shape.len() * RATE as usize / FINE, shape }
+        let tone = shape.iter().enumerate().map(|(i, v)| (v * 90.0 + 70.0 + 70.0 * (i as f32 * 0.021).sin()) as u8).collect();
+        Reel { frames: vec![], long: shape.len() * RATE as usize / FINE, shape, tone }
     }
 
     pub fn len(&self) -> usize {
@@ -58,6 +65,23 @@ impl Reel {
 
     pub fn seconds(&self) -> f32 {
         self.long as f32 / RATE as f32
+    }
+
+    fn frame(&self, i: usize) -> Frame {
+        self.frames[i].map(|v| f32::from(v) / 32767.0)
+    }
+
+    /// The steady beat in it, if there is one. A minute and a half is enough to tell.
+    pub fn tempo(&self) -> Option<Tempo> {
+        let n = self.len().min(RATE as usize * 180);
+        let some: Vec<Frame> = (0..n).map(|i| self.frame(i)).collect();
+        let slow = crate::audio::resample(&some, f64::from(RATE) / f64::from(beat::RATE));
+        beat::tempo(&slow.iter().map(|f| (f[0] + f[1]) * 0.5).collect::<Vec<_>>())
+    }
+
+    /// Where this sound can go round without a seam.
+    pub fn ring(&self) -> Option<Ring> {
+        Ring::find(self.len(), |i| self.frame(i))
     }
 
     /// How loud this stretch is, without its silences.
@@ -82,6 +106,17 @@ pub struct By {
     pub turn: usize,
 }
 
+/// A note or a sample that is inside a track's sound, to show what is played when.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    pub at: f32,
+    pub long: f32,
+    /// How high, as in MIDI.
+    pub note: u8,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Track {
@@ -96,6 +131,13 @@ pub struct Track {
     pub kind: Option<decks_score::Kind>,
     /// Whose sounds the other instruments are.
     pub thanks: Vec<String>,
+    /// -1 is left, 1 is right.
+    #[serde(skip_serializing_if = "middle")]
+    pub pan: f32,
+    #[serde(skip_serializing_if = "Moves::is_empty")]
+    pub moves: Moves,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
 }
 
 /// A sound at a place in the song.
@@ -111,8 +153,20 @@ pub struct Piece {
     pub from: f32,
     pub long: f32,
     pub level: f32,
+    /// How it goes round without a seam. Nothing: it starts again from its beginning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ring: Option<Ring>,
     /// The song's own track that is silent meanwhile.
     pub over: Option<PathBuf>,
+    /// How fast it goes by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<Tempo>,
+    /// It was bent bar by bar to follow the song.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub warped: bool,
+    /// It comes again after so many bars, to the end of the song. 0: only once.
+    #[serde(skip_serializing_if = "once")]
+    pub every: usize,
     /// Whose sounds these are, to thank them.
     pub thanks: Vec<String>,
 }
@@ -135,6 +189,20 @@ pub struct Table {
     pub bars: Vec<f32>,
     pub tracks: Vec<Track>,
     pub pieces: Vec<Piece>,
+    /// All of it is a loop this long, in seconds: what still sounds at the end is heard at the beginning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<f32>,
+    /// What is done to all of it together.
+    #[serde(skip_serializing_if = "Moves::is_empty")]
+    pub moves: Moves,
+}
+
+fn middle(p: &f32) -> bool {
+    *p == 0.0
+}
+
+fn once(n: &usize) -> bool {
+    *n == 0
 }
 
 impl Table {
@@ -153,14 +221,7 @@ impl Table {
                 }),
             }
         }
-        Ok(Table {
-            song: Some(dir.to_path_buf()),
-            title: raw.song.title.clone(),
-            beats: raw.song.beats.clone(),
-            bars: vec![],
-            tracks,
-            pieces: vec![],
-        })
+        Ok(Table { song: Some(dir.to_path_buf()), title: raw.song.title.clone(), beats: raw.song.beats.clone(), tracks, ..Default::default() })
     }
 
     pub fn load(file: &Path) -> Result<Table, Fault> {
@@ -184,6 +245,31 @@ impl Table {
         // Before the first beat and after the last there is nothing to hold on to.
         let (first, last) = (self.beats[0], self.beats[self.beats.len() - 1]);
         if t < first - 1.0 || t > last + 1.0 { t.max(0.0) } else { near }
+    }
+
+    /// Bars at this speed from here on, for a table that has none of its own: twenty minutes of them.
+    pub fn count_by(&mut self, t: Tempo) {
+        let first = t.first.rem_euclid(t.gap * 4.0);
+        self.beats = (0..(1200.0 / t.gap) as usize).map(|i| first + i as f32 * t.gap).collect();
+        self.bars = self.beats.iter().step_by(4).copied().collect();
+    }
+
+    /// When a piece that comes again does so, without the first time. `whole` is how long the song itself is.
+    pub fn again(&self, p: &Piece, whole: f32) -> Vec<f32> {
+        if p.every == 0 {
+            return vec![];
+        }
+        let end = self.end().max(whole);
+        let bars = self.bar_times();
+        let i = bars.partition_point(|b| *b <= p.at + 0.02).saturating_sub(1);
+        let bar = self.bar_at(p.at);
+        let one = bar.0 as f32 * bar.1;
+        let at = |k: usize| match (bars.get(i), bars.get(i + k * p.every)) {
+            (Some(a), Some(b)) => p.at + b - a,
+            _ => p.at + (k * p.every) as f32 * one,
+        };
+        // What would begin with the last breath of the song isn't worth it.
+        (1..2000).map(at).take_while(|t| *t < end - 0.2).collect()
     }
 
     /// Where the last sound ends that was put there.
@@ -298,6 +384,8 @@ impl Table {
         let at = |t: f32| (f64::from(t.max(0.0)) * f64::from(RATE)).round() as usize;
         let gain = |db: f32| 10f32.powf(db / 20.0);
         let mut m = Mix::default();
+        let own = self.tracks.iter().filter(|t| t.stem.is_some()).filter_map(|t| sound(Ask::Track(t)));
+        let whole = own.map(|r| r.seconds()).fold(0f32, f32::max);
         for (i, t) in self.tracks.iter().enumerate() {
             let Some((stem, r)) = t.stem.as_ref().and_then(|f| Some((f, sound(Ask::Track(t))?))) else { continue };
             // It keeps its length when it is silent, so the song doesn't end sooner.
@@ -307,13 +395,28 @@ impl Table {
             }
             let over = self.pieces.iter().filter(|p| p.over.as_ref() == Some(stem) && self.heard(p.track));
             let holes = over.map(|p| (at(p.at), at(p.end()))).collect();
-            m.voices.push(Voice { track: i, at: 0, end: r.len(), from: 0, gain: gain(t.level), holes, sound: r });
+            m.voices.push(Voice { track: i, at: 0, end: r.len(), from: 0, gain: sides(gain(t.level), t.pan), holes, ring: None, sound: r });
         }
         for p in &self.pieces {
             m.end = m.end.max(at(p.end()));
             let Some(r) = sound(Ask::File(&p.file)).filter(|r| !r.is_empty() && self.heard(p.track)) else { continue };
-            let level = gain(self.tracks[p.track].level + p.level);
-            m.voices.push(Voice { track: p.track, at: at(p.at), end: at(p.end()), from: at(p.from), gain: level, holes: vec![], sound: r });
+            let level = sides(gain(self.tracks[p.track].level + p.level), self.tracks[p.track].pan);
+            for t in std::iter::once(p.at).chain(self.again(p, whole)) {
+                m.end = m.end.max(at(t + p.long));
+                m.voices.push(Voice {
+                    track: p.track,
+                    at: at(t),
+                    end: at(t + p.long),
+                    from: at(p.from),
+                    gain: level,
+                    holes: vec![],
+                    ring: p.ring.and_then(|x| x.sound(r.len())),
+                    sound: r.clone(),
+                });
+            }
+        }
+        if let Some(w) = self.wrap.map(at).filter(|w| *w > 0) {
+            (m.wrap, m.end) = (Some(w), w);
         }
         m
     }
@@ -345,9 +448,10 @@ struct Voice {
     end: usize,
     /// Where in the sound it begins.
     from: usize,
-    gain: f32,
+    gain: Frame,
     /// Where it is silent, because something else is played there.
     holes: Vec<(usize, usize)>,
+    ring: Option<Ring>,
     sound: Arc<Reel>,
 }
 
@@ -355,33 +459,91 @@ struct Voice {
 pub struct Mix {
     voices: Vec<Voice>,
     pub end: usize,
+    wrap: Option<usize>,
+}
+
+/// As loud on each side as it has to be. In the middle nothing changes.
+fn sides(g: f32, pan: f32) -> Frame {
+    [g * (1.0 - pan).clamp(0.0, 1.0), g * (1.0 + pan).clamp(0.0, 1.0)]
+}
+
+/// How high a moment of sound is, by how fast it changes for how loud it is.
+fn tone(f: &[Frame]) -> u8 {
+    let (mut all, mut turns, mut was) = (0f32, 0f32, f.first().map_or(0.0, |x| x[0] + x[1]));
+    for x in f {
+        let v = x[0] + x[1];
+        all += v * v;
+        turns += (v - was) * (v - was);
+        was = v;
+    }
+    let hz = (turns / all.max(1e-9)).sqrt() * RATE as f32 / std::f32::consts::TAU;
+    (((hz.max(60.0) / 90.0).log2() / 6.0).clamp(0.0, 1.0) * 255.0) as u8
 }
 
 impl Mix {
+    /// What all of it looks like together. Worked out from what its sounds look like, so it is there at once.
+    pub fn picture(&self) -> Reel {
+        let each = RATE as usize / FINE;
+        let n = self.end.div_ceil(each);
+        let (mut all, mut high) = (vec![0f32; n], vec![0f32; n]);
+        for v in &self.voices {
+            let g = v.gain[0].max(v.gain[1]);
+            let (a, from, long) = (v.at / each, v.from / each, v.sound.shape.len().max(1));
+            for i in a..v.end.div_ceil(each).min(n) {
+                let x = from + i - a;
+                let x = v.ring.map_or(x, |r| r.place(x * each) / each) % long;
+                let s = v.sound.shape.get(x).copied().unwrap_or(0.0) * g;
+                all[i] += s * s;
+                high[i] += s * s * f32::from(v.sound.tone.get(x).copied().unwrap_or(0));
+            }
+        }
+        let tone = high.iter().zip(&all).map(|(h, a)| (h / a.max(1e-9)) as u8).collect();
+        Reel { frames: vec![], shape: all.into_iter().map(|a| a.sqrt().min(1.0)).collect(), tone, long: self.end }
+    }
+
     pub fn frame(&self, i: usize) -> Frame {
         self.sum(i, None).map(rounded)
     }
 
+    /// All of it, louder than full where it is.
+    pub fn raw(&self) -> Vec<Frame> {
+        (0..self.end).map(|i| self.sum(i, None)).collect()
+    }
+
     fn sum(&self, i: usize, only: Option<usize>) -> Frame {
         let mut out = [0f32; 2];
+        self.pour(i, only, &mut out);
+        // What is still sounding at the end of a loop belongs to its beginning, however long it lasts.
+        if let Some(w) = self.wrap {
+            let last = self.voices.iter().map(|v| v.end).max().unwrap_or(0);
+            for i in (1..).map(|n| i + n * w).take_while(|i| *i < last) {
+                self.pour(i, only, &mut out);
+            }
+        }
+        out
+    }
+
+    fn pour(&self, i: usize, only: Option<usize>, out: &mut Frame) {
         for v in self.voices.iter().filter(|v| only.is_none_or(|t| v.track == t)) {
             if i < v.at || i >= v.end {
                 continue;
             }
-            let mut g = v.gain;
             // Its own beginning has no click in it, and where it was cut there would be one.
-            g *= (((i - v.at + 1).min(v.end - i)) as f32 / SOFT as f32).min(1.0);
+            let mut g = (((i - v.at + 1).min(v.end - i)) as f32 / SOFT as f32).min(1.0);
             for (a, b) in &v.holes {
                 if i + SOFT > *a && i < *b + SOFT {
                     let inside = (i + SOFT - a).min(b + SOFT - i) as f32 / SOFT as f32;
                     g *= (1.0 - inside).max(0.0);
                 }
             }
-            let f = v.sound.frames[(v.from + i - v.at) % v.sound.frames.len()];
-            out[0] += f32::from(f[0]) * g / 32767.0;
-            out[1] += f32::from(f[1]) * g / 32767.0;
+            let x = v.from + i - v.at;
+            let f = match &v.ring {
+                Some(r) => r.frame(x, |i| v.sound.frame(i)),
+                None => v.sound.frame(x % v.sound.len()),
+            };
+            out[0] += f[0] * g * v.gain[0];
+            out[1] += f[1] * g * v.gain[1];
         }
-        out
     }
 
     /// Every track that is heard, by itself and as loud as it is heard, all of them as long as the song.
@@ -407,6 +569,31 @@ impl Mix {
     pub fn render(&self) -> Clip {
         Clip { frames: self.stretch(0, self.end) }
     }
+}
+
+/// A sound with each of these places (the first of a pair) where the second says, in frames. What is
+/// between two of them is stretched evenly.
+pub fn warp(c: &Clip, marks: &[(usize, usize)]) -> Clip {
+    let Some((first, last)) = marks.first().zip(marks.last()) else { return Clip::default() };
+    let soft = RATE as usize / 100;
+    let mut out = vec![[0f32; 2]; last.1.saturating_sub(first.1)];
+    for w in marks.windows(2) {
+        let ((a, x), (b, y)) = (w[0], w[1]);
+        if b <= a || y <= x {
+            continue;
+        }
+        // A little more than it needs, to fade into the next.
+        let more = (soft * (b - a)).div_ceil(y - x);
+        let part = c.slice(a.min(c.frames.len())..(b + more).min(c.frames.len())).stretch_to(y - x + soft);
+        let at = x - first.1;
+        for (i, f) in part.frames.iter().enumerate() {
+            let Some(o) = out.get_mut(at + i) else { break };
+            let up = if at == 0 { 1.0 } else { (i as f32 / soft as f32).min(1.0) };
+            let g = up.min((part.frames.len() - i) as f32 / soft as f32).min(1.0);
+            *o = [o[0] + f[0] * g, o[1] + f[1] * g];
+        }
+    }
+    Clip { frames: out }
 }
 
 /// A Reaper project with these files on its tracks, all from the start. Its own text format, which is public.
@@ -526,9 +713,53 @@ mod tests {
     }
 
     #[test]
+    fn a_ring_goes_round_and_what_rings_on_is_heard_at_the_beginning() {
+        let long = RATE as usize * 3;
+        let tone = Clip { frames: (0..long).map(|i| [(i as f32 / RATE as f32 * 997.0).sin() * 0.3; 2]).collect() };
+        let reel = Arc::new(Reel::new(&tone));
+        let mut t = Table::default();
+        t.add(&[("pad".into(), "pad".into(), 3.0)], 0.0, true);
+        t.pieces[0].long = 20.0;
+        let step = |m: &Mix| m.stretch(RATE as usize, RATE as usize * 19).windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0f32, f32::max);
+        let hard = step(&t.mix(|_| Some(reel.clone())));
+        t.pieces[0].ring = reel.ring();
+        let soft = step(&t.mix(|_| Some(reel.clone())));
+        assert!(soft < 0.3 * 997.0 / RATE as f32 * 1.1 && hard > soft * 2.0, "{hard} {soft}");
+        let back: Table = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back, t);
+        // Two seconds that begin at 3 in a loop of 4: the second one is heard at the start.
+        let mut t = Table { wrap: Some(4.0), ..Default::default() };
+        t.add(&[("bell".into(), "bell".into(), 2.0)], 3.0, true);
+        let m = t.mix(|_| Some(flat(0.2, 2.0)));
+        let at = |s: f32| m.frame((s * RATE as f32) as usize)[0];
+        assert_eq!(m.end, RATE as usize * 4);
+        assert!((at(0.5) - 0.2).abs() < 1e-3 && (at(3.5) - 0.2).abs() < 1e-3 && at(2.0) == 0.0);
+        assert!((at(0.0) - 0.2).abs() < 1e-3 && (m.frame(m.end - 1)[0] - 0.2).abs() < 1e-3, "no hole at the seam");
+    }
+
+    #[test]
     fn places_hold_on_to_the_beat_of_the_song() {
         let t = Table { beats: vec![0.3, 0.8, 1.31, 1.8, 2.3, 2.8], ..Default::default() };
         assert_eq!((t.snap(1.2, false), t.snap(1.2, true), t.snap(9.0, false)), (1.31, 0.3, 9.0));
         assert_eq!(Table::default().snap(1.3, false), 1.5);
+    }
+
+    #[test]
+    fn a_piece_comes_again_and_stands_on_its_side() {
+        let r = Arc::new(Reel::new(&Clip { frames: vec![[0.5; 2]; RATE as usize] }));
+        let track = |pan| Track { pan, ..Default::default() };
+        let mut t = Table { tracks: vec![track(-1.0), track(0.0)], ..Default::default() };
+        t.count_by(Tempo { gap: 0.5, first: 0.5 });
+        assert_eq!((t.bpm(), t.bar_at(3.0).0, t.bar_times()[1]), (120.0, 4, 2.5));
+        t.pieces = vec![Piece { at: 1.0, long: 1.0, every: 2, ..Default::default() }, Piece { track: 1, at: 0.0, long: 10.0, ..Default::default() }];
+        assert_eq!(t.again(&t.pieces[0], 0.0), [5.0, 9.0]);
+        assert_eq!(t.again(&t.pieces[0], 14.0), [5.0, 9.0, 13.0]);
+        t.tracks[1].quiet = true;
+        let m = t.mix(|_| Some(r.clone()));
+        let at = |s: f32| m.frame((s * RATE as f32) as usize);
+        assert!(at(1.5)[0] > 0.4 && at(1.5)[1] == 0.0 && at(5.5)[0] > 0.4 && at(3.0)[0] == 0.0);
+        let p = m.picture();
+        assert_eq!(p.shape.len(), 10 * FINE);
+        assert!(p.shape[75] > 0.4 && p.shape[150] == 0.0);
     }
 }

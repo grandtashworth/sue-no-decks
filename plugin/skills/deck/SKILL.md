@@ -29,6 +29,14 @@ STEP BY STEP is the page for someone new. It fills the same boxes `deck_write` d
 
 `deck_build` works the BUILD A SONG page: pads on top, blocks on lines below, all of it free and local. Call it with nothing to read the pads first. When someone doesn't know where to start, use `surprise` and then change one thing at a time. `chop` turns one of their own songs into pads. Set `music` to a kind of music first, then `surprise`; `weird` (0-3) makes it odder. The desk's own bass, chords and lead are in A minor or A major; beside someone's own music use only its drums unless you know the key. Positions are in beats, 4 to a bar, and parts are usually 4 or 8 bars long.
 
+MAKE A SONG has three makers: THIS COMPUTER (free, offline), CLAUDE (a separate small Claude composes for the band) and SUNO. `song_maker` in `deck_status` says which is picked. `ideas` is the person's stack of ideas for the words: when they ask you for lyrics, write from all of those and put the result in the script with `deck_write`.
+
+On MAKE A SONG, THIS COMPUTER makes A RECORDING without the internet: free, a few minutes, and it sings the words if there are any. AT ONCE is the desk's own band, a second later. MY RECORDS, under 1 GET A SONG, is the person's Brennan: search, hear, and LEARN THEIR SOUND.
+
+When a song should sound like a certain band, send them to BAND SOUND under 4 FINISH IT. It works on the song in the player, THE BAND or all tracks, and learns any band from a folder of their own records with LEARN A BAND FROM ITS RECORDS. It measures tone, not playing: it can't turn a sampled guitar into a played one, so don't promise that.
+
+When they want to hear something at once and can't say what, don't ask: send them to THE BAND (F6). They press any instruments, or a band that is ready, then PLAY, and SOMETHING NEW until it is what they feel. `band` in `deck_status` says who is in it. `play_key` says what PLAY at the bottom plays now.
+
 ## Samples, parts and scores
 
 - `speed` in `deck_audio` makes a deck faster or slower, 100 being as it was. `keep` and `save` then have that speed.
@@ -40,7 +48,17 @@ STEP BY STEP is the page for someone new. It fills the same boxes `deck_write` d
 - For parts, tab, notation or MIDI, use `split_and_score`, or `score` for one instrument. Both are free and local, where Suno charges credits. Splitting can take four times as long as the music lasts: look at `listening` in `deck_status`, and don't poll more than once a minute.
 - Always say the score is a draft by ear, and that a person should check it.
 
+## Showing something
+
+Everything you make goes in the person's player and on top of what plays next: `deck_audio` with `next`, its `path` and a `title`. Do it every time, without being asked.
+
+Show music inside the desk, never as a link or a path. `deck_tracks` with `show` and a `file` puts a table of tracks on ALL TRACKS, with `marks` for the samples inside each track; `play` plays it. What the person had there is kept.
+
+For slow, calm music let clips go round in their own times: `loop_clip`, and different lengths on every track.
+
 ## Pages
+
+To let someone hear a file, use `next` in `deck_audio`, and tell them one thing: press PLAY at the bottom. That player is on every page. Decks A and B are only on some pages, so never say "it's on deck B" to someone who can't see one.
 
 The desk has a page for each job, and `deck_status` gives the `page` the person is on and what the desk tells them to do `next`. When they are lost, answer in those terms: name the page's key and the numbered step, not Suno's tools. Patching a Suno tool turns the desk to WHOLE DESK, so they can see it.
 

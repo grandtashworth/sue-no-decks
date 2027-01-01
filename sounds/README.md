@@ -15,6 +15,7 @@ sounds/
     instruments/         .sf2 files: whole sets of recorded instruments
     midi/                tunes as notes
     other/               it couldn't tell. Move them where they belong, then run catalogue
+  world/<collection>/    whole sounds: people, animals, weather, streets. BOOK.csv says whose each one is
   sources.json           where every download came from, with its fingerprint
   CREDITS.md             who to thank
   CATALOGUE.md           what there is, by pack and by kind

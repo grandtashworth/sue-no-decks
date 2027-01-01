@@ -36,14 +36,17 @@ pub fn install() -> Result<(), Fault> {
         write_file(&bin, &bytes, false).map_err(Fault::deck)?;
         std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(Fault::deck)?;
     }
-    // The listener lives beside it.
-    let ear = me.with_file_name("sue-no-decks-ear");
-    if ear.is_file() && bin.canonicalize().ok().as_ref() != Some(&me) {
-        let to = bin.with_file_name("sue-no-decks-ear");
-        write_file(&to, &std::fs::read(&ear).map_err(Fault::deck)?, false).map_err(Fault::deck)?;
-        std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(Fault::deck)?;
-    } else if !ear.is_file() {
-        println!("sue-no-decks-ear is not beside this program, so songs can't be split or written down. Build it with: cargo build --release");
+    // The listener and the program that runs plugins live beside it.
+    let there = bin.canonicalize().ok().as_ref() == Some(&me);
+    for (name, without) in [("sue-no-decks-ear", "songs can't be split or written down"), ("sue-no-decks-plug", "plugins can't be used")] {
+        let from = me.with_file_name(name);
+        if !from.is_file() {
+            println!("{name} is not beside this program, so {without}. Build it with: cargo build --release");
+        } else if !there {
+            let to = bin.with_file_name(name);
+            write_file(&to, &std::fs::read(&from).map_err(Fault::deck)?, false).map_err(Fault::deck)?;
+            std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(Fault::deck)?;
+        }
     }
     let share = home.join(".local/share");
     let png = icon(256).ok_or_else(|| Fault::deck("no icon"))?.encode_png().map_err(Fault::deck)?;
@@ -59,7 +62,7 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize
     let mut app = App::new(std::env::current_dir().map_err(Fault::deck)?, Arc::new(|_| {}));
     app.config = Default::default();
     if demo {
-        fill(&mut app);
+        fill(&mut app, true);
     }
     // On TAKE APART: one loop large instead of everybody.
     app.apart.one = step > 0;
@@ -68,8 +71,15 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize
         app.turn(p.0);
         if demo {
             app.casting.demo();
+            app.like.demo();
+            app.levels.demo();
+            app.records.demo();
             app.talk_demo();
         }
+    }
+    // A song of the songbook to look at, on its page.
+    if let Some(f) = std::env::var_os("SONG") {
+        app.charts.show(std::path::Path::new(&f));
     }
     let fonts = Fonts::new();
     let start = std::time::Instant::now();
@@ -101,8 +111,10 @@ pub fn snapshot(file: &str, w: u32, h: u32, demo: bool, page: usize, step: usize
 }
 
 /// Something to look at. It says nothing about any real account.
-fn fill(app: &mut App) {
+/// With `sounds` the built song is really played, which takes a while.
+pub fn fill(app: &mut App, sounds: bool) {
     app.project = Some(Project { root: "/music/cold-harbour".into(), prefs: Prefs::default() });
+    app.plugs.heat = 1.0;
     app.title.set("Cold Harbour");
     app.script.set("[Intro]\n\n[Verse]\nThe cranes stopped turning years ago\nbut something down there hums\nA light on in the pilot house\nfor ships that never come\n\n[Chorus]\nCold harbour, hold your breath\nCold harbour, hold the line\n\n[Outro]\n");
     app.style.set("tape hiss, distant foghorn");
@@ -132,6 +144,12 @@ fn fill(app: &mut App) {
     app.apart.demo();
     app.tracks.demo();
     app.stomps.demo();
+    app.plugs.demo();
+    app.charts.demo();
+    app.booth.demo();
+    app.notepad.demo();
+    app.rolo.demo();
+    app.band.demo(&[3]);
     let rigs = [
         (0, "THE LONG HUG 4 6 > HOT PLATE 3 3"),
         (1, "THE LONG HUG 7 4 > (GREEN WITH ENVY 3 3) > BOTTOM FEEDER 5 6 5 5 > THE FRIDGE 7 5"),
@@ -150,9 +168,11 @@ fn fill(app: &mut App) {
     app.bench.song.music = "DARKWAVE".into();
     app.bench.song.surprise(4);
     app.bench.song.pads = pads;
-    let (sounds, _) = app.bench.song.sounds(std::path::Path::new("/nonexistent"), None);
-    let song = app.bench.song.clone();
-    app.tuned(song, sounds, vec![]);
+    if sounds {
+        let (sounds, _) = app.bench.song.sounds(std::path::Path::new("/nonexistent"), None);
+        let song = app.bench.song.clone();
+        app.tuned(song, sounds, vec![]);
+    }
     (app.bench.held, app.bench.picked, app.bench.at) = (Some(4), Some(2), 34.0);
     app.limits = Limits { five_hour: Some(Gauge { used: 41.0, resets_at: 0 }), week: Some(Gauge { used: 78.0, resets_at: 0 }) };
     app.ledger = Default::default();

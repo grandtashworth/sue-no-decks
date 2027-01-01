@@ -27,10 +27,13 @@ jobs:
           key: lint-${{ hashFiles('Cargo.lock') }}
       - run: |
           rustup component add clippy rustfmt
+          rustup target add i686-unknown-linux-musl
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libasound2-dev desktop-file-utils >/dev/null
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends cmake libasound2-dev desktop-file-utils >/dev/null
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo fmt --check && cargo clippy --locked --release -- -D warnings
+        working-directory: crates/plug32
       - run: desktop-file-validate packaging/sue-no-decks.desktop
 
   test:
@@ -47,8 +50,9 @@ jobs:
           key: test-${{ hashFiles('Cargo.lock') }}
       - run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libasound2-dev >/dev/null
-      - run: cargo test --locked --workspace
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends cmake libasound2-dev >/dev/null
+      - run: rustup target add i686-unknown-linux-musl
+      - run: PLUG32=need cargo test --locked --workspace
 
   window:
     runs-on: ubuntu-latest
@@ -65,7 +69,7 @@ jobs:
       - run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            libasound2-dev xvfb xdotool imagemagick ffmpeg python3 libx11-6 libxkbcommon0 \
+            cmake libasound2-dev xvfb xdotool imagemagick ffmpeg python3 libx11-6 libxkbcommon0 \
             libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 >/dev/null
       - run: cargo build --locked -p sue-no-decks
       - run: tests/window.sh target/debug/sue-no-decks shots
@@ -88,7 +92,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - run: apt-get update -qq && apt-get install -y -qq libasound2-dev >/dev/null
+      - run: apt-get update -qq && apt-get install -y -qq cmake libasound2-dev >/dev/null
       - run: cargo install cargo-deb --locked --version 3.6.3
       - name: The tag, the program and the plugin must agree
         shell: bash
@@ -97,7 +101,8 @@ jobs:
           grep -qx "version = \"$v\"" Cargo.toml
           grep -q "\"version\": \"$v\"" plugin/.claude-plugin/plugin.json
           grep -q "^## \[$v\]" CHANGELOG.md
-      - run: cargo build --locked --profile dist -p sue-no-decks-ear
+      - run: rustup target add i686-unknown-linux-musl
+      - run: PLUG32=need cargo build --locked --profile dist -p sue-no-decks-ear -p sue-no-decks-plug
       - run: cargo deb --locked -p sue-no-decks --profile dist --output dist/
       - name: Publish
         env:

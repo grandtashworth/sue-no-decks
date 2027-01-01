@@ -10,7 +10,7 @@ use decks_core::audio::{Clip, RATE};
 use decks_core::mine::{self, Shelved};
 use decks_core::music::{self, Track};
 use decks_core::pattern::Pattern;
-use decks_core::recipe::RECIPES;
+use decks_core::recipe::{self, RECIPES};
 use decks_core::{Fault, Level, Origin, files, fx, pressure, replay, rewrite, rudiments, shelf, touch, touch::Way};
 use decks_score::Kind;
 use std::path::PathBuf;
@@ -113,7 +113,7 @@ pub struct Job {
 #[derive(Default)]
 pub struct Taken {
     pub search: crate::editor::Editor,
-    all: Arc<Vec<Track>>,
+    pub all: Arc<Vec<Track>>,
     asked: bool,
     /// There is no list of the person's music to search.
     pub nolist: bool,
@@ -471,6 +471,7 @@ impl App {
                 if self.apart.searching() {
                     self.look_up();
                 }
+                self.count_records();
             }
             // Nobody has to have a collection.
             ApartNews::List(Err(_)) => self.apart.nolist = true,
@@ -843,8 +844,9 @@ impl App {
                 again(self);
             }
             Apart::Music(up) => {
-                let n = RECIPES.len() + 1;
-                (self.apart.music, self.apart.turn, self.apart.other) = ((self.apart.music + if up { 1 } else { n - 1 }) % n, 0, true);
+                let to = recipe::next(self.apart.music(), up);
+                self.apart.music = RECIPES.iter().position(|r| r.name == to).map_or(0, |i| i + 1);
+                (self.apart.turn, self.apart.other) = (0, true);
                 again(self);
             }
             Apart::Style(up) => {

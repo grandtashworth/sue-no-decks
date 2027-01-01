@@ -492,6 +492,12 @@ const BLUE: Valves = Valves {
 
 /// What a valve does to a wave: straight in the middle, bending towards the ends, and no further.
 /// Like `tanh`, which takes a processor five times as long.
+/// What is left of a sound in a valve gets smaller and smaller and never ends. A processor takes ten times
+/// as long over numbers like that, so at some point it is nothing.
+fn still(v: f32) -> f32 {
+    if v.abs() < 1e-15 { 0.0 } else { v }
+}
+
 fn valve(x: f32) -> f32 {
     let x = x.clamp(-3.0, 3.0);
     x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
@@ -510,11 +516,11 @@ fn amp(p: &Pedal, v: Valves) -> Unit {
     // Two valves and a power stage, each with its share.
     let mut bend = bend(move |v| {
         let a = valve(v * half * hot + lean) - valve(lean);
-        z[0] += (a - z[0]) * dc;
-        s[0] += (a - z[0] - s[0]) * soft;
+        z[0] = still(z[0] + (a - z[0]) * dc);
+        s[0] = still(s[0] + (a - z[0] - s[0]) * soft);
         let b = valve(s[0] * half * two - lean * 0.7) + valve(lean * 0.7);
-        z[1] += (b - z[1]) * dc;
-        s[1] += (b - z[1] - s[1]) * soft;
+        z[1] = still(z[1] + (b - z[1]) * dc);
+        s[1] = still(s[1] + (b - z[1] - s[1]) * soft);
         valve(s[1] * end)
     });
     let mut own = bells(v.own);
@@ -531,6 +537,50 @@ fn amp(p: &Pedal, v: Valves) -> Unit {
 /// A loudspeaker in its box with a microphone in front, as it was measured: what comes out when a
 /// single click goes in. A real one has dozens of narrow peaks and holes, and without them a
 /// distorted guitar fizzes like a wasp in a tin.
+/// The same sums as `speaker` makes for each frame by itself, but for thousands of frames together, as
+/// waves: that is a hundred times less work. For a whole song, not for somebody who plays right now.
+struct Far {
+    there: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    back: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    /// The speaker as waves.
+    own: Vec<rustfft::num_complex::Complex<f32>>,
+    n: usize,
+}
+
+impl Far {
+    /// `heard` is backwards.
+    fn new(heard: &[f32]) -> Far {
+        let (n, size) = (heard.len(), (heard.len() * 4).next_power_of_two());
+        let mut plan = rustfft::FftPlanner::new();
+        let (there, back) = (plan.plan_fft_forward(size), plan.plan_fft_inverse(size));
+        let mut own: Vec<_> = heard.iter().rev().map(|v| rustfft::num_complex::Complex::new(v / size as f32, 0.0)).collect();
+        own.resize(size, Default::default());
+        there.process(&mut own);
+        Far { there, back, own, n }
+    }
+
+    /// `old` begins with the `n - 1` frames before these, and does so again afterwards.
+    fn run(&self, x: &mut [Frame], old: &mut [Vec<f32>; 2]) {
+        let (n, size) = (self.n, self.own.len());
+        let mut before: Vec<Frame> = (0..n - 1).map(|i| [old[0][i], old[1][i]]).collect();
+        let mut buf = Vec::with_capacity(size);
+        for x in x.chunks_mut(size + 1 - n) {
+            // The left side is the real part and the right side the other, so both take one turn.
+            buf.clear();
+            buf.extend(before.iter().chain(&*x).map(|f| rustfft::num_complex::Complex::new(f[0], f[1])));
+            buf.resize(size, Default::default());
+            before = before.iter().chain(&*x).copied().skip(x.len()).collect();
+            self.there.process(&mut buf);
+            buf.iter_mut().zip(&self.own).for_each(|(b, o)| *b *= o);
+            self.back.process(&mut buf);
+            x.iter_mut().zip(&buf[n - 1..]).for_each(|(f, b)| *f = [b.re, b.im]);
+        }
+        for (i, f) in before.iter().enumerate() {
+            (old[0][i], old[1][i]) = (f[0], f[1]);
+        }
+    }
+}
+
 fn speaker(bytes: &[u8]) -> impl FnMut(&mut [Frame]) + Send + use<> {
     // Backwards, so that it lies along what was played.
     let mut heard: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
@@ -539,7 +589,14 @@ fn speaker(bytes: &[u8]) -> impl FnMut(&mut [Frame]) + Send + use<> {
     let mut old = [vec![0f32; n - 1 + BLOCK], vec![0f32; n - 1 + BLOCK]];
     // For how many frames more the two sides are not the same.
     let mut apart = 0;
+    let mut far: Option<Far> = None;
     move |x| {
+        if x.len() >= n / 2 {
+            if x.iter().any(|f| (f[0] - f[1]).abs() > 1e-6) {
+                apart = n + BLOCK;
+            }
+            return far.get_or_insert_with(|| Far::new(&heard)).run(x, &mut old);
+        }
         for x in x.chunks_mut(BLOCK) {
             let m = x.len();
             for (s, old) in old.iter_mut().enumerate() {
@@ -586,7 +643,7 @@ pub(crate) fn unit(p: &Pedal, gap: f32, strong: f32, start: usize) -> Unit {
                     let a = f[0].abs().max(f[1].abs()) / LINE;
                     env += (a - env) * if a > env { fast } else { down };
                     // Up to 30 dB for a string that is dying away, but never for the noise after it.
-                    let door = (env / 0.012).min(1.0);
+                    let door = (env / 0.012).clamp(1e-3, 1.0);
                     let g = (1.0 / env.max(0.032)).powf(hold) * door * door;
                     *f = [f[0] * g, f[1] * g];
                 }
@@ -601,7 +658,10 @@ pub(crate) fn unit(p: &Pedal, gap: f32, strong: f32, start: usize) -> Unit {
                     env += (a - env) * if a > env { up } else { fall };
                     let to = if env > line { 1.0 } else { 0.0 };
                     open += (to - open) * if to > open { up } else { down };
-                    *f = [f[0] * open, f[1] * open];
+                    // Never quite shut: a millionth is not heard, but over what is smaller still a processor takes
+                    // ten times as long, in every box that comes after this one.
+                    let g = open.max(1e-6);
+                    *f = [f[0] * g, f[1] * g];
                 }
             })
         }
@@ -1453,5 +1513,31 @@ mod tests {
         println!("{:.2} -> {:.2} {}", f.before, f.after, text(&f.board));
         assert!(f.after < f.before * 0.3 && f.after < 1.5, "{} {}", f.before, f.after);
         assert!(fit(&dry, &song, &at[..2], false, 0.0).is_none(), "two strokes say nothing");
+    }
+
+    #[test]
+    fn a_speaker_sounds_the_same_a_long_or_a_short_stretch_at_a_time() {
+        let mut n = 7u32;
+        let mut any = || {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (n >> 8) as f32 / 8_388_608.0 - 1.0
+        };
+        let bytes: Vec<u8> = (0..1000).flat_map(|i| (any() * (-i as f32 / 200.0).exp()).to_le_bytes()).collect();
+        let sound: Vec<Frame> = (0..30_000).map(|_| [any(), any()]).collect();
+        let (mut slow, mut quick, mut mixed) = (sound.clone(), sound.clone(), sound);
+        let mut s = speaker(&bytes);
+        slow.chunks_mut(256).for_each(&mut s);
+        speaker(&bytes)(&mut quick);
+        // One after the other: neither forgets what the other was given.
+        let mut s = speaker(&bytes);
+        s(&mut mixed[..300]);
+        s(&mut mixed[300..9000]);
+        s(&mut mixed[9000..9100]);
+        s(&mut mixed[9100..]);
+        for (a, (b, c)) in slow.iter().zip(quick.iter().zip(&mixed)) {
+            for s in 0..2 {
+                assert!((a[s] - b[s]).abs() < 1e-3 && (a[s] - c[s]).abs() < 1e-3, "{a:?} {b:?} {c:?}");
+            }
+        }
     }
 }

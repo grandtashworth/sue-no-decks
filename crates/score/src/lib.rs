@@ -2,8 +2,11 @@
 //! saved for Guitar Pro and TuxGuitar (`gp5`), notation programs (`musicxml`) and mixing
 //! programs (`midi`).
 
+pub mod chart;
+pub mod gp;
 mod gp5;
-mod midi;
+pub mod hands;
+pub mod midi;
 pub mod proof;
 pub mod script;
 mod tab;

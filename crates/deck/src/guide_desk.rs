@@ -4,9 +4,9 @@
 use crate::app::{Act, App, Field};
 use crate::bench_desk::{CYAN, MINT, PEACH, PINK, SKY, VIOLET};
 use crate::desk::{Desk, Look, Tone, Widget, cut, glass, key};
-use crate::guide::{AVOID, DIRECTIONS, Guide, LAST, SHAPE, STEPS, TRICKY, WORDS};
+use crate::guide::{AVOID, DIRECTIONS, Guide, LAST, LETTERS, SHAPE, SHEET, STEPS, TRICKY, WORDS};
 use crate::material::{BRASS, Solid, Stuff};
-use crate::pages::{Page, SING, Sing};
+use crate::pages::{Page, Sing};
 use crate::paint::{Face, Fonts, Painter, Rect, Rgb, ink};
 use decks_core::words::{self, BAND, QUESTIONS, SHAPES, SOUNDS, SUNG};
 
@@ -92,11 +92,9 @@ impl Desk {
                 "Only Suno gets the odd spelling. Your own words stay as you wrote them.",
                 "We found: respelling works, but check by listening. The way Suno says a word can change from song to song.",
             ),
-            _ => (
-                "Ready?",
-                "This is everything Suno will be told.",
-                "Suno makes two songs at a time. Listen to both, then change one thing and try again. That is how you find out what each thing does.",
-            ),
+            _ => {
+                ("Ready?", "Who should make it?", "Listen to it, then change one thing and try again. That is how you find out what each thing does.")
+            }
         };
         out.push(say(r.top(36.0), ask, Face::Tube, 34.0, ink::BRIGHT));
         if !about.is_empty() {
@@ -142,17 +140,19 @@ impl Desk {
             }
             WORDS => {
                 let who = r.top(44.0);
-                for (i, (s, name)) in SING.into_iter().enumerate() {
-                    out.push(key(who.cell(i, 3, 1).inset(2.0), Act::Guide(Guide::Sing(i)), name, app.sing == s, Tone::Green, false));
-                }
+                Self::singers(app, who, |i| Act::Guide(Guide::Sing(i)), out);
                 r.top(6.0);
+                if app.wordsmith() == Sing::Claude {
+                    self.ideas(app, fonts, r, out);
+                    return self.guide_nav(app, nav, out);
+                }
                 if app.sing != Sing::Mine {
-                    let text = match app.sing {
-                        Sing::Suno => "Suno makes up the words from what you say here. Tell it what the song is about, in one line:",
+                    let text = match app.wordsmith() {
+                        Sing::Suno => "The words are made up from what you say here. Tell it what the song is about, in one line:",
                         _ => "Nobody sings. The band plays the shape you picked.",
                     };
                     out.push(say(r.top(30.0), text, Face::Text, 15.0, ink::TEXT));
-                    if app.sing == Sing::Suno {
+                    if app.wordsmith() == Sing::Suno {
                         out.push(self.text(
                             r.top(32.0),
                             Field::Style,
@@ -214,7 +214,7 @@ impl Desk {
                 }
             }
             _ => {
-                if app.sing != Sing::Suno {
+                if app.sing != Sing::Suno || !app.by_suno() {
                     let mut t = r.top(32.0);
                     out.push(say(t.left(70.0), "TITLE", Face::Bold, 14.0, ink::BRIGHT));
                     out.push(self.text(
@@ -222,12 +222,14 @@ impl Desk {
                         Field::Title,
                         &app.title,
                         app.focus == Some(Field::Title),
-                        "What is it called? Leave it empty and Suno picks one",
+                        "What is it called? Leave it empty and it gets a name",
                         fonts,
                     ));
                     r.top(6.0);
                 }
-                Self::make(app, r, "MAKE THE SONG", out);
+                Self::makers(app, r.top(50.0), out);
+                r.top(6.0);
+                Self::song_maker(app, r, out);
             }
         }
         self.guide_nav(app, nav, out);
@@ -240,18 +242,17 @@ impl Desk {
         if s == LAST {
             out.push(key(next, Act::Page(Page::Songs), "LISTEN IN MY SONGS >", false, Tone::Green, false));
         } else {
-            let label = format!("NEXT: {} >", STEPS[if s == WORDS && app.sing != Sing::Mine { LAST } else { s + 1 }]);
+            let label = format!("NEXT: {} >", STEPS[if s == WORDS && !app.words_here() { LAST } else { s + 1 }]);
             out.push(key(next, Act::Guide(Guide::Next), &label, true, Tone::Green, false));
         }
         let mid = nav.inset(2.0);
         if s < 5 {
-            let more = app.in_hand().is_some();
-            if !more && !app.tags.iter().any(|t| words::split(t).0 == s) {
-                return out.push(key(mid, Act::Guide(Guide::Any), "PICK ONE FOR ME", false, Tone::Green, false));
+            let mut mid = nav;
+            if app.sheets() > 1 {
+                let label = format!("MORE {} ({} OF {})", STEPS[s], app.walk.sheet + 1, app.sheets());
+                out.push(key(mid.right(mid.w * 0.58).inset(2.0), Act::Guide(Guide::More), &label, false, Tone::Amber, false));
             }
-            let label = format!("+ ADD ANOTHER {}", ["KIND", "FEELING", "INSTRUMENT", "TO THE VOICE", "LANGUAGE OR ACCENT"][s])
-                .replace("ANOTHER TO", "MORE TO");
-            out.push(key(mid, Act::Guide(Guide::More), &label, false, Tone::Green, !more));
+            out.push(key(mid.inset(2.0), Act::Guide(Guide::Any), "PICK ONE FOR ME", false, Tone::Green, false));
         } else if s < LAST && !app.style_text().is_empty() {
             out.push(key(mid, Act::Guide(Guide::Step(LAST)), "THAT'S ENOUGH, ON TO MAKE IT", false, Tone::Amber, false));
         }
@@ -295,16 +296,19 @@ impl Desk {
             };
             out.push(say(line, text, Face::Bold, 15.0, ink::TEXT));
         }
-        let cols = if q.what.len() > 20 {
+        let from = if s == AVOID { 0 } else { app.walk.sheet * SHEET };
+        let show = &q.what[from.min(q.what.len())..(from + SHEET).min(q.what.len())];
+        let cols = if show.len() > 20 {
             6
-        } else if q.what.len() > 12 {
-            if q.what[0].1.is_empty() { 6 } else { 5 }
+        } else if show.len() > 12 {
+            if show[0].1.is_empty() { 6 } else { 5 }
         } else {
             4
         };
-        let rows = q.what.len().div_ceil(cols);
+        let rows = show.len().div_ceil(cols);
         let grid = r.top(r.h.min(rows as f32 * 74.0));
-        for (i, (w, about)) in q.what.iter().enumerate() {
+        for (cell, (w, about)) in show.iter().enumerate() {
+            let i = from + cell;
             let (on, act) = if s == AVOID {
                 (app.avoid.iter().any(|a| a == w), Guide::Avoid(i))
             } else {
@@ -316,14 +320,14 @@ impl Desk {
                     Guide::What(i),
                 )
             };
-            out.push(tile(grid.cell(i, cols, rows), act, w, about, c, on, false));
+            out.push(tile(grid.cell(cell, cols, rows), act, w, about, c, on, false));
         }
         out.push(self.text(
             own,
             Field::Own,
             &app.own,
             app.focus == Some(Field::Own),
-            "Not there? Suno knows far more words. Type any of your own and press ENTER",
+            "Not there? Type your own and press ENTER. Several at once: kazoo, spoons, musical saw",
             fonts,
         ));
     }
@@ -359,21 +363,46 @@ impl Desk {
         ));
         out.push(key(foot.cell(1, 2, 1).inset(2.0), Act::Page(Page::Make), "SEE IT ON MAKE A SONG", false, Tone::Green, false));
         r.bottom(6.0);
-        let mut layers = r.top(r.h * 0.46);
-        out.push(say(layers.top(20.0), "LAYERS: WHAT YOU WILL HEAR", Face::Bold, 14.0, ink::DIM));
-        if app.tags.is_empty() && app.style.text.trim().is_empty() {
+        // What was typed on another page is part of the sound as well.
+        let typed = app.style.text.trim();
+        let n = app.tags.len() + usize::from(!typed.is_empty());
+        let mut layers = r.top(r.h * if n > 8 { 0.6 } else { 0.46 });
+        let mut title = layers.top(20.0);
+        // Always tall enough to read and press. Many of them stand side by side, and very many roll.
+        let rows = ((layers.h / 21.5) as usize).max(1);
+        let cols = n.div_ceil(rows).clamp(1, ((layers.w / 165.0) as usize).clamp(1, 3));
+        let from = app.walk.scroll.min(n.saturating_sub(rows * cols));
+        let mut order: Vec<Option<usize>> = (0..app.tags.len()).map(Some).collect();
+        order.sort_by_key(|i| i.map(|i| words::split(&app.tags[i]).0));
+        order.extend((!typed.is_empty()).then_some(None));
+        let count = match n {
+            0 => String::new(),
+            _ if n > rows * cols => format!("{} TO {} OF {n}, ROLL THE WHEEL", from + 1, from + rows * cols),
+            _ => n.to_string(),
+        };
+        if cols == 1 || layers.w > 420.0 {
+            out.push(say(title.right(title.w * 0.46), count, Face::Bold, 14.0, ink::AMBER));
+        }
+        out.push(say(title, "LAYERS: WHAT YOU WILL HEAR", Face::Bold, 14.0, ink::DIM));
+        if n == 0 {
             out.push(say(layers, "Empty. Every word you press on the left becomes a layer here.", Face::Text, 15.0, ink::FAINT));
         }
-        let mut order: Vec<usize> = (0..app.tags.len()).collect();
-        order.sort_by_key(|i| words::split(&app.tags[*i]).0);
-        let high = (layers.h / (app.tags.len() + usize::from(!app.style.text.trim().is_empty())).max(1) as f32).min(36.0);
-        for i in order.into_iter().take(12) {
+        let high = (layers.h / if cols > 1 { rows } else { n.max(1) } as f32).min(36.0);
+        for (at, layer) in order.into_iter().skip(from).take(rows * cols).enumerate() {
+            let wide = layers.w / cols as f32;
+            let mut row = Rect::new(layers.x + (at / rows) as f32 * wide, layers.y + (at % rows) as f32 * high, wide, high);
+            let about = |text: &str| if cols > 1 { String::new() } else { text.to_string() };
+            let Some(i) = layer else {
+                let word = cut(typed, if cols > 1 { 20 } else { 34 });
+                let t = Tile { word, about: about("TYPED"), colour: PEACH, lit: false, dead: false, left: true };
+                out.push(Widget { at: row.inset(1.5), act: Act::Page(Page::Make), look: Look::Tile(t) });
+                continue;
+            };
             let (q, h, w) = words::split(&app.tags[i]);
-            let mut row = layers.top(high);
-            let off = row.right(40.0);
+            let off = row.right(if cols > 1 { 30.0 } else { 40.0 });
             let t = Tile {
                 word: format!("{h} {w}").trim().into(),
-                about: if q < 5 { QUESTIONS[q].layer } else { "YOUR OWN" }.into(),
+                about: about(if q < 5 { QUESTIONS[q].layer } else { "YOUR OWN" }),
                 colour: COLOURS[q.min(5)],
                 lit: app.walk.layer == Some(i),
                 dead: false,
@@ -382,16 +411,10 @@ impl Desk {
             out.push(Widget { at: row.inset(1.5), act: Act::Guide(Guide::Layer(i)), look: Look::Tile(t) });
             out.push(key(off.inset(1.5), Act::Guide(Guide::Off(i)), "X", false, Tone::Red, false));
         }
-        // What was typed on another page is part of the sound as well.
-        let typed = app.style.text.trim();
-        if !typed.is_empty() && layers.h >= 16.0 {
-            let t = Tile { word: cut(typed, 34), about: "TYPED".into(), colour: PEACH, lit: false, dead: false, left: true };
-            out.push(Widget { at: layers.top(high.min(layers.h)).inset(1.5), act: Act::Page(Page::Make), look: Look::Tile(t) });
-        }
         r.top(6.0);
         let mut style = r.top(r.h * 0.44);
         let text = app.style_text();
-        out.push(say(style.top(20.0), format!("BOX 1, THE SOUND: {} OF 1000 LETTERS", text.chars().count()), Face::Bold, 14.0, ink::AMBER));
+        out.push(say(style.top(20.0), format!("BOX 1, THE SOUND: {} OF {LETTERS} LETTERS", text.chars().count()), Face::Bold, 14.0, ink::AMBER));
         let mut text = if text.is_empty() { "Suno gets your layers here, as one line.".into() } else { text };
         if !app.avoid.is_empty() {
             text += &format!("\nWITHOUT: {}", app.avoid.join(", "));
@@ -399,8 +422,8 @@ impl Desk {
         out.push(Widget { at: style, act: Act::Nothing, look: Look::Sheet(text) });
         r.top(6.0);
         let title = match app.sing {
-            Sing::Suno => "BOX 2, THE WORDS: SUNO FILLS THIS IN",
-            Sing::Mine => "BOX 2, THE WORDS: PARTS GREEN, DIRECTIONS BLUE",
+            Sing::Suno => "BOX 2, THE WORDS: FILLED IN FOR YOU",
+            Sing::Mine | Sing::Claude => "BOX 2, THE WORDS: PARTS GREEN, DIRECTIONS BLUE",
             Sing::Nobody => "BOX 2, THE WORDS: NONE, NOBODY SINGS",
         };
         out.push(say(r.top(20.0), title, Face::Bold, 14.0, ink::AMBER));

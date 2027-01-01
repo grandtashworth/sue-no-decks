@@ -147,7 +147,7 @@ impl Song {
     /// How many counts there are in once through a pad, in this time signature.
     pub fn long(&self, slot: usize, m: Meter) -> usize {
         match KIT.get(slot) {
-            Some(_) => kit::bars(slot) * m.bar(),
+            Some(_) => recipe::named(&self.music).map_or(kit::bars(slot), |r| r.bars(slot)) * m.bar(),
             // A sound of one's own keeps its length. An eighth is half a beat of it.
             None => self.pads.iter().find(|p| p.slot == slot).map_or(1, |p| p.beats) * usize::from(m.unit) / 4,
         }
@@ -374,9 +374,24 @@ impl Song {
             ("MAIN AGAIN", 8 + short, &["beat2", "hats2", "bass2", "chords", "lead", "own"]),
             ("END", 4, &["chords", "own"]),
         ];
+        // A blues goes round and round, and nobody cuts it in the middle.
+        let form = recipe::named(&self.music).map_or(0, |r| r.kin.form.len());
+        let plan = if form == 0 {
+            plan
+        } else {
+            let n = form.max(8) * if form == 4 { 2 } else { 1 };
+            [
+                ("INTRO", 4, &["chords", "lead", "own"][..]),
+                ("FIRST TIME ROUND", n, &["beat", "bass", "chords", "own"]),
+                ("SECOND TIME ROUND", n, &["beat", "bass", "chords", "lead", "own"]),
+                ("DOWN LOW", n, &["hats", "bass", "lead", "own", "fill"]),
+                ("LAST TIME ROUND", n, &["beat", "hats2", "bass", "chords", "lead", "own"]),
+                ("END", 4, &["chords", "own"]),
+            ]
+        };
         let mut at = 0;
         // Machines keep their time to the end. People slow down, and begin softly.
-        let hands = !matches!(self.music.as_str(), "" | "TECHNO" | "HOUSE" | "DRUM AND BASS" | "SYNTHWAVE" | "INDUSTRIAL" | "HIP HOP");
+        let hands = !matches!(recipe::family(&self.music), "" | "TECHNO" | "HOUSE" | "DRUM AND BASS" | "SYNTHWAVE" | "INDUSTRIAL" | "HIP HOP");
         for (part, (name, bars, plays)) in plan.into_iter().enumerate() {
             let beats = bars * bar;
             let (loud, loud_to) = match part {
@@ -415,7 +430,7 @@ impl Song {
                     "bass" if own.is_empty() => lay(bass, 1, at, beats),
                     "bass2" if own.is_empty() => lay(bass2, 1, at, beats),
                     "chords" if own.is_empty() => lay(6, 2, at, beats),
-                    "lead" if own.is_empty() && (part != 2 || pick(2) == 0) => lay(7, 3, at, beats),
+                    "lead" if own.is_empty() && (part != 2 || form > 0 || pick(2) == 0) => lay(7, 3, at, beats),
                     _ => {}
                 }
             }
@@ -431,7 +446,9 @@ impl Song {
     }
 
     fn band(&self) -> Option<Band> {
-        let r = recipe::named(&self.music)?;
+        // Without a kind of music the desk plays what it makes by sums. Nobody recorded that, so while only
+        // real sounds are wanted, a band plays there too.
+        let r = recipe::named(&self.music).or_else(|| recipe::named("POP").filter(|_| shelf::real_only() && self.music.is_empty()))?;
         Some(
             Band::new(
                 r,
@@ -769,6 +786,27 @@ pub fn keep(root: &Path, stem: &str, clip: &Clip) -> Result<PathBuf, Fault> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How long somebody waits after SURPRISE ME.
+    #[test]
+    #[ignore = "measures the person's own library"]
+    fn how_long() {
+        shelf::only_real(true);
+        let t = std::time::Instant::now();
+        Shelf::read(&shelf::folder(), shelf::From::Free);
+        println!("the shelf {:?}", t.elapsed());
+        for music in ["", "CHICAGO BLUES", "BOOM BAP", "JAZZ"] {
+            let mut s = Song { music: music.into(), ..Song::default() };
+            s.surprise(7);
+            let t = std::time::Instant::now();
+            let band = s.band();
+            let one = t.elapsed();
+            drop(band);
+            let t = std::time::Instant::now();
+            let n = s.sounds(Path::new("/"), None).0.len();
+            println!("{music}: the band {one:?}, all of it {:?} for {n}", t.elapsed());
+        }
+    }
 
     #[test]
     fn blocks_make_room_for_each_other() {

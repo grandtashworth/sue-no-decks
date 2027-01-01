@@ -22,8 +22,108 @@ pub enum Comp {
     Off,
     Strum,
     Stabs,
+    /// The fifth and the sixth in turn above the root: what makes a shuffle roll.
+    Boogie,
+    /// Short, on two and four.
+    Chop,
+    /// The thumb keeps time and the fingers play between.
+    Pick,
+    /// A few notes on the low strings, over and over.
+    Riff,
 }
 
+/// What people who play the blues do under the tune, besides what everybody does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Low {
+    Usual,
+    /// A note on every beat, always on the way to somewhere.
+    Walk,
+    /// Up the chord and down again, eight to the bar: the left hand of a piano.
+    Eight,
+    /// The root and the fifth in turn, as a thumb does it.
+    Two,
+    /// The first, the fourth and the seventh eighth, from New Orleans.
+    Rhumba,
+    /// The root, again and again, as long as anybody dances.
+    Drone,
+}
+
+/// A lead no recording is needed for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Made {
+    /// A high thin synth that slides from note to note.
+    Whine,
+    /// The cowbell of an old drum machine, playing a tune.
+    Cow,
+}
+
+/// What sets one of a family apart from the others, beyond its beat. By the book and by ear.
+/// Roots for once round, in steps above the key: twelve bars, and what became of them.
+const TWELVE: &[u8] = &[0, 0, 0, 0, 5, 5, 0, 0, 7, 5, 0, 7];
+const QUICK: &[u8] = &[0, 5, 0, 0, 5, 5, 0, 0, 7, 5, 0, 7];
+const MINOR: &[u8] = &[0, 0, 0, 0, 5, 5, 0, 0, 8, 7, 0, 7];
+const JAZZ: &[u8] = &[0, 5, 0, 0, 5, 5, 0, 9, 2, 7, 0, 7];
+const EIGHT: &[u8] = &[0, 7, 5, 5, 0, 7, 0, 7];
+const RAGTIME: &[u8] = &[0, 0, 9, 9, 2, 7, 0, 7];
+const SIXTEEN: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 0, 0, 7, 5, 0, 7];
+const ONE: &[u8] = &[0, 0, 0, 0];
+
+#[derive(Clone)]
+pub struct Kin {
+    /// The family. Empty: it is one itself.
+    pub of: &'static str,
+    /// What it is, for somebody who never heard of it.
+    pub about: &'static str,
+    /// The second half of every beat comes late. None is as in the family.
+    pub shuffle: Option<bool>,
+    /// In how many beats of a hundred the hats run.
+    pub rolls: u8,
+    /// Where the snare falls in every second bar, if it is somewhere else.
+    pub answer: &'static [usize],
+    /// Hands clap where a snare would be.
+    pub clap: bool,
+    /// The bass is one long deep drum that is tuned, and of a hundred notes so many slide into the next.
+    pub deep: Option<u8>,
+    pub made: Option<Made>,
+    /// Which bass, by the pack it is in, and its number in General MIDI.
+    pub bass: Option<(&'static str, i32)>,
+    /// Who has the chords and who the tune, by number in General MIDI.
+    pub chords: &'static [i32],
+    pub lead: &'static [i32],
+    /// What everything goes through besides the usual.
+    pub fx: &'static str,
+    /// How it is played, by a name from `touch::STYLES`.
+    pub touch: &'static str,
+    /// The chords duck under every kick, and come back.
+    pub pump: bool,
+    /// Chords with four notes.
+    pub sevenths: bool,
+    /// Once round, if that isn't four bars. Then the tune is one of calls and answers.
+    pub form: &'static [u8],
+    pub low: Low,
+}
+
+const OWN: Kin = Kin {
+    of: "",
+    about: "",
+    shuffle: None,
+    rolls: 0,
+    answer: &[],
+    clap: false,
+    deep: None,
+    made: None,
+    bass: None,
+    chords: &[],
+    lead: &[],
+    fx: "",
+    touch: "",
+    pump: false,
+    sevenths: false,
+    form: &[],
+    low: Low::Usual,
+};
+
+#[derive(Clone)]
 pub struct Recipe {
     pub name: &'static str,
     /// How many songs it was measured from. None means it is by the book.
@@ -42,13 +142,63 @@ pub struct Recipe {
     pub lead: Voice,
     /// Words in the names of drum sounds that suit it.
     pub like: &'static str,
+    pub kin: Kin,
+}
+
+impl Recipe {
+    /// How many bars there are on pad `i`: the drums go round in four, everybody else as the song does.
+    pub fn bars(&self, i: usize) -> usize {
+        if i > 3 && i < crate::kit::KIT.len() && !self.kin.form.is_empty() { self.kin.form.len() } else { crate::kit::bars(i) }
+    }
+
+    pub fn family(&self) -> &'static str {
+        if self.kin.of.is_empty() { self.name } else { self.kin.of }
+    }
 }
 
 pub fn named(name: &str) -> Option<&'static Recipe> {
     RECIPES.iter().find(|r| r.name.eq_ignore_ascii_case(name))
 }
 
-pub const RECIPES: [Recipe; 17] = [
+/// The same music by people who hold what they play: no deep tuned drum, and nobody made of sums.
+pub fn natural(r: &'static Recipe) -> &'static Recipe {
+    static ALL: std::sync::LazyLock<Vec<Recipe>> = std::sync::LazyLock::new(|| {
+        let own = |r: &Recipe| {
+            let bass = r.kin.bass.filter(|b| crate::gm::natural(b.1) == b.1 && !crate::replay::electronic(&format!("free/{}", b.0)));
+            Recipe { kin: Kin { deep: None, made: None, bass, ..r.kin.clone() }, ..r.clone() }
+        };
+        RECIPES.iter().map(own).collect()
+    });
+    ALL.iter().find(|n| n.name == r.name).unwrap_or(r)
+}
+
+/// The big kind of music this one belongs to. One the desk doesn't know is its own.
+pub fn family(name: &str) -> &str {
+    named(name).map_or(name, |r| r.family())
+}
+
+/// The big kinds, one after another. Empty is none of them.
+pub fn next(name: &str, up: bool) -> &'static str {
+    let all: Vec<&str> = RECIPES.iter().filter(|r| r.kin.of.is_empty()).map(|r| r.name).collect();
+    let n = all.len() + 1;
+    let at = all.iter().position(|r| *r == family(name)).map_or(0, |i| i + 1);
+    ((at + if up { 1 } else { n - 1 }) % n).checked_sub(1).map_or("", |i| all[i])
+}
+
+/// Everything in the family of this one, the family itself first.
+pub fn sorts(name: &str) -> Vec<&'static Recipe> {
+    let of = family(name);
+    RECIPES.iter().filter(|r| r.family() == of).collect()
+}
+
+/// The next of the same family.
+pub fn sort(name: &str, up: bool) -> Option<&'static str> {
+    let all = sorts(name);
+    let at = all.iter().position(|r| r.name.eq_ignore_ascii_case(name))?;
+    (all.len() > 1).then(|| all[(at + if up { 1 } else { all.len() - 1 }) % all.len()].name)
+}
+
+pub static RECIPES: [Recipe; 80] = [
     Recipe {
         name: "ROCK",
         heard: 256,
@@ -76,6 +226,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Eights,
         lead: Voice::Drive,
         like: "big rusty|muldjordkit|drskit|pearl",
+        kin: OWN,
     },
     Recipe {
         name: "POP",
@@ -104,6 +255,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Hold,
         lead: Voice::Keys,
         like: "virtuosity|drskit|pearl",
+        kin: OWN,
     },
     Recipe {
         name: "METAL",
@@ -132,6 +284,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Eights,
         lead: Voice::Drive,
         like: "muldjordkit|big rusty|pearl",
+        kin: OWN,
     },
     Recipe {
         name: "PUNK",
@@ -160,6 +313,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Eights,
         lead: Voice::Drive,
         like: "big rusty|unruly|muldjordkit|pearl",
+        kin: OWN,
     },
     Recipe {
         name: "FUNK",
@@ -188,6 +342,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Stabs,
         lead: Voice::Organ,
         like: "virtuosity|drskit|pearl",
+        kin: OWN,
     },
     Recipe {
         name: "REGGAE",
@@ -203,6 +358,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Off,
         lead: Voice::Organ,
         like: "virtuosity|pearl|circafrique",
+        kin: OWN,
     },
     Recipe {
         name: "BLUES",
@@ -231,6 +387,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Hold,
         lead: Voice::Drive,
         like: "drskit|virtuosity|pearl",
+        kin: Kin { form: QUICK, low: Low::Walk, ..OWN },
     },
     Recipe {
         name: "COUNTRY",
@@ -256,6 +413,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Strum,
         lead: Voice::Pluck,
         like: "drskit|virtuosity|pearl",
+        kin: OWN,
     },
     Recipe {
         name: "FOLK",
@@ -271,6 +429,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Strum,
         lead: Voice::Pluck,
         like: "swirly|gimme a hand|virtuosity",
+        kin: OWN,
     },
     Recipe {
         name: "JAZZ",
@@ -293,6 +452,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Stabs,
         lead: Voice::Keys,
         like: "virtuosity|gogodze phu 2",
+        kin: OWN,
     },
     Recipe {
         name: "DARKWAVE",
@@ -321,6 +481,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Hold,
         lead: Voice::Pluck,
         like: "rd6|tr808|synthesizer percussion|hard electro",
+        kin: OWN,
     },
     Recipe {
         name: "INDUSTRIAL",
@@ -345,6 +506,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Eights,
         lead: Voice::Buzz,
         like: "volca|hard electro|gogodze phu 2|audiophob",
+        kin: OWN,
     },
     // By the book: there were no songs of these to measure.
     Recipe {
@@ -361,6 +523,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Stabs,
         lead: Voice::Pluck,
         like: "/rd6|/tr8/|hard electro",
+        kin: OWN,
     },
     Recipe {
         name: "TECHNO",
@@ -376,6 +539,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Stabs,
         lead: Voice::Buzz,
         like: "/rd6|volca|/tr8/|hard electro",
+        kin: OWN,
     },
     Recipe {
         name: "HIP HOP",
@@ -391,6 +555,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Hold,
         lead: Voice::Keys,
         like: "808|mailbox badger|/tr8/",
+        kin: OWN,
     },
     Recipe {
         name: "SYNTHWAVE",
@@ -406,6 +571,7 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Hold,
         lead: Voice::Buzz,
         like: "synthesizer percussion|/rd6|/tr8/",
+        kin: OWN,
     },
     Recipe {
         name: "DRUM AND BASS",
@@ -421,5 +587,1712 @@ pub const RECIPES: [Recipe; 17] = [
         comp: Comp::Hold,
         lead: Voice::Pluck,
         like: "varibreaks|mailbox badger|/rd6",
+        kin: OWN,
+    },
+    Recipe {
+        name: "GANGSTA RAP",
+        heard: 0,
+        bpm: (86, 93, 99),
+        kick: [100, 0, 0, 40, 0, 0, 0, 55, 0, 0, 95, 25, 0, 0, 40, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 20],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 45, 0, 0, 0, 55, 0, 0, 95, 0, 0, 0, 45, 0],
+        minor: 95,
+        turns: &[(true, [0, 0, 0, 0]), (true, [0, 0, 8, 7]), (true, [0, 0, 1, 0]), (true, [0, 0, 3, 1])],
+        chords: Voice::Keys,
+        comp: Comp::Stabs,
+        lead: Voice::Pad,
+        like: "mailbox badger|808|tr808",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Los Angeles, about 1990. Slow, heavy and mean: a hard kick, a dark piano, and room for the words.",
+            chords: &[0],
+            lead: &[48, 0],
+            bass: Some(("fashionbass|swagbass|electric bass yr/bass/finger", 33)),
+            touch: "BOOM BAP",
+            fx: "TAPE 1, DIRT 1",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "G-FUNK",
+        heard: 0,
+        bpm: (88, 94, 100),
+        kick: [100, 0, 0, 30, 0, 0, 45, 30, 0, 0, 95, 0, 0, 25, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [95, 30, 95, 30, 95, 30, 95, 45, 95, 30, 95, 30, 95, 30, 95, 45],
+        bass: [100, 0, 0, 60, 0, 0, 70, 40, 0, 0, 95, 0, 40, 0, 60, 0],
+        minor: 80,
+        turns: &[(true, [0, 0, 5, 5]), (true, [0, 0, 5, 7]), (true, [0, 3, 5, 0]), (true, [0, 10, 8, 7])],
+        chords: Voice::Keys,
+        comp: Comp::Hold,
+        lead: Voice::Buzz,
+        like: "808|mck|mailbox badger",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "The West Coast sound with the high, whining synth. Lazy, warm, made for driving slowly.",
+            chords: &[4, 5],
+            made: Some(Made::Whine),
+            touch: "G-FUNK",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "HYPHY",
+        heard: 0,
+        bpm: (96, 101, 108),
+        kick: [100, 0, 0, 95, 0, 0, 50, 0, 40, 0, 60, 90, 0, 0, 35, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 30, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [50, 0, 95, 0, 50, 0, 95, 0, 0, 0, 95, 0, 0, 0, 95, 0],
+        bass: [100, 0, 0, 95, 0, 0, 70, 0, 0, 0, 0, 90, 0, 0, 60, 0],
+        minor: 85,
+        turns: &[(true, [0, 0, 0, 0]), (true, [0, 0, 1, 0]), (true, [0, 0, 3, 5])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "The Bay Area: quick, silly and loud. Few notes, a bouncing bass and a lot of clapping.",
+            lead: &[80, 81],
+            deep: Some(10),
+            touch: "TRAP",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "BOOM BAP",
+        heard: 0,
+        bpm: (84, 91, 97),
+        kick: [100, 0, 25, 0, 0, 0, 0, 60, 30, 0, 95, 35, 0, 0, 0, 20],
+        snare: [0, 0, 0, 0, 100, 0, 0, 15, 0, 25, 0, 0, 100, 0, 0, 0],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 40, 0, 0, 50, 40, 0, 0, 95, 0, 0, 35, 30, 0],
+        minor: 85,
+        turns: &[(true, [0, 0, 5, 5]), (true, [0, 3, 5, 7]), (true, [0, 0, 8, 7]), (true, [0, 10, 0, 10])],
+        chords: Voice::Keys,
+        comp: Comp::Stabs,
+        lead: Voice::Bell,
+        like: "swirly|millo|mailbox badger|varibreaks",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "New York, about 1993. Drums that sound like an old record, a double bass and a little piano or horn.",
+            chords: &[0, 4, 11],
+            lead: &[11, 56, 66],
+            bass: Some(("double bass/bass/pizz|meatbass/bass/pizz|ergo/bass/pizz", 32)),
+            touch: "BOOM BAP",
+            fx: "TAPE 3",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "OLD SCHOOL",
+        heard: 0,
+        bpm: (98, 108, 122),
+        kick: [100, 0, 0, 40, 0, 0, 95, 0, 30, 0, 60, 30, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60],
+        bass: [100, 0, 0, 60, 0, 0, 95, 0, 0, 0, 60, 0, 40, 0, 40, 0],
+        minor: 70,
+        turns: &[(true, [0, 0, 0, 0]), (true, [0, 0, 10, 0]), (true, [0, 0, 3, 5]), (false, [0, 0, 5, 0])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "tr808|/rd6|808",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "The first records, about 1982: a drum machine, handclaps and a robot's synth. You can break dance to it.",
+            chords: &[62, 81],
+            lead: &[80],
+            touch: "STRAIGHT",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "DARK STREET RAP",
+        heard: 0,
+        bpm: (82, 88, 94),
+        kick: [100, 0, 0, 0, 0, 0, 0, 45, 25, 0, 95, 0, 0, 0, 25, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 15],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 0, 0, 0, 0, 40, 0, 0, 95, 30, 0, 0, 0, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 0, 0]), (true, [0, 0, 8, 8]), (true, [0, 1, 0, 1]), (true, [0, 8, 7, 7])],
+        chords: Voice::Keys,
+        comp: Comp::Hold,
+        lead: Voice::Pad,
+        like: "swirly|millo|mailbox badger",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Cold and quiet New York nights: a lonely piano, thin strings, dusty drums.",
+            chords: &[0],
+            lead: &[48, 42],
+            bass: Some(("double bass/bass/pizz|meatbass/bass/pizz|ergo/bass/pizz", 32)),
+            touch: "BOOM BAP",
+            fx: "TAPE 4, HALL 1",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "TRAP",
+        heard: 0,
+        bpm: (132, 142, 152),
+        kick: [100, 0, 0, 30, 0, 0, 60, 30, 0, 0, 60, 45, 0, 0, 40, 0],
+        snare: [0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 0, 0, 0, 65, 0, 0, 0, 60, 45, 0, 0, 45, 0],
+        minor: 95,
+        turns: &[(true, [0, 0, 8, 7]), (true, [0, 0, 1, 0]), (true, [0, 8, 5, 7]), (true, [0, 0, 3, 1])],
+        chords: Voice::Pad,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Atlanta: one huge deep drum for a bass, a clap on three, and hats that run and stutter.",
+            rolls: 34,
+            deep: Some(25),
+            lead: &[11, 14, 9],
+            chords: &[88, 89, 52],
+            touch: "TRAP",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "CRUNK",
+        heard: 0,
+        bpm: (70, 75, 80),
+        kick: [100, 0, 0, 50, 0, 0, 90, 0, 60, 0, 55, 50, 0, 0, 90, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60],
+        bass: [100, 0, 0, 0, 0, 0, 90, 0, 60, 0, 0, 0, 0, 0, 90, 0],
+        minor: 95,
+        turns: &[(true, [0, 0, 0, 1]), (true, [0, 0, 3, 1]), (true, [0, 0, 8, 7])],
+        chords: Voice::Buzz,
+        comp: Comp::Eights,
+        lead: Voice::Buzz,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Made for a club where everybody shouts. A slow stomp and one big synth that hammers.",
+            deep: Some(5),
+            chords: &[62, 81],
+            lead: &[81, 87],
+            rolls: 12,
+            touch: "TRAP",
+            fx: "DIRT 1",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "MEMPHIS",
+        heard: 0,
+        bpm: (132, 140, 150),
+        kick: [100, 0, 0, 60, 0, 0, 70, 0, 0, 0, 70, 40, 0, 0, 50, 0],
+        snare: [0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 20],
+        hat: [95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60],
+        bass: [100, 0, 0, 60, 0, 0, 70, 0, 0, 0, 70, 0, 0, 0, 50, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 0, 0]), (true, [0, 0, 1, 1]), (true, [0, 0, 8, 7])],
+        chords: Voice::Pad,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Home-made tapes from Memphis: a cowbell plays the tune, a dark choir hangs behind it, all of it worn out.",
+            rolls: 15,
+            deep: Some(10),
+            made: Some(Made::Cow),
+            chords: &[52],
+            touch: "TRAP",
+            fx: "TAPE 5, DIRT 2",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "PHONK",
+        heard: 0,
+        bpm: (130, 150, 164),
+        kick: [100, 0, 0, 40, 90, 0, 0, 0, 100, 0, 0, 50, 90, 0, 40, 0],
+        snare: [0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0],
+        hat: [0, 0, 95, 0, 0, 0, 95, 0, 0, 0, 95, 0, 0, 0, 95, 0],
+        bass: [100, 0, 0, 70, 0, 0, 80, 0, 80, 0, 0, 70, 0, 0, 80, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 0, 0]), (true, [0, 0, 3, 1]), (true, [0, 0, 8, 10])],
+        chords: Voice::Pad,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Memphis again, by people with fast cars: a louder cowbell and a bass that breaks up.",
+            deep: Some(30),
+            made: Some(Made::Cow),
+            chords: &[52, 89],
+            touch: "STRAIGHT",
+            fx: "TAPE 3, DIRT 4",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "BOUNCE",
+        heard: 0,
+        bpm: (95, 100, 106),
+        kick: [100, 0, 0, 90, 0, 0, 90, 0, 40, 0, 60, 60, 0, 0, 60, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 60, 0, 0, 55, 0, 100, 0, 60, 50],
+        hat: [95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60],
+        bass: [100, 0, 0, 90, 0, 0, 90, 0, 0, 0, 60, 0, 0, 0, 50, 0],
+        minor: 70,
+        turns: &[(true, [0, 0, 0, 0]), (true, [0, 0, 5, 0]), (false, [0, 0, 5, 7])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "New Orleans: a beat that never stands still, with claps all over it. For dancing.",
+            chords: &[62],
+            lead: &[56, 62],
+            deep: Some(5),
+            touch: "TRAP",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "CHOPPED AND SCREWED",
+        heard: 0,
+        bpm: (58, 64, 70),
+        kick: [100, 0, 0, 30, 0, 0, 0, 50, 0, 0, 95, 0, 0, 0, 35, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 0, 0, 0, 0, 50, 0, 0, 95, 0, 0, 0, 40, 0],
+        minor: 90,
+        turns: &[(true, [0, 0, 8, 8]), (true, [0, 0, 5, 7]), (true, [0, 3, 8, 7])],
+        chords: Voice::Keys,
+        comp: Comp::Hold,
+        lead: Voice::Buzz,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Houston: a record that turns far too slowly. Thick, dizzy and heavy.",
+            deep: Some(30),
+            chords: &[4, 5],
+            lead: &[26, 81],
+            touch: "DRUNK",
+            fx: "TAPE 6, FLANGER 2, ECHO 2",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "CHICAGO DRILL",
+        heard: 0,
+        bpm: (130, 138, 146),
+        kick: [100, 0, 0, 45, 0, 0, 60, 0, 0, 0, 70, 30, 0, 0, 40, 0],
+        snare: [0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 45, 30],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 0, 0, 70, 0, 0, 0, 40, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 1, 0]), (true, [0, 0, 8, 7]), (true, [0, 8, 1, 0])],
+        chords: Voice::Pad,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Cold and marching: bells and strings, rattling snares, a bass like a door that slams.",
+            rolls: 22,
+            deep: Some(15),
+            chords: &[48, 52],
+            lead: &[14, 9, 0],
+            touch: "TRAP",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "UK DRILL",
+        heard: 0,
+        bpm: (138, 142, 146),
+        kick: [100, 0, 0, 50, 0, 0, 45, 0, 0, 0, 75, 30, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0],
+        hat: [95, 0, 0, 95, 0, 0, 95, 0, 70, 0, 0, 95, 40, 0, 95, 0],
+        bass: [100, 0, 0, 60, 0, 0, 50, 0, 40, 0, 75, 0, 0, 0, 60, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 8, 7]), (true, [0, 0, 3, 1]), (true, [0, 1, 0, 10])],
+        chords: Voice::Keys,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "London: the snare falls where you don't expect it, and the bass slides up and down like a siren.",
+            rolls: 20,
+            answer: &[8, 14],
+            deep: Some(75),
+            chords: &[0, 48],
+            lead: &[73, 14, 48],
+            touch: "TRAP",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "NEW YORK DRILL",
+        heard: 0,
+        bpm: (140, 144, 148),
+        kick: [100, 0, 0, 70, 0, 0, 50, 35, 0, 0, 80, 0, 0, 40, 0, 0],
+        snare: [0, 0, 0, 25, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0],
+        hat: [95, 0, 0, 95, 0, 0, 95, 0, 95, 0, 0, 95, 0, 0, 95, 0],
+        bass: [100, 0, 0, 70, 0, 0, 0, 50, 0, 0, 80, 0, 0, 60, 0, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 8, 8]), (true, [8, 7, 0, 0]), (true, [0, 3, 8, 7])],
+        chords: Voice::Pad,
+        comp: Comp::Hold,
+        lead: Voice::Pad,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Brooklyn took London's beat and made it bigger: choirs, strings, and a bass that slides even more.",
+            rolls: 28,
+            answer: &[8, 14],
+            deep: Some(85),
+            chords: &[52, 48],
+            lead: &[48, 40],
+            touch: "TRAP",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "GRIME",
+        heard: 0,
+        bpm: (138, 140, 142),
+        kick: [100, 0, 0, 60, 0, 0, 80, 0, 0, 0, 60, 50, 0, 0, 50, 0],
+        snare: [0, 0, 0, 0, 40, 0, 0, 0, 100, 0, 0, 0, 45, 0, 0, 30],
+        hat: [60, 0, 95, 0, 0, 0, 95, 0, 0, 0, 95, 0, 45, 0, 95, 0],
+        bass: [100, 0, 0, 80, 0, 0, 80, 0, 0, 0, 60, 0, 0, 0, 60, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 0, 1]), (true, [0, 0, 3, 3]), (true, [0, 0, 10, 8])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "/rd6|volca|808",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "East London on a cheap computer: square, icy, in a hurry.",
+            chords: &[80, 48],
+            lead: &[80, 81],
+            touch: "STRAIGHT",
+            fx: "CRUSH 1",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "DETROIT",
+        heard: 0,
+        bpm: (94, 100, 108),
+        kick: [100, 0, 40, 50, 0, 0, 80, 0, 50, 0, 80, 40, 0, 0, 60, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 30],
+        hat: [95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60, 95, 60],
+        bass: [100, 0, 0, 70, 0, 0, 80, 0, 50, 0, 80, 0, 0, 0, 70, 0],
+        minor: 100,
+        turns: &[(true, [0, 0, 1, 0]), (true, [0, 0, 8, 7]), (true, [0, 1, 3, 1])],
+        chords: Voice::Keys,
+        comp: Comp::Eights,
+        lead: Voice::Keys,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "A piano that runs and never waits for the drums, and a bass right under it.",
+            chords: &[0],
+            lead: &[0],
+            deep: Some(8),
+            touch: "TRAP",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "CLOUD RAP",
+        heard: 0,
+        bpm: (120, 132, 144),
+        kick: [100, 0, 0, 0, 0, 0, 50, 0, 0, 0, 60, 30, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 0, 0, 0, 50, 0, 0, 0, 55, 0, 0, 0, 0, 0],
+        minor: 65,
+        turns: &[(true, [8, 10, 0, 0]), (true, [8, 3, 10, 0]), (false, [5, 0, 9, 7]), (true, [0, 8, 3, 10])],
+        chords: Voice::Pad,
+        comp: Comp::Hold,
+        lead: Voice::Buzz,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Floating: soft voices, a lot of space, drums far away.",
+            rolls: 16,
+            deep: Some(20),
+            chords: &[89, 52, 50],
+            lead: &[80, 11],
+            touch: "TRAP",
+            fx: "HALL 4, WIDE 2",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "RAGE",
+        heard: 0,
+        bpm: (144, 154, 164),
+        kick: [100, 0, 0, 45, 0, 0, 70, 0, 30, 0, 70, 0, 0, 0, 50, 0],
+        snare: [0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 45, 0, 0, 70, 0, 0, 0, 70, 0, 0, 0, 50, 0],
+        minor: 70,
+        turns: &[(true, [0, 8, 3, 10]), (true, [8, 10, 0, 0]), (false, [0, 7, 9, 5])],
+        chords: Voice::Buzz,
+        comp: Comp::Eights,
+        lead: Voice::Buzz,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "A computer game that is angry: bright broken synths over a bass that barks.",
+            rolls: 26,
+            deep: Some(20),
+            chords: &[81],
+            lead: &[81, 87],
+            touch: "STRAIGHT",
+            fx: "DIRT 2",
+            clap: true,
+            pump: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "JERSEY CLUB",
+        heard: 0,
+        bpm: (132, 138, 145),
+        kick: [100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 100, 0, 0, 100, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [40, 0, 95, 0, 40, 0, 95, 0, 40, 0, 95, 0, 40, 0, 95, 30],
+        bass: [100, 0, 0, 0, 0, 0, 0, 0, 90, 0, 0, 90, 0, 0, 90, 0],
+        minor: 80,
+        turns: &[(true, [0, 0, 8, 10]), (true, [8, 10, 0, 0]), (false, [0, 9, 5, 7])],
+        chords: Voice::Pad,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Newark's club music under a rapper: five kicks that tumble over each other in every bar, and it all pumps.",
+            rolls: 8,
+            clap: true,
+            deep: Some(12),
+            pump: true,
+            chords: &[88, 90, 4],
+            lead: &[14, 10, 80],
+            touch: "TRAP",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "PLUGG",
+        heard: 0,
+        bpm: (130, 140, 148),
+        kick: [100, 0, 0, 0, 0, 0, 45, 0, 0, 0, 80, 0, 0, 45, 0, 0],
+        snare: [0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0],
+        hat: [95, 0, 90, 0, 95, 0, 90, 0, 95, 0, 90, 0, 95, 0, 90, 0],
+        bass: [100, 0, 0, 0, 0, 0, 50, 0, 0, 0, 80, 0, 0, 45, 0, 0],
+        minor: 60,
+        turns: &[(true, [8, 7, 0, 3]), (true, [5, 7, 0, 0]), (false, [5, 4, 2, 0]), (false, [5, 7, 4, 9])],
+        chords: Voice::Bell,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Airy and sweet: rich chords on an electric piano, glassy bells, few drums, and a long warm bass.",
+            rolls: 14,
+            clap: true,
+            deep: Some(35),
+            sevenths: true,
+            chords: &[4, 5, 88],
+            lead: &[10, 14, 98],
+            touch: "TRAP",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "JERK",
+        heard: 0,
+        bpm: (146, 154, 162),
+        kick: [100, 0, 0, 65, 0, 0, 75, 0, 0, 0, 100, 0, 0, 50, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [90, 0, 60, 0, 90, 0, 60, 40, 90, 0, 60, 0, 90, 0, 60, 40],
+        bass: [100, 0, 0, 65, 0, 0, 0, 0, 0, 0, 90, 0, 0, 50, 0, 0],
+        minor: 80,
+        turns: &[(true, [0, 0, 3, 1]), (true, [0, 10, 8, 10]), (false, [0, 0, 5, 7])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "tr808|808|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Fast, cheap and cheerful, for dancing: a bouncing kick, claps on two and four, and toy synths.",
+            rolls: 10,
+            answer: &[4, 12, 14],
+            clap: true,
+            deep: Some(30),
+            chords: &[81, 62],
+            lead: &[80, 87],
+            touch: "TRAP",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "AFRO TRAP",
+        heard: 0,
+        bpm: (100, 107, 114),
+        kick: [100, 0, 0, 55, 0, 0, 0, 0, 100, 0, 0, 55, 0, 0, 40, 0],
+        snare: [0, 0, 0, 90, 0, 0, 90, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [90, 30, 95, 40, 90, 30, 95, 40, 90, 30, 95, 40, 90, 30, 95, 40],
+        bass: [100, 0, 0, 80, 0, 0, 70, 0, 0, 0, 80, 0, 0, 0, 60, 0],
+        minor: 85,
+        turns: &[(true, [0, 8, 3, 10]), (true, [0, 5, 8, 7]), (true, [8, 10, 0, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Stabs,
+        lead: Voice::Pluck,
+        like: "tr808|808|circafrique|mck",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "West African rhythm with the bass of trap: the snare dances around the beat, and wood plays the tune.",
+            rolls: 10,
+            deep: Some(25),
+            chords: &[12, 4],
+            lead: &[12, 108, 24],
+            touch: "TRAP",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "LO-FI",
+        heard: 0,
+        bpm: (70, 78, 86),
+        kick: [100, 0, 0, 20, 0, 0, 0, 50, 0, 0, 90, 25, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 15],
+        hat: [95, 10, 90, 10, 95, 10, 90, 25, 95, 10, 90, 10, 95, 10, 90, 25],
+        bass: [100, 0, 0, 0, 0, 0, 45, 35, 0, 0, 85, 0, 0, 0, 25, 0],
+        minor: 55,
+        turns: &[(true, [5, 10, 3, 8]), (false, [2, 7, 0, 9]), (false, [0, 9, 2, 7]), (true, [0, 5, 10, 3])],
+        chords: Voice::Keys,
+        comp: Comp::Hold,
+        lead: Voice::Bell,
+        like: "swirly|the hat with|millo|mailbox badger",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "To study or sleep to: soft drums a little late, an electric piano, the hiss of a tape.",
+            chords: &[4, 26],
+            lead: &[11, 26, 0],
+            bass: Some(("double bass/bass/pizz|meatbass/bass/pizz|ergo/bass/pizz", 32)),
+            touch: "LO-FI",
+            fx: "TAPE 6",
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "TRIP HOP",
+        heard: 0,
+        bpm: (76, 84, 94),
+        kick: [100, 0, 0, 25, 0, 0, 0, 50, 30, 0, 90, 0, 0, 0, 0, 25],
+        snare: [0, 0, 0, 0, 100, 0, 0, 25, 0, 30, 0, 0, 100, 0, 0, 0],
+        hat: [95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 10, 95, 5, 95, 20],
+        bass: [100, 0, 0, 40, 0, 0, 0, 40, 0, 0, 85, 0, 0, 0, 40, 0],
+        minor: 95,
+        turns: &[(true, [0, 0, 5, 5]), (true, [0, 8, 0, 7]), (true, [0, 3, 8, 7])],
+        chords: Voice::Keys,
+        comp: Comp::Hold,
+        lead: Voice::Pad,
+        like: "varibreaks|swirly|millo",
+        kin: Kin {
+            of: "HIP HOP",
+            about: "Bristol: slow, smoky, like a film at night.",
+            chords: &[4, 48],
+            lead: &[56, 40],
+            bass: Some(("double bass/bass/pizz|meatbass/bass/pizz|ergo/bass/pizz", 32)),
+            touch: "LO-FI",
+            fx: "TAPE 3, HALL 2, ECHO 1",
+            ..OWN
+        },
+    },
+    // The blues, as many as there are. By the book: who sat where, and how fast.
+    Recipe {
+        name: "DELTA BLUES",
+        heard: 0,
+        bpm: (72, 88, 112),
+        kick: [100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0],
+        snare: [0; 16],
+        hat: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0, 90, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Pick,
+        lead: Voice::Pluck,
+        like: "swirly|gimme a hand",
+        kin: Kin {
+            of: "BLUES",
+            about: "Mississippi, 1930. One person with a steel guitar and a slide, and a foot on the floor.",
+            form: TWELVE,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[131],
+            lead: &[131, 25],
+
+            fx: "TAPE 2, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "COUNTRY BLUES",
+        heard: 0,
+        bpm: (80, 96, 120),
+        kick: [100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0],
+        snare: [0; 16],
+        hat: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0, 90, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Pick,
+        lead: Voice::Buzz,
+        like: "swirly|gimme a hand",
+        kin: Kin {
+            of: "BLUES",
+            about: "The oldest there is: a guitar, a harp and a porch. Bars come and go as the singer needs them.",
+            form: TWELVE,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[25],
+            lead: &[130, 25],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "PIEDMONT BLUES",
+        heard: 0,
+        bpm: (96, 112, 136),
+        kick: [95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 20, 0],
+        hat: [90, 0, 40, 0, 95, 0, 50, 0, 90, 0, 40, 0, 95, 0, 50, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Pick,
+        lead: Voice::Pluck,
+        like: "swirly|gimme a hand",
+        kin: Kin {
+            of: "BLUES",
+            about: "From the East Coast. The thumb plays ragtime on the low strings and the fingers dance above it.",
+            form: RAGTIME,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[25],
+            lead: &[25, 24],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "SLIDE BLUES",
+        heard: 0,
+        bpm: (70, 84, 104),
+        kick: [100, 0, 0, 0, 0, 0, 20, 0, 90, 0, 35, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Pick,
+        lead: Voice::Pluck,
+        like: "swirly|virtuosity",
+        kin: Kin {
+            of: "BLUES",
+            about: "A bottleneck on the strings, so the guitar cries like somebody singing.",
+            form: QUICK,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[25],
+            lead: &[131, 132],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "HILL COUNTRY BLUES",
+        heard: 0,
+        bpm: (96, 112, 132),
+        kick: [100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0],
+        snare: [0; 16],
+        hat: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0, 90, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Riff,
+        lead: Voice::Pluck,
+        like: "swirly|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "North Mississippi. One chord and one groove that never lets go, more a trance than a song.",
+            form: ONE,
+            low: Low::Drone,
+            shuffle: Some(false),
+            chords: &[133],
+            lead: &[133, 131],
+
+            fx: "DIRT 2, ROOM 2",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "CHICAGO BLUES",
+        heard: 0,
+        bpm: (88, 108, 128),
+        kick: [100, 0, 15, 0, 20, 0, 10, 0, 100, 0, 30, 0, 20, 0, 15, 0],
+        snare: [0, 0, 0, 0, 100, 0, 12, 0, 0, 0, 0, 0, 100, 0, 15, 0],
+        hat: [100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Boogie,
+        lead: Voice::Buzz,
+        like: "virtuosity|pearl|drskit",
+        kin: Kin {
+            of: "BLUES",
+            about: "The Delta with a plug on it: an electric guitar, a harp through a small amplifier, a piano and a band.",
+            form: QUICK,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[133, 27],
+            lead: &[130, 133],
+
+            fx: "DIRT 1, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "TEXAS BLUES",
+        heard: 0,
+        bpm: (104, 122, 140),
+        kick: [100, 0, 15, 0, 20, 0, 10, 0, 100, 0, 30, 0, 20, 0, 15, 0],
+        snare: [0, 0, 0, 0, 100, 0, 12, 0, 0, 0, 0, 0, 100, 0, 15, 0],
+        hat: [100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Chop,
+        lead: Voice::Drive,
+        like: "pearl|drskit",
+        kin: Kin {
+            of: "BLUES",
+            about: "A hard shuffle, and a guitar with thick strings that says something in every gap.",
+            form: TWELVE,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[27],
+            lead: &[29, 133],
+            bass: Some(("fingered bass/bass/fingered sustain|jazz bass/bass/jazz bass finger", 33)),
+            fx: "DIRT 2, ROOM 2",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "WEST COAST BLUES",
+        heard: 0,
+        bpm: (92, 112, 132),
+        kick: [60, 0, 0, 0, 50, 0, 0, 0, 60, 0, 0, 0, 50, 0, 10, 0],
+        snare: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 10, 0, 90, 0, 0, 0],
+        hat: [100, 0, 0, 0, 100, 0, 98, 0, 100, 0, 0, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 10,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Stabs,
+        lead: Voice::Pluck,
+        like: "virtuosity|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "Texas moved to California and put on a suit: smooth, close to jazz, with a piano and saxophones.",
+            form: JAZZ,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[0],
+            lead: &[26, 66],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "DETROIT BLUES",
+        heard: 0,
+        bpm: (120, 144, 164),
+        kick: [100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0],
+        snare: [0; 16],
+        hat: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0, 90, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Boogie,
+        lead: Voice::Pluck,
+        like: "pearl|drskit",
+        kin: Kin {
+            of: "BLUES",
+            about: "A guitar, a heavy foot and a factory town. It boogies on one chord until the floor gives in.",
+            form: ONE,
+            low: Low::Drone,
+            shuffle: Some(true),
+            chords: &[133],
+            lead: &[133],
+
+            fx: "DIRT 3, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "MEMPHIS BLUES",
+        heard: 0,
+        bpm: (84, 100, 118),
+        kick: [100, 0, 15, 0, 20, 0, 10, 0, 100, 0, 30, 0, 20, 0, 15, 0],
+        snare: [0, 0, 0, 0, 100, 0, 12, 0, 0, 0, 0, 0, 100, 0, 15, 0],
+        hat: [100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 10,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Pluck,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "From Beale Street: a guitar that answers the singer with one high bent note, and horns behind it.",
+            form: QUICK,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[56, 66],
+            lead: &[133, 26],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "KANSAS CITY BLUES",
+        heard: 0,
+        bpm: (124, 144, 172),
+        kick: [60, 0, 0, 0, 50, 0, 0, 0, 60, 0, 0, 0, 50, 0, 10, 0],
+        snare: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 10, 0, 90, 0, 0, 0],
+        hat: [100, 0, 0, 0, 100, 0, 98, 0, 100, 0, 0, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "virtuosity|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "A big band without paper. The horns find a riff and the drummer swings on the cymbal.",
+            form: JAZZ,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[56, 57],
+            lead: &[66, 0],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "ST. LOUIS BLUES",
+        heard: 0,
+        bpm: (88, 104, 124),
+        kick: [95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 20, 0],
+        hat: [90, 0, 40, 0, 95, 0, 50, 0, 90, 0, 40, 0, 95, 0, 50, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 15,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Boogie,
+        lead: Voice::Keys,
+        like: "virtuosity|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "A piano town. Half ragtime, half blues, played in rooms where nobody listened quietly.",
+            form: TWELVE,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[134],
+            lead: &[134, 56],
+
+            fx: "ROOM 4",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "NEW ORLEANS BLUES",
+        heard: 0,
+        bpm: (100, 118, 138),
+        kick: [100, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        snare: [0, 0, 0, 90, 0, 0, 60, 0, 0, 0, 90, 0, 60, 0, 0, 30],
+        hat: [100, 0, 90, 0, 100, 0, 90, 0, 100, 0, 90, 0, 100, 0, 90, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Stabs,
+        lead: Voice::Keys,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "A rhumba in the left hand, a second line on the drums, and trouble that sounds like a party.",
+            form: TWELVE,
+            low: Low::Rhumba,
+            shuffle: Some(false),
+            chords: &[134],
+            lead: &[134, 66],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "SWAMP BLUES",
+        heard: 0,
+        bpm: (74, 90, 108),
+        kick: [100, 0, 15, 0, 20, 0, 10, 0, 100, 0, 30, 0, 20, 0, 15, 0],
+        snare: [0, 0, 0, 0, 100, 0, 12, 0, 0, 0, 0, 0, 100, 0, 15, 0],
+        hat: [100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Chop,
+        lead: Voice::Buzz,
+        like: "swirly|virtuosity",
+        kin: Kin {
+            of: "BLUES",
+            about: "Louisiana: lazy, wet and warm. The guitar trembles and the harp takes its time.",
+            form: TWELVE,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[27],
+            lead: &[130],
+
+            fx: "TREMOLO 4, ECHO 1",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "LOUISIANA ZYDECO BLUES",
+        heard: 0,
+        bpm: (112, 132, 154),
+        kick: [100, 0, 0, 0, 40, 0, 0, 0, 100, 0, 0, 0, 40, 0, 0, 0],
+        snare: [60, 0, 60, 0, 100, 0, 60, 0, 60, 0, 60, 0, 100, 0, 60, 0],
+        hat: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Organ,
+        comp: Comp::Stabs,
+        lead: Voice::Organ,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "An accordion that has the blues and still wants you to dance.",
+            form: TWELVE,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[21],
+            lead: &[21],
+            bass: Some(("fingered bass/bass/fingered sustain|jazz bass/bass/jazz bass finger", 33)),
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "JUMP BLUES",
+        heard: 0,
+        bpm: (136, 156, 184),
+        kick: [60, 0, 0, 0, 50, 0, 0, 0, 60, 0, 0, 0, 50, 0, 10, 0],
+        snare: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 10, 0, 90, 0, 0, 0],
+        hat: [100, 0, 0, 0, 100, 0, 98, 0, 100, 0, 0, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Buzz,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "virtuosity|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "1945, a small band with the push of a big one. A saxophone honks and everybody jumps.",
+            form: TWELVE,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[66, 56],
+            lead: &[66, 65],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "BOOGIE-WOOGIE",
+        heard: 0,
+        bpm: (128, 152, 184),
+        kick: [95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 20, 0],
+        hat: [90, 0, 40, 0, 95, 0, 50, 0, 90, 0, 40, 0, 95, 0, 50, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Boogie,
+        lead: Voice::Keys,
+        like: "virtuosity|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "A piano and eight to the bar: the left hand is a train, and the right hand is on it.",
+            form: TWELVE,
+            low: Low::Eight,
+            shuffle: Some(true),
+            chords: &[134, 0],
+            lead: &[134, 0],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "BARRELHOUSE BLUES",
+        heard: 0,
+        bpm: (100, 120, 144),
+        kick: [100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0],
+        snare: [0; 16],
+        hat: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0, 90, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Boogie,
+        lead: Voice::Keys,
+        like: "swirly|virtuosity",
+        kin: Kin {
+            of: "BLUES",
+            about: "A piano that was never tuned, in a room with sawdust on the floor. Loud, because it had to be.",
+            form: TWELVE,
+            low: Low::Eight,
+            shuffle: Some(true),
+            chords: &[3],
+            lead: &[3],
+
+            fx: "TAPE 2, ROOM 5",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "SLOW BLUES",
+        heard: 0,
+        bpm: (54, 62, 72),
+        kick: [100, 0, 0, 0, 0, 0, 20, 0, 90, 0, 35, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 20,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Organ,
+        comp: Comp::Hold,
+        lead: Voice::Pluck,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "Twelve bars that take all the time they need. Every note has to mean it.",
+            form: QUICK,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[17, 134],
+            lead: &[133, 29, 130],
+
+            fx: "HALL 2, ROOM 2",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "MINOR BLUES",
+        heard: 0,
+        bpm: (62, 76, 96),
+        kick: [100, 0, 0, 0, 0, 0, 20, 0, 90, 0, 35, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 100,
+        turns: &[(true, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Hold,
+        lead: Voice::Pluck,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "The same twelve bars in the dark.",
+            form: MINOR,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[4, 17],
+            lead: &[26, 133],
+
+            fx: "HALL 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "CLASSIC BLUES",
+        heard: 0,
+        bpm: (72, 88, 104),
+        kick: [95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 20, 0],
+        hat: [90, 0, 40, 0, 95, 0, 50, 0, 90, 0, 40, 0, 95, 0, 50, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 10,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "swirly|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "1923: the great women singers, on a stage, with a piano, a trumpet and a clarinet.",
+            form: SIXTEEN,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[134],
+            lead: &[59, 71],
+
+            fx: "TAPE 3, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "GOSPEL BLUES",
+        heard: 0,
+        bpm: (66, 82, 102),
+        kick: [100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0, 90, 0, 40, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Organ,
+        comp: Comp::Hold,
+        lead: Voice::Pluck,
+        like: "gimme a hand|swirly",
+        kin: Kin {
+            of: "BLUES",
+            about: "The same guitar on a Sunday. What it cries about is different, and how it cries isn't.",
+            form: EIGHT,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[17],
+            lead: &[131, 25],
+
+            fx: "HALL 2",
+            clap: true,
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "JUG BAND BLUES",
+        heard: 0,
+        bpm: (112, 132, 156),
+        kick: [100, 0, 0, 0, 40, 0, 0, 0, 100, 0, 0, 0, 40, 0, 0, 0],
+        snare: [60, 0, 60, 0, 100, 0, 60, 0, 60, 0, 60, 0, 100, 0, 60, 0],
+        hat: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Chop,
+        lead: Voice::Buzz,
+        like: "gimme a hand|swirly",
+        kin: Kin {
+            of: "BLUES",
+            about: "Whatever is in the house: a jug, a washboard, a kazoo, and a banjo that has seen better days.",
+            form: RAGTIME,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[105],
+            lead: &[130, 105],
+
+            fx: "TAPE 1, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "RAGTIME BLUES",
+        heard: 0,
+        bpm: (100, 120, 144),
+        kick: [95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 20, 0],
+        hat: [90, 0, 40, 0, 95, 0, 50, 0, 90, 0, 40, 0, 95, 0, 50, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Pick,
+        lead: Voice::Keys,
+        like: "swirly|gimme a hand",
+        kin: Kin {
+            of: "BLUES",
+            about: "Where it met the ragtime: quick fingers, many chords, and a joke in every line.",
+            form: RAGTIME,
+            low: Low::Two,
+            shuffle: Some(false),
+            chords: &[25],
+            lead: &[134, 25],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "HARMONICA BLUES",
+        heard: 0,
+        bpm: (92, 116, 140),
+        kick: [100, 0, 0, 0, 40, 0, 0, 0, 100, 0, 0, 0, 40, 0, 0, 0],
+        snare: [60, 0, 60, 0, 100, 0, 60, 0, 60, 0, 60, 0, 100, 0, 60, 0],
+        hat: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Boogie,
+        lead: Voice::Buzz,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "A harp that is a train, a dog and a broken heart, one after another.",
+            form: TWELVE,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[133],
+            lead: &[130],
+
+            fx: "DIRT 1, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "ACOUSTIC BLUES",
+        heard: 0,
+        bpm: (80, 98, 120),
+        kick: [95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 95, 0, 20, 0],
+        hat: [90, 0, 40, 0, 95, 0, 50, 0, 90, 0, 40, 0, 95, 0, 50, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 5,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Pick,
+        lead: Voice::Pluck,
+        like: "swirly|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "No plug anywhere: two guitars, a bass that is taller than who plays it, and brushes.",
+            form: QUICK,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[25],
+            lead: &[25, 131],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "ELECTRIC BLUES",
+        heard: 0,
+        bpm: (88, 108, 130),
+        kick: [100, 0, 15, 0, 20, 0, 10, 0, 100, 0, 30, 0, 20, 0, 15, 0],
+        snare: [0, 0, 0, 0, 100, 0, 12, 0, 0, 0, 0, 0, 100, 0, 15, 0],
+        hat: [100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 15,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Organ,
+        comp: Comp::Chop,
+        lead: Voice::Drive,
+        like: "pearl|drskit",
+        kin: Kin {
+            of: "BLUES",
+            about: "A guitar that sings through a warm amplifier, a band that stays out of its way.",
+            form: QUICK,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[17],
+            lead: &[29, 133],
+            bass: Some(("fingered bass/bass/fingered sustain|jazz bass/bass/jazz bass finger", 33)),
+            fx: "DIRT 1, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "BRITISH BLUES",
+        heard: 0,
+        bpm: (96, 116, 136),
+        kick: [100, 0, 15, 0, 20, 0, 10, 0, 100, 0, 30, 0, 20, 0, 15, 0],
+        snare: [0, 0, 0, 0, 100, 0, 12, 0, 0, 0, 0, 0, 100, 0, 15, 0],
+        hat: [100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 20,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Boogie,
+        lead: Voice::Drive,
+        like: "pearl|drskit",
+        kin: Kin {
+            of: "BLUES",
+            about: "London, 1966. Boys with American records and amplifiers turned all the way up.",
+            form: TWELVE,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[29],
+            lead: &[29],
+            bass: Some(("fingered bass/bass/fingered sustain|jazz bass/bass/jazz bass pick", 33)),
+            fx: "DIRT 2, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "BLUES ROCK",
+        heard: 0,
+        bpm: (92, 116, 138),
+        kick: [100, 0, 10, 0, 0, 0, 40, 0, 95, 0, 60, 0, 0, 0, 10, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 40,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Drive,
+        comp: Comp::Riff,
+        lead: Voice::Drive,
+        like: "pearl|drskit",
+        kin: Kin {
+            of: "BLUES",
+            about: "A blues that needs a bigger room. Heavy drums, a riff, and a solo that doesn't want to stop.",
+            form: TWELVE,
+            low: Low::Usual,
+            shuffle: Some(false),
+            chords: &[29],
+            lead: &[29, 30],
+            bass: Some(("picked bass/bass/picked|jazz bass/bass/jazz bass pick", 34)),
+            fx: "DIRT 2, ROOM 4",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "BOOGIE ROCK",
+        heard: 0,
+        bpm: (118, 136, 156),
+        kick: [100, 0, 10, 0, 0, 0, 40, 0, 95, 0, 60, 0, 0, 0, 10, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Drive,
+        comp: Comp::Boogie,
+        lead: Voice::Drive,
+        like: "pearl|drskit",
+        kin: Kin {
+            of: "BLUES",
+            about: "Three people, one boogie, all night. The guitar and the bass do the same, and that is the point.",
+            form: ONE,
+            low: Low::Drone,
+            shuffle: Some(true),
+            chords: &[29],
+            lead: &[29],
+            bass: Some(("picked bass/bass/picked|jazz bass/bass/jazz bass pick", 34)),
+            fx: "DIRT 2, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "PUNK BLUES",
+        heard: 0,
+        bpm: (120, 148, 176),
+        kick: [100, 0, 10, 0, 0, 0, 40, 0, 95, 0, 60, 0, 0, 0, 10, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 30,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Drive,
+        comp: Comp::Riff,
+        lead: Voice::Drive,
+        like: "garage|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "Two people, a cheap guitar, a garage. Too loud, too fast and exactly right.",
+            form: TWELVE,
+            low: Low::Drone,
+            shuffle: Some(false),
+            chords: &[30],
+            lead: &[29, 130],
+            bass: Some(("picked bass/bass/picked|jazz bass/bass/jazz bass pick", 34)),
+            fx: "DIRT 4, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "SOUL BLUES",
+        heard: 0,
+        bpm: (72, 92, 112),
+        kick: [100, 0, 0, 0, 0, 0, 0, 30, 30, 0, 95, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 20],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 60,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Organ,
+        comp: Comp::Stabs,
+        lead: Voice::Pluck,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "The blues in a silk shirt: horns, an organ, and a bass that knows how to wait.",
+            form: MINOR,
+            low: Low::Usual,
+            shuffle: Some(false),
+            chords: &[17],
+            lead: &[133, 66],
+            bass: Some(("fingered bass/bass/fingered sustain|jazz bass/bass/jazz bass finger", 33)),
+            fx: "HALL 1, ROOM 2",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "FUNKY BLUES",
+        heard: 0,
+        bpm: (92, 104, 118),
+        kick: [100, 0, 30, 0, 0, 0, 0, 60, 0, 0, 95, 0, 0, 40, 0, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 30, 0, 30, 0, 0, 100, 0, 0, 0],
+        hat: [100, 20, 98, 20, 100, 20, 98, 20, 100, 20, 98, 20, 100, 20, 98, 20],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 25,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Chop,
+        lead: Voice::Pluck,
+        like: "pearl|virtuosity",
+        kin: Kin {
+            of: "BLUES",
+            about: "Everything on the one, and the guitar between the beats. The trouble is the same, but it dances.",
+            form: TWELVE,
+            low: Low::Usual,
+            shuffle: Some(false),
+            chords: &[27],
+            lead: &[133, 66],
+            bass: Some(("fingered bass/bass/fingered sustain|jazz bass/bass/jazz bass finger", 33)),
+            fx: "ROOM 2",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "RHYTHM AND BLUES",
+        heard: 0,
+        bpm: (124, 144, 168),
+        kick: [100, 0, 10, 0, 0, 0, 40, 0, 95, 0, 60, 0, 0, 0, 10, 0],
+        snare: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Boogie,
+        lead: Voice::Buzz,
+        like: "virtuosity|pearl",
+        kin: Kin {
+            of: "BLUES",
+            about: "1955, a jukebox: a big back beat, a boogie piano and a saxophone that shouts.",
+            form: TWELVE,
+            low: Low::Eight,
+            shuffle: Some(true),
+            chords: &[134],
+            lead: &[66, 133],
+
+            fx: "TAPE 1, ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "JAZZ BLUES",
+        heard: 0,
+        bpm: (104, 132, 176),
+        kick: [60, 0, 0, 0, 50, 0, 0, 0, 60, 0, 0, 0, 50, 0, 10, 0],
+        snare: [0, 0, 0, 0, 90, 0, 0, 0, 0, 0, 10, 0, 90, 0, 0, 0],
+        hat: [100, 0, 0, 0, 100, 0, 98, 0, 100, 0, 0, 0, 100, 0, 98, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 25,
+        turns: &[(false, [0, 5, 7, 0]), (true, [0, 5, 7, 0])],
+        chords: Voice::Keys,
+        comp: Comp::Stabs,
+        lead: Voice::Buzz,
+        like: "virtuosity|gogodze phu 2",
+        kin: Kin {
+            of: "BLUES",
+            about: "Twelve bars with side streets. The chords take the long way home.",
+            form: JAZZ,
+            low: Low::Walk,
+            shuffle: Some(true),
+            chords: &[0],
+            lead: &[66, 26, 56],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "EIGHT BAR BLUES",
+        heard: 0,
+        bpm: (72, 90, 112),
+        kick: [100, 0, 15, 0, 20, 0, 10, 0, 100, 0, 30, 0, 20, 0, 15, 0],
+        snare: [0, 0, 0, 0, 100, 0, 12, 0, 0, 0, 0, 0, 100, 0, 15, 0],
+        hat: [100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0, 100, 0, 95, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Pick,
+        lead: Voice::Pluck,
+        like: "swirly|virtuosity",
+        kin: Kin {
+            of: "BLUES",
+            about: "Shorter by four, so it says its piece and is gone. An old song everybody knows the end of.",
+            form: EIGHT,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[25],
+            lead: &[131, 134],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "DESERT BLUES",
+        heard: 0,
+        bpm: (88, 104, 124),
+        kick: [100, 0, 0, 0, 0, 0, 80, 0, 0, 0, 90, 0, 0, 0, 0, 0],
+        snare: [0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        hat: [100, 0, 60, 90, 100, 0, 60, 90, 100, 0, 60, 90, 100, 0, 60, 90],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 100,
+        turns: &[(true, [0, 5, 7, 0])],
+        chords: Voice::Pluck,
+        comp: Comp::Riff,
+        lead: Voice::Pluck,
+        like: "circafrique|gimme a hand",
+        kin: Kin {
+            of: "BLUES",
+            about: "Mali, where it came from: guitars that go round and round like walking, and hands instead of drums.",
+            form: ONE,
+            low: Low::Drone,
+            shuffle: Some(false),
+            chords: &[24],
+            lead: &[27, 135],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
+    },
+    Recipe {
+        name: "COUNTRY AND BLUES",
+        heard: 0,
+        bpm: (96, 116, 140),
+        kick: [100, 0, 0, 0, 40, 0, 0, 0, 100, 0, 0, 0, 40, 0, 0, 0],
+        snare: [60, 0, 60, 0, 100, 0, 60, 0, 60, 0, 60, 0, 100, 0, 60, 0],
+        hat: [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0],
+        bass: [100, 0, 0, 0, 0, 0, 60, 0, 90, 0, 30, 0, 0, 0, 50, 0],
+        minor: 0,
+        turns: &[(false, [0, 5, 7, 0])],
+        chords: Voice::Strum,
+        comp: Comp::Chop,
+        lead: Voice::Pluck,
+        like: "virtuosity|swirly",
+        kin: Kin {
+            of: "BLUES",
+            about: "A train beat, a steel guitar and a yodel's worth of trouble: where two sad musics share a bottle.",
+            form: QUICK,
+            low: Low::Two,
+            shuffle: Some(true),
+            chords: &[25],
+            lead: &[132, 40],
+
+            fx: "ROOM 3",
+
+            ..OWN
+        },
     },
 ];

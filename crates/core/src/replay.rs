@@ -55,7 +55,7 @@ pub struct Sheet {
     pub time: String,
     /// The notes were written on a grid, so when each is played is up to the player.
     #[serde(skip)]
-    grid: bool,
+    pub(crate) grid: bool,
     /// Let the judges in jury.rs choose among the nearest sounds, by how the players go together.
     #[serde(default)]
     pub argue: bool,
@@ -68,6 +68,9 @@ pub struct Sheet {
     /// Dirty guitars get no amplifier of the desk's: one comes later.
     #[serde(skip)]
     pub bare: bool,
+    /// What a tab says about every note, by player.
+    #[serde(skip)]
+    pub hands: BTreeMap<String, Vec<decks_score::hands::Did>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -137,7 +140,7 @@ struct Row {
     feel: [f32; 3],
 }
 
-const TUNED: [&str; 8] = ["bass", "guitar", "keys", "organ", "pads", "synth", "strings", "wind"];
+const TUNED: [&str; 9] = ["bass", "guitar", "keys", "organ", "pads", "synth", "strings", "wind", "voices"];
 
 /// Words in a description, and what the packs call the same thing.
 const SAME: [(&[&str], &[&str]); 27] = [
@@ -187,7 +190,7 @@ fn said(p: &Player) -> Vec<String> {
 }
 
 /// One line of a CSV file, in which a field with a comma in it stands between quotes.
-fn fields(line: &str) -> Vec<String> {
+pub(crate) fn fields(line: &str) -> Vec<String> {
     let (mut out, mut quoted) = (vec![String::new()], false);
     for c in line.chars() {
         match c {
@@ -199,7 +202,21 @@ fn fields(line: &str) -> Vec<String> {
     out
 }
 
-fn catalogue(root: &Path) -> Result<Vec<Row>, Fault> {
+/// The catalogue, read again only when it is another one.
+fn catalogue(root: &Path) -> Result<Arc<Vec<Row>>, Fault> {
+    type Known = (PathBuf, Option<std::time::SystemTime>, Arc<Vec<Row>>);
+    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+    let when = std::fs::metadata(root.join("CATALOGUE.csv")).and_then(|m| m.modified()).ok();
+    let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(k) = known.as_ref().filter(|k| k.0 == root && k.1 == when) {
+        return Ok(k.2.clone());
+    }
+    let rows = Arc::new(read_catalogue(root)?);
+    *known = Some((root.into(), when, rows.clone()));
+    Ok(rows)
+}
+
+fn read_catalogue(root: &Path) -> Result<Vec<Row>, Fault> {
     let file = root.join("CATALOGUE.csv");
     let text = std::fs::read_to_string(&file).map_err(|e| Fault::deck(format!("I can't read {}: {e}", file.display())))?;
     let mut lines = text.lines();
@@ -220,7 +237,7 @@ fn catalogue(root: &Path) -> Result<Vec<Row>, Fault> {
 }
 
 /// `kick_v11_r2.flac` is the second recording of the eleventh loudness of `kick`.
-fn layer(path: &str) -> (&str, u32, u32) {
+pub(crate) fn layer(path: &str) -> (&str, u32, u32) {
     let stem = path.rsplit_once('.').map_or(path, |p| p.0);
     let number = |s: &str, k: char| s.strip_prefix(k).and_then(|n| n.parse().ok());
     let (rest, r) = stem.rsplit_once('_').and_then(|(a, b)| Some((a, number(b, 'r')?))).unwrap_or((stem, 1));
@@ -238,9 +255,10 @@ fn key(path: &str) -> Option<i32> {
 }
 
 /// Packs that came out of a synthesizer or a drum machine, whatever they are called after.
-fn electronic(path: &str) -> bool {
-    const MADE: [&str; 31] = [
+pub fn electronic(path: &str) -> bool {
+    const MADE: [&str; 32] = [
         "synth",
+        "emulated",
         "sfxr",
         "lately",
         "cosmonaut",
@@ -282,10 +300,25 @@ fn electronic(path: &str) -> bool {
 /// people who play is heard at once.
 fn machines(p: &Player, music: &str) -> bool {
     const SAID: [&str; 10] = ["synth", "electronic", "808", "909", "drum-machine", "sequenc", "moog", "computer", "robot", "machine"];
-    matches!(music, "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS" | "HIP HOP" | "INDUSTRIAL" | "DARKWAVE")
+    if crate::shelf::real_only() {
+        return false;
+    }
+    matches!(crate::recipe::family(music), "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS" | "HIP HOP" | "INDUSTRIAL" | "DARKWAVE")
         || p.kind == "synth"
         || p.kind == "effects"
         || said(p).iter().any(|w| w == "sub" || SAID.iter().any(|s| w.starts_with(s)))
+}
+
+/// Every instrument with notes there is, and the keys it was recorded at.
+pub(crate) fn instruments(root: &Path) -> Result<BTreeMap<String, Vec<i32>>, Fault> {
+    let mut out: BTreeMap<String, Vec<i32>> = BTreeMap::new();
+    for r in catalogue(root)?.iter() {
+        let tuned = TUNED.contains(&r.kind.as_str());
+        let name = if tuned { folder(&r.path) } else { layer(&r.path).0 };
+        let keys = out.entry(name.into()).or_default();
+        keys.extend(key(&r.path).filter(|k| !keys.contains(k)));
+    }
+    Ok(out)
 }
 
 /// What could play this, nearest first, and one from each pack. Instruments with notes are judged
@@ -385,6 +418,7 @@ fn ranked<'a>(rows: &'a [Row], p: &Player, music: &str, notes: &[Note]) -> Vec<(
 /// Everything that plays in a song, when nobody wrote a sheet for it: what the notes say, and how
 /// that kind of music usually sounds. `turn` goes through the instruments that would also do.
 pub fn cast(song: &Song, music: &str, turn: usize) -> Vec<Player> {
+    let music = crate::recipe::family(music);
     let hard = matches!(music, "METAL" | "PUNK" | "INDUSTRIAL" | "ROCK");
     let machine = matches!(music, "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS" | "HIP HOP");
     let player = |name: &str, kind: &str, role: &str, describe: &str, feel: [f32; 3], line: &str| Player {
@@ -432,8 +466,11 @@ pub fn cast(song: &Song, music: &str, turn: usize) -> Vec<Player> {
     out
 }
 
-fn lines(song: &Song) -> Vec<Track> {
-    song.parts.iter().map(|p| Track { name: p.name.clone(), drums: p.kind == decks_score::Kind::Drums, notes: p.notes.clone() }).collect()
+pub(crate) fn lines(song: &Song) -> Vec<Track> {
+    song.parts
+        .iter()
+        .map(|p| Track { name: p.name.clone(), drums: p.kind == decks_score::Kind::Drums, notes: p.notes.clone(), ..Track::default() })
+        .collect()
 }
 
 /// Effects for `phrase`: none, and a guitar without its amplifier, to find pedals for.
@@ -497,6 +534,7 @@ pub(crate) fn sheet(song: &Song, stems: BTreeMap<String, PathBuf>, music: &str, 
         edited: vec![],
         written: false,
         bare: false,
+        hands: BTreeMap::new(),
     }
 }
 
@@ -729,6 +767,32 @@ fn share(sheet: &Sheet, tracks: &[Track]) -> Vec<Vec<Note>> {
 /// How strong the body of every recording is made. About what a plucked string has when its peak is 1.
 const BODY: f32 = 0.28;
 
+type Wave = Arc<Vec<Frame>>;
+
+/// Recordings at the pitches they were last needed at, the newest at the end. A song that is played a
+/// stretch at a time asks for the same ones again and again.
+static KEPT: std::sync::Mutex<Vec<(PathBuf, i32, Wave)>> = std::sync::Mutex::new(Vec::new());
+/// So many frames of them at most: 300 MB.
+const MOST: usize = 300_000_000 / size_of::<Frame>();
+
+fn kept(file: &Path, by: i32) -> Option<Wave> {
+    let mut all = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let i = all.iter().position(|k| k.1 == by && k.0 == file)?;
+    let k = all.remove(i);
+    let wave = k.2.clone();
+    all.push(k);
+    Some(wave)
+}
+
+fn keep(file: PathBuf, by: i32, wave: &Wave) {
+    let mut all = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    all.push((file, by, wave.clone()));
+    let mut much: usize = all.iter().map(|k| k.2.len()).sum();
+    while much > MOST {
+        much -= all.remove(0).2.len();
+    }
+}
+
 /// The recordings of one instrument, read when they are first needed.
 struct Sampler<'a> {
     root: &'a Path,
@@ -789,13 +853,21 @@ impl<'a> Sampler<'a> {
         let which = ((loud * hard.len() as f32) as usize).min(hard.len() - 1);
         let v = hard[which];
         let was = if hard.len() > 1 { (which as f32 + 0.5) / hard.len() as f32 } else { pressure::USUAL };
-        let same: Vec<&str> = all.iter().filter(|s| s.0 == near && s.1 == v).map(|s| s.3).collect();
-        // Never the same recording twice in a row where there are two: that sounds like a machine.
+        let mut same: Vec<(&str, i32)> = all.iter().filter(|s| s.0 == near && s.1 == v).map(|s| (s.3, near)).collect();
+        // Never the same recording twice in a row where there are two: that sounds like a machine. Where
+        // there is one, the neighbour's is another stroke of the same hand, and half a note isn't far.
+        if self.tuned && same.len() < 3 {
+            same.extend(all.iter().filter(|s| (s.0 - near).abs() == 1 && (s.0 - want).abs() <= 2 && s.1 == v).map(|s| (s.3, s.0)));
+        }
         self.turn += 1;
-        let i = same[self.turn % same.len()];
+        let (i, near) = same[self.turn % same.len()];
         let by = want - near;
-        if !self.ready.contains_key(&(i, by)) {
-            let mut c = Clip::load(&self.root.join(i)).ok()?;
+        let file = self.root.join(i);
+        if let Some(w) = kept(&file, by).filter(|_| !self.ready.contains_key(&(i, by))) {
+            self.ready.insert((i, by), w);
+        }
+        if let std::collections::hash_map::Entry::Vacant(ready) = self.ready.entry((i, by)) {
+            let mut c = Clip::load(&file).ok()?;
             let top = c.frames.iter().flatten().fold(0f32, |a, b| a.max(b.abs()));
             let from = c.frames.iter().position(|f| f[0].abs().max(f[1].abs()) > top * 0.02).unwrap_or(0);
             // Half a millisecond from before the note, so it doesn't start with a click.
@@ -807,7 +879,9 @@ impl<'a> Sampler<'a> {
             // a soft one it would be the quieter of the two.
             let body = pressure::body(&c.frames).max(top * 0.08).max(1e-4);
             c.frames.iter_mut().flatten().for_each(|x| *x *= BODY / body);
-            self.ready.insert((i, by), Arc::new(resample(&c.frames, 2f64.powf(f64::from(by) / 12.0))));
+            let wave = Arc::new(resample(&c.frames, 2f64.powf(f64::from(by) / 12.0)));
+            keep(file, by, &wave);
+            ready.insert(wave);
         }
         let wave = self.ready.get(&(i, by))?.clone();
         Some(Sound { wave, hard: was, shakes: self.shakes && !short, short })
@@ -1226,6 +1300,8 @@ pub struct Replay {
     pub credits: Vec<String>,
     /// Each new track by name, all the same length, at the loudness they have in the song.
     pub tracks: Vec<(String, Clip)>,
+    /// How much louder each of them was made for that.
+    pub gains: Vec<f32>,
     pub voices: Vec<(String, Clip)>,
     /// How loud the song itself is, in LUFS.
     pub loud: Option<f32>,
@@ -1583,6 +1659,7 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
                     mutes: sheet.score.is_some().then(|| mutes(p)),
                     felt: felt[who].clone(),
                     press,
+                    did: sheet.hands.get(&p.name).cloned(),
                 };
                 let hand = Hand::of(&p.kind, name);
                 touch::play(&touch::plan(n, hand, &how), (hand, &p.kind), &mut s, late, pressure::gain, &mut t);
@@ -1601,8 +1678,14 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
                     // A skin that is hit harder has more of the stick in it.
                     let by = (pressure::db(loud) - pressure::db(sound.hard)) * pressure::brighter(&p.kind) / 10.0;
                     let mut top = pressure::Top::new(if p.kind == "kick" { 700.0 } else { 2500.0 }, by.clamp(-12.0, 8.0));
-                    t.iter_mut().skip(at).zip(sound.wave.iter()).for_each(|(f, w)| {
-                        let w = top.as_mut().map_or(*w, |t| t.run(*w));
+                    // A hat that closes is silent, however long it was going to ring.
+                    let shut = p.kind == "open-hat" && sheet.hands.contains_key(&p.name);
+                    let hold = if shut { ((n.end - n.start) * RATE as f32) as usize } else { usize::MAX };
+                    t.iter_mut().skip(at).zip(sound.wave.iter()).enumerate().for_each(|(i, (f, w))| {
+                        let mut w = top.as_mut().map_or(*w, |t| t.run(*w));
+                        if i > hold {
+                            w = w.map(|x| x * (-((i - hold) as f32) / (0.018 * RATE as f32)).exp());
+                        }
                         *f = [f[0] + w[0] * g, f[1] + w[1] * g];
                     });
                 }
@@ -1687,6 +1770,7 @@ pub(crate) fn perform(sheet: &Sheet, tracks: Vec<Track>, root: &Path, sound: boo
         let now = fx::strong(&mixed).max(1e-5);
         let g = 0.1 * 10f32.powf((p.loud - 3.0) * 4.0 / 20.0) / now;
         mixed.iter_mut().flatten().for_each(|x| *x *= g);
+        out.gains.push(g);
         let group = groups.entry(on_stem).or_default();
         group.0.push(out.tracks.len());
         group.1 |= rack.iter().any(|r| r.0 == Effect::Hall && r.1 >= 2.5);
@@ -1921,6 +2005,7 @@ mod tests {
             effects: "DRY".into(),
             press: String::new(),
             felt: BTreeMap::new(),
+            hands: BTreeMap::new(),
             time: String::new(),
             grid: false,
             title: "T".into(),
@@ -2056,6 +2141,7 @@ mod tests {
             effects: "DRY".into(),
             press: String::new(),
             felt: BTreeMap::new(),
+            hands: BTreeMap::new(),
             time: String::new(),
             grid: false,
             title: String::new(),
@@ -2069,7 +2155,7 @@ mod tests {
             keep: Vec::new(),
         };
         let note = |start: f32, pitch: u8| Note { start, end: start + 0.5, pitch, loud: 0.8 };
-        let line = |name: &str, drums, notes| Track { name: name.into(), drums, notes };
+        let line = |name: &str, drums, notes| Track { name: name.into(), drums, notes, ..Track::default() };
         let tracks =
             [line("Guitar", false, vec![note(1.0, 50), note(11.0, 50), note(21.0, 50)]), line("Drums", true, vec![note(2.0, 38), note(12.0, 38)])];
         let got: Vec<usize> = share(&sheet, &tracks).iter().map(Vec::len).collect();

@@ -18,7 +18,7 @@ const SHA256: &str = "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dc
 pub const MODEL_MB: u64 = 136;
 
 pub fn model() -> PathBuf {
-    decks_core::data_dir().join("models/htdemucs-6s.onnx")
+    decks_core::shared("models/htdemucs-6s.onnx")
 }
 
 pub enum Said {

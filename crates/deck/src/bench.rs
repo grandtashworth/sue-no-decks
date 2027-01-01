@@ -31,6 +31,8 @@ pub enum Make {
     Surprise,
     /// Another kind of music, up or down the list, and how odd.
     Music(bool),
+    /// Which one of that kind.
+    Sort(bool),
     Weird(bool),
     Mine,
     Mood(bool),
@@ -49,6 +51,10 @@ pub enum Make {
     /// Every lane on a track of its own.
     ToTracks,
     Save,
+    /// As it is, into the player.
+    Keep,
+    /// The keys and dials for those who want to go into it.
+    More,
     /// The part the line is in: its time signature, speed, loudness and touch, and where those are when it
     /// ends.
     Meter(bool),
@@ -82,7 +88,7 @@ pub struct Bench {
     pub first: Option<Sounds>,
     pub shapes: HashMap<usize, Vec<f32>>,
     /// The song the sounds were made for.
-    tuned: Option<Song>,
+    pub tuned: Option<Song>,
     pub tuning: bool,
     pub chopping: bool,
     /// Play as soon as the sounds are there.
@@ -131,6 +137,13 @@ impl Bench {
         let Some(c) = self.sounds.get(&slot).filter(|c| !c.is_empty()) else { return 0.0 };
         let a = from.min(c.frames.len());
         c.frames[a..(a + RATE as usize / 25).min(c.frames.len())].iter().fold(0f32, |m, f| m.max(f[0].abs()))
+    }
+}
+
+impl Bench {
+    /// Pressed, and the sounds aren't there yet.
+    pub fn waits(&self) -> bool {
+        self.wanted
     }
 }
 
@@ -404,11 +417,22 @@ impl App {
         ((at + if up { 1 } else { n - 1 }) % n).checked_sub(1).map(|i| all[i])
     }
 
+    fn music(&mut self, name: &'static str) {
+        self.retune(|s| {
+            s.music = name.into();
+            if let Some(r) = recipe::named(name).filter(|_| s.pads.is_empty()) {
+                s.bpm = r.bpm.1.into();
+            }
+        });
+        self.say(Origin::Deck, Level::Info, self.about_music());
+    }
+
     fn about_music(&self) -> String {
         let s = &self.bench.song;
         match recipe::named(&s.music) {
             None => "The desk's own plain sounds".into(),
             Some(r) if !s.mood.is_empty() => format!("{}, {}, at {:.0} beats a minute", r.name, s.mood, s.bpm),
+            Some(r) if !r.kin.about.is_empty() => format!("{} at {:.0} beats a minute. {}", r.name, s.bpm, r.kin.about),
             Some(r) if r.heard == 0 => format!("{} at {:.0} beats a minute, the way it is usually made", r.name, s.bpm),
             Some(r) => format!("{} at {:.0} beats a minute, from what {} songs of that kind do", r.name, s.bpm, r.heard),
         }
@@ -447,7 +471,7 @@ impl App {
     pub fn make(&mut self, m: Make) {
         let picked = self.bench.picked.filter(|i| *i < self.bench.song.blocks.len());
         if self.bench.song.music.is_empty() && matches!(m, Make::Style(_) | Make::Effects(_) | Make::Weird(_) | Make::Mine | Make::Hand(_)) {
-            return self.fault(Fault::deck("PLAIN has only the desk's own sounds. Pick a KIND OF MUSIC first"));
+            return self.fault(Fault::deck("PLAIN is always the same. Pick a KIND OF MUSIC first"));
         }
         match m {
             Make::Play => {
@@ -532,23 +556,23 @@ impl App {
                     if let Some(m) = mood::named(&s.mood).filter(|_| s.music.is_empty()) {
                         s.music = m.kinds[seed as usize % m.kinds.len()].into();
                     }
+                    // Nothing was picked: then any kind there is, on instruments people recorded. The desk's own
+                    // plain sounds are only for a computer without any others.
+                    if s.music.is_empty() && !cfg!(test) && decks_core::shelf::folder().join("free").is_dir() {
+                        let r = &RECIPES[seed as usize % RECIPES.len()];
+                        (s.music, s.bpm) = (r.name.into(), r.bpm.1.into());
+                    }
                     s.surprise(seed);
                 });
                 (self.bench.at, self.bench.picked, self.bench.part) = (0.0, None, None);
                 self.say(Origin::Deck, Level::Good, format!("{}. Drag its blocks about, or press SURPRISE ME for another", self.about_music()));
                 self.run();
             }
-            Make::Music(up) => {
-                let n = RECIPES.len() + 1;
-                let at = RECIPES.iter().position(|r| r.name == self.bench.song.music).map_or(0, |i| i + 1);
-                let at = (at + if up { 1 } else { n - 1 }) % n;
-                self.retune(|s| {
-                    s.music = at.checked_sub(1).map_or(String::new(), |i| RECIPES[i].name.into());
-                    if let Some(r) = recipe::named(&s.music).filter(|_| s.pads.is_empty()) {
-                        s.bpm = r.bpm.1.into();
-                    }
-                });
-                self.say(Origin::Deck, Level::Info, self.about_music());
+            Make::Music(up) => self.music(recipe::next(&self.bench.song.music, up)),
+            Make::Sort(up) => {
+                if let Some(m) = recipe::sort(&self.bench.song.music, up) {
+                    self.music(m);
+                }
             }
             Make::Weird(up) => {
                 self.retune(|s| s.weird = if up { (s.weird + 1).min(3) } else { s.weird.saturating_sub(1) });
@@ -663,6 +687,25 @@ impl App {
                 }
                 self.pick(Pick::Save(SONG));
             }
+            Make::Keep => {
+                if self.bench.song.blocks.is_empty() {
+                    return self.fault(Fault::deck("There is no song to keep yet. SURPRISE ME makes one"));
+                }
+                if self.bench.tuning || self.bench.sounds.is_empty() {
+                    self.bench.later = Some(m);
+                    self.tune();
+                    return self.say(Origin::Deck, Level::Info, "Still making the sounds. This happens as soon as they are ready");
+                }
+                if let Err(f) = self.keep_song() {
+                    self.fault(f);
+                }
+            }
+            Make::More => {
+                self.config.more ^= true;
+                if let Err(f) = self.config.save() {
+                    self.fault(f);
+                }
+            }
             Make::Chop => self.pick(Pick::Chop),
             Make::Sound => self.pick(Pick::Pad),
             Make::Empty => match self.bench.held.filter(|s| *s >= KIT.len() && self.bench.song.pad(*s).is_some()) {
@@ -674,6 +717,42 @@ impl App {
                 None => self.fault(Fault::deck("Press one of your own pads first. The top row stays")),
             },
         }
+    }
+
+    /// What was built, as a song of its own in the player. What is built goes on as it was.
+    /// A whole song of this kind of music, at once: what SURPRISE ME does, for somebody who said what they want.
+    pub fn loops(&mut self, music: &str, weird: usize, style: &str, seed: u32) {
+        self.pause();
+        (self.bench.finger, self.bench.at) = (None, 0.0);
+        self.change_song(|s| {
+            (s.music, s.weird) = (music.into(), weird);
+            s.mood = MOODS.iter().find(|m| style.contains(&m.name.to_lowercase())).map_or(String::new(), |m| m.name.into());
+            s.surprise(seed);
+            if let Some(b) = decks_core::write::speed(style) {
+                s.bpm = b;
+            }
+        });
+        (self.bench.at, self.bench.picked, self.bench.part) = (0.0, None, None);
+        self.run();
+    }
+
+    fn keep_song(&mut self) -> Result<(), Fault> {
+        let Some(root) = self.project.as_ref().map(|p| p.root.join("takes")) else {
+            return Err(Fault::deck("Open a project first"));
+        };
+        let (mut clip, s) = (Clip::clone(&self.mix()), &self.bench.song);
+        let (kind, by) = (if s.music.is_empty() { "SONG" } else { &s.music }, s.credits());
+        let name = format!("My {}", kind.to_lowercase());
+        std::fs::create_dir_all(&root).map_err(|e| Fault::deck(format!("{}: {e}", root.display())))?;
+        let path = files::free(&root, &files::safe_name(&name), ".wav");
+        let title = path.file_stem().map_or(name, |n| n.to_string_lossy().into_owned());
+        clip.normalise(0..clip.frames.len());
+        clip.save(&path)?;
+        if !by.is_empty() {
+            self.deck_says(format!("The sounds are by {}", by.join(", ")));
+        }
+        self.made(&path, title, clip);
+        Ok(())
     }
 
     /// Cut a song into pads, or put a sound on one as it is.

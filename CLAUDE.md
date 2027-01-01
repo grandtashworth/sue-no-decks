@@ -14,6 +14,13 @@ target/debug/sue-no-decks --snapshot /tmp/a.png --size 2880x1620 --demo   # look
 tests/window.sh target/debug/sue-no-decks [shots/]    # real mouse and keyboard, on Xvfb :97
 tests/live.sh target/debug/sue-no-decks               # a pedal stepped on while a sound plays, recorded from a made-up sound card
 tests/tracks.sh target/debug/sue-no-decks             # MUTE, SOLO and forty clips put with a song while it plays
+tests/rap.sh target/debug/sue-no-decks                # raps over a beat the same way, on the page RAP BOOTH
+tests/sounds.sh target/debug/sue-no-decks             # finds, hears and stars a sound the same way, on the page SOUNDS
+tests/player.sh target/debug/sue-no-decks             # PREV goes back to what was heard, NEXT on again
+tests/book.sh target/debug/sue-no-decks SONG          # how soon a song of the songbook is heard, and whether it ever stops
+tests/tour.sh target/debug/sue-no-decks               # goes through SHOW ME
+tests/mix.sh target/debug/sue-no-decks                # three beats of different tempos on the page MIXER: every hit has to be on one beat
+tests/notes.sh target/debug/sue-no-decks              # types in the notepad, kills the desk, and everything is still there
 tests/sing.sh target/debug/sue-no-decks               # sings over a song through a made-up microphone: the take has to be where it was sung
 tests/parts.sh target/debug/sue-no-decks              # a count-in, and another time signature, speed and loudness while the song plays
 tests/band.sh target/debug/sue-no-decks               # everybody plays on while pedals go on one player after another
@@ -26,22 +33,40 @@ Clippy with `CARGO_TARGET_DIR=target/clippy` can run at the same time as the tes
 ## Layout
 
 ```
-crates/core   cast.rs (the players: versions, and what the person said about each), recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), touch.rs (how notes are glued together, by instrument and by style), fx.rs (effects, the stage that puts a player near or far, and measuring a sound to match it), pedals.rs (boxes to stack, and finding the stack that sounds like a song), gear.rs (the insides of boxes that turn, split, bend and shine), live.rs (a board that can be changed while a sound goes through it), hear.rs (hears in a song's own track which notes are struck and how long they are held), replay.rs (plays a whole song again from a song sheet), rewrite.rs (a song as a script, and a changed script as a song), listen.rs (reads a line out of its track, and how sure a note is), rudiments.rs (set pieces of drummers, every stroke with its hand and its force), pressure.rs (how hard each note was played, read from the song, and what that does to a sound), meter.rs (time signatures, loudness, touch, and the clock of a song whose speed changes), pattern.rs (beats, fills and riffs: found, written as text, played), jury.rs (which instruments go together: judges that measure, complain and vote), mine.rs (the shelves of songs taken apart), music.rs (the person's own collection), tracks.rs (a table of tracks and clips, added up as it is heard), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
+crates/core   moves.rs (how a track comes in, sounds and leaves), beat.rs (finds the tempo), vox.rs (one voice made into many), noise.rs (typed words made into sound), cast.rs (the players: versions, and what the person said about each), recipe.rs (what each kind of music does, measured), mood.rs (what a feeling does to it), band.rs (plays it), real.rs (on recorded instruments, from a SoundFont), touch.rs (how notes are glued together, by instrument and by style), fx.rs (effects, the stage that puts a player near or far, and measuring a sound to match it), pedals.rs (boxes to stack, and finding the stack that sounds like a song), gear.rs (the insides of boxes that turn, split, bend and shine), live.rs (a board that can be changed while a sound goes through it), hear.rs (hears in a song's own track which notes are struck and how long they are held), replay.rs (plays a whole song again from a song sheet), gm.rs (which recorded instrument plays each number of General MIDI), rewrite.rs (a song as a script, and a changed script as a song), ring.rs (finds where a sound can go round without a seam, and fades it over), listen.rs (reads a line out of its track, and how sure a note is), rudiments.rs (set pieces of drummers, every stroke with its hand and its force), pressure.rs (how hard each note was played, read from the song, and what that does to a sound), meter.rs (time signatures, loudness, touch, and the clock of a song whose speed changes), pattern.rs (beats, fills and riffs: found, written as text, played), jury.rs (which instruments go together: judges that measure, complain and vote), mine.rs (the shelves of songs taken apart), music.rs (the person's own collection), tracks.rs (a table of tracks and clips, added up as it is heard), shelf.rs (the person's drum packs), words.rs (what Suno is told: words, parts, directions, respelling), projects, audio, patch bay, ledger, prices, song library, limits. No window, no network
 crates/suno   MCP client for https://api.suno.com/mcp, and OAuth sign-in
-crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML; script.rs (every note as text), proof.rs (the rules of music). No audio, no window
+crates/score  notes to bars, tab, Guitar Pro 5, MIDI and MusicXML; script.rs (every note as text), proof.rs (the rules of music), chart.rs (reads Band-in-a-Box), gp.rs (reads Guitar Pro 1 to 4), hands.rs (how people play what is written there: bends, slides, strums, timing). No audio, no window
 crates/ear    a program of its own, sue-no-decks-ear: splits a song and writes down its notes
+crates/plug   a program of its own, sue-no-decks-plug: lists the CLAP plugins of the computer, and sends a sound through one. The only crate where `unsafe` is allowed, in one function. windows.rs asks old Windows plugins (VST 2, 32 bit) through crates/plug32, a 32-bit program that build.rs packs in (`rustup target add i686-unknown-linux-musl`; PLUG32=need makes a missing one an error)
+- `crates/plug32`: a workspace of its own, `unsafe` throughout. pe.rs puts a DLL in memory, win.rs has the functions of Windows that plugins really use, vst.rs talks to the plugin. A missing function says its name when it is called: add it to `find`. `TRACE=1` prints every call. Keep `shut_in` before any code of the plugin runs
 crates/link   Claude's way in: a socket per project, and the stdio MCP server
 crates/deck   the program: app.rs (state, what controls do), pages.rs (the jobs, and what to do next), desk.rs (layout, drawing),
               guide.rs (STEP BY STEP), guide_desk.rs (what that looks like),
               apart.rs (taking a song apart), apart_desk.rs (what that looks like), loops_desk.rs (every instrument at once, as the song goes on), pace.rs (the speed of decks and patterns),
               tracks.rs (the song on tracks, and what plays it), tracks_desk.rs (what that looks like),
+              mixer.rs (the same tracks, put on one beat, and what is done to each), mixer_desk.rs (what that looks like),
+              notepad.rs (tabs for ideas, one file for all projects; never lose a word of it),
+              (core/beats.rs and tools/beats.py: finished beats, only of CC0, public domain and MIT sounds; keep it so)
+              studio.rs (A RECORDING on MAKE A SONG: runs ace-lm and ace-synth of acestep.cpp, MIT, from data_dir/studio/{bin,models}; they are
+              programs of their own and not in the repo; tests/studio.sh),
+              records.rs, records_desk.rs (MY RECORDS: the Brennan's list, its keys, and records to learn from; tests/records.sh),
+              like.rs, like_desk.rs (BAND SOUND: core/likeness.rs measures records and puts their sound on each player; presets are the
+              person's own, in data_dir/band-sounds, and never go in the repo),
+              jam.rs, jam_desk.rs (THE BAND: core/jam.rs gives everybody what a person played, from sounds/band/players.json),
+              maker.rs (who makes a song: this computer, Claude or Suno, and the ideas Claude writes words from; core/write.rs
+              writes the songs and reads Claude's; tests/make.sh runs it all with the network cut off),
+              strip.rs (what PLAY at the bottom plays on each page),
+              rolo.rs (SOUNDS: the library as cards; core/rolo.rs sorts them and keeps the favourites),
+              flow.rs (the ball over the lyrics), tour.rs (SHOW ME: every page needs its steps),
               bench.rs (building a song from pads), bench_desk.rs (what that looks like),
+              booth.rs (rapping, the voices made of it, and what is behind), booth_desk.rs (what that looks like),
+              charts.rs (chord charts and tabs), charts_desk.rs (what that looks like), songbook.rs (sorts thousands of them),
               casting.rs (the page where players are approved), casting_desk.rs (what that looks like),
               talk.rs (Claude Code running inside the desk), talk_desk.rs (what that looks like),
               stomp.rs (the page for pedals), stomp_desk.rs (what that looks like),
               paint.rs (drawing), material.rs (what things are made of, and the light on them), editor.rs, sound.rs, suno.rs (network thread), main.rs (window)
 sounds/       the packs, sorted. Only its README, sources and credits are in git (tools/sounds.py fills it)
-tools/        sounds.py (sort packs, write the catalogue), fetch.py (download free packs), mix.py (raw recordings to playable sounds), sue.py (draws Sue, the poster and the icon), sheet.py (check song sheets, find the nearest sounds), metrics.py (numbers about the project)
+tools/        sounds.py (sort packs, write the catalogue), fetch.py (download free packs), real.py (many instruments at all their strengths, for gm.rs), world.py (whole sounds and rare instruments from open collections, into sounds/world and sounds/free), mix.py (raw recordings to playable sounds), sue.py (draws Sue, the poster and the icon), package.py (lay everything out as an installed system, in a public and a private tree), sheet.py (check song sheets, find the nearest sounds), metrics.py (numbers about the project)
 plugin/       the Claude Code plugin. It only starts `sue-no-decks mcp`
 ```
 
@@ -70,6 +95,7 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **A drive, an amplifier or a loudspeaker is set beside a real one**, never by taste: the numbers in `pedals.rs` come from the same guitar through both. `cargo run --release -p decks-core --example board -- LIST` sends files through a board, to compare again after a change. Say which ones have no real one beside them.
 - **Every box is one machine for both.** `pedals::unit` and `fx::unit` keep their own memory, so a whole file and a sound that is playing go through the same code. Never work something out from the whole sound inside one.
 - **What a person steps on is heard at once.** `sound::pump` works a little ahead of the sound card, whose own thread never waits. After a change there run `tests/live.sh`, also with every processor busy.
+- **A loop has no seam.** `ring::Ring` fades the end of a stretch into what came before its beginning, by how alike the two are. A whole table with `wrap` carries everything that still sounds at its end round to the start, not only the last bar.
 - **What is tried is heard in the song.** A change on TAKE APART or ALL TRACKS goes into what is playing (`heard_table`), never only into a readout. What has to be played first is made on a thread while the old sound goes on, and says so.
 - **A key does what it says, to what is on show.** No key acts on a deck that isn't on the page, turns the page without saying so, or shows a state when a press does the opposite.
 - **One player at a time.** Work on an instrument goes to the page PLAYERS as a new version, never to a folder the person has to look for. An approved one isn't changed. Notes are judged apart from playing: test tunes are ones everybody knows.
@@ -80,6 +106,7 @@ A frame: `Desk::widgets` lists every control as plain data, `View::update` draws
 - **Only who is said to mute the strings mutes them** in a song with a score.
 - **Recipes hold averages, never a song.** A turn of chords goes in only if at least three songs share it. Listen after a change: `LISTEN=/some/folder cargo test -p decks-core -- --ignored listen --nocapture` makes a song of every kind and prints how loud each part is.
 - **Only sounds with a known licence play unless a person says otherwise** (`Song::mine`), and Claude doesn't turn that on by itself.
+- **Real sounds first.** `shelf::real_only` is on unless the person pressed REAL ONLY off. A new pack that came out of a machine goes into the list in `replay::electronic`. Nothing in `sounds/world` is ever a drum or an instrument.
 - **Songs by others stay apart** (`sounds/others`): never in a new song by themselves, and every use says whose they are.
 - **Nobody's sound packs go in this repository**, and nothing offers to share them.
 - **Nothing lost.** Every page is two keys away (its stage, then the page) and every control is on the whole desk, except the pads and blocks of BUILD A SONG. No menus, no folding.

@@ -222,7 +222,21 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, Fault> {
     Ok(out)
 }
 
-/// Fetch the index of a music player on the person's own network. Nothing about them is sent.
+/// Ask a music player at home for something, or tell it to do something.
+pub fn player(url: &str, body: Option<&str>) -> Result<Vec<u8>, Fault> {
+    let lost = |e: ureq::Error| Fault::line(format!("the Brennan doesn't answer: {e}"));
+    let res = match body {
+        Some(b) => agent(12).post(url).header("Content-Type", "application/json").send(b),
+        None => agent(6).get(url).call(),
+    };
+    let res = res.map_err(lost)?;
+    if !res.status().is_success() {
+        return Err(Fault::line(format!("the Brennan said HTTP {}", res.status().as_u16())));
+    }
+    res.into_body().with_config().limit(8 << 20).read_to_vec().map_err(lost)
+}
+
+/// The index of a music player, or one of its files.
 pub fn index(url: &str) -> Result<Vec<u8>, Fault> {
     let res = agent(120).get(url).call().map_err(|e| Fault::line(format!("the music player doesn't answer: {e}")))?;
     if !res.status().is_success() {

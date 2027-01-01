@@ -113,6 +113,8 @@ pub fn known(text: &str) -> Result<Option<Rack>, crate::Fault> {
 /// What an instrument usually goes through in a kind of music. By the book, not measured.
 pub fn usual(hand: Option<Hand>, lead: bool, rough: f32, music: &str) -> Rack {
     use Effect::*;
+    let own = crate::recipe::named(music).map_or("", |r| r.kin.fx);
+    let music = crate::recipe::family(music);
     let hard = matches!(music, "ROCK" | "METAL" | "PUNK" | "INDUSTRIAL");
     let dance = matches!(music, "HOUSE" | "TECHNO" | "SYNTHWAVE" | "DRUM AND BASS");
     let far = matches!(music, "DARKWAVE" | "SYNTHWAVE");
@@ -151,6 +153,9 @@ pub fn usual(hand: Option<Hand>, lead: bool, rough: f32, music: &str) -> Rack {
         "HIP HOP" => put(&mut r, Tape, 2.0),
         "INDUSTRIAL" if hand.is_some() => put(&mut r, Crush, 1.5),
         _ => {}
+    }
+    for (e, much) in read(own).unwrap_or_default() {
+        put(&mut r, e, much);
     }
     r
 }

@@ -5,29 +5,55 @@ mod apart_desk;
 mod app;
 mod bench;
 mod bench_desk;
+mod booth;
+mod booth_desk;
 mod casting;
 mod casting_desk;
+mod charts;
+mod charts_desk;
 mod desk;
 mod ear;
 mod editor;
 mod explain;
+mod flow;
 mod guide;
 mod guide_desk;
 mod install;
+mod jam;
+mod jam_desk;
+mod levels;
+mod levels_desk;
+mod like;
+mod like_desk;
 mod loops_desk;
+mod maker;
 mod material;
+mod mixer;
+mod mixer_desk;
+mod notepad;
 mod pace;
 mod pages;
 mod paint;
 mod patterns;
+mod plug;
+mod plug_desk;
+mod records;
+mod records_desk;
+mod rolo;
+mod songbook;
 mod sound;
+mod speakers;
 mod stomp;
 mod stomp_desk;
+mod strip;
+mod studio;
 mod suno;
 mod talk;
 mod talk_desk;
+mod tour;
 mod tracks;
 mod tracks_desk;
+mod update;
 
 use apart::Apart;
 use app::{Act, App, Event, Field, KNOBS, Op, Post};
@@ -81,11 +107,17 @@ Sue-No-Decks: a one-window audio desk for Suno
                                 play the song as the script has it now
   sue-no-decks player NAME FOLDER --what TEXT
                                 put a new version of a player on the page PLAYERS, to be judged there
+  sue-no-decks chart SONG.MG1 [OUT.wav] [--feel SWING|BOSSA|BALLAD|STRAIGHT|CALM] [--up N] [--rounds N] [--bpm N] [--no-tune]
+                                the chords of a Band-in-a-Box song, and the desk's band playing it
+  sue-no-decks rap VOICE.wav OUT.wav [--beat FILE] [--at SECONDS] [--lead NAME] [--chorus NAME].. [--behind WORDS].. [--where INTRO]
+                                a voice made into many, over a beat, with sounds behind it (the page RAP BOOTH)
+  sue-no-decks songbook FOLDER.. TO [--execute]
+                                sort chord charts and guitar tabs by artist, for the page SONGBOOK
   sue-no-decks install            put it in your applications menu
   sue-no-decks mcp                the desk as an MCP server, for Claude Code
   sue-no-decks statusline         a Claude Code status line that also feeds the desk's gauges
   sue-no-decks --snapshot FILE    draw the desk to a PNG without opening a window
-             [--size WxH] [--demo] [--page 0-13] [--step 0-10]
+             [--size WxH] [--demo] [--page 0-20] [--step 0-10]
   sue-no-decks --icon FILE        write the icon as a PNG
   sue-no-decks --version
 ";
@@ -105,9 +137,11 @@ struct View {
     shown: Vec<Widget>,
     gate: bool,
     page: pages::Page,
+    /// Whether that page has its other division.
+    tall: bool,
     /// The key that is held down, by its place.
     down: Option<Rect>,
-    kept: Vec<(pages::Page, Pixmap)>,
+    kept: Vec<((pages::Page, bool), Pixmap)>,
 }
 
 type Patch = (u32, u32, u32, u32);
@@ -126,8 +160,8 @@ impl View {
                 // The plates of the last few pages, for going to and fro.
                 if !v.gate && app.project.is_some() {
                     kept = v.kept;
-                    kept.retain(|k| k.0 != v.page);
-                    kept.insert(0, (v.page, v.back));
+                    kept.retain(|k| k.0 != (v.page, v.tall));
+                    kept.insert(0, ((v.page, v.tall), v.back));
                     kept.truncate(4);
                 }
             }
@@ -136,13 +170,24 @@ impl View {
             Some(x) => x,
             None => desk.wall(Pixmap::new(w, h)?, fonts),
         };
-        let back = match kept.iter().position(|k| k.0 == app.page) {
+        let back = match kept.iter().position(|k| k.0 == (app.page, desk::tall(app))) {
             Some(i) => kept.remove(i).1,
             None => desk.chrome(app, wall.clone(), fonts),
         };
         // The old picture stays until the new one is drawn over it.
         let frame = frame.unwrap_or_else(|| back.clone());
-        Some(View { desk, frame, back, wall, shown: Vec::new(), gate: app.project.is_none(), page: app.page, down: None, kept })
+        Some(View {
+            desk,
+            frame,
+            back,
+            wall,
+            shown: Vec::new(),
+            gate: app.project.is_none(),
+            page: app.page,
+            tall: desk::tall(app),
+            down: None,
+            kept,
+        })
     }
 
     /// Bring the frame up to date. `None` means all of it changed.
@@ -198,6 +243,14 @@ enum Drag {
     Sounds((f32, f32), bool),
     /// How loud a track is.
     Level(usize, Rect),
+    /// A dial of a plugin.
+    Plug(usize, Rect),
+    /// How loud a part of the rap is.
+    Booth(usize, Rect),
+    Wild(Rect),
+    Like(Rect),
+    Fader(usize, Rect),
+    Pan(usize, Rect),
     /// A stretch to hear again and again, from here.
     Round(Rect, f32, f32),
     /// The stage, where the mouse went down, and whether it is still there.
@@ -232,6 +285,8 @@ struct Shell {
     /// has lost the picture: the window was minimised or covered.
     asked: Cell<bool>,
     fatal: Option<String>,
+    /// Somebody is being shown around.
+    tour: Option<tour::Tour>,
 }
 
 impl Shell {
@@ -242,13 +297,40 @@ impl Shell {
         }
     }
 
+    fn show_around(&mut self) {
+        if self.app.project.is_none() || self.tour.is_some() {
+            return;
+        }
+        if self.app.recorder.is_some() {
+            return self.app.fault(Fault::deck("Recording. Stop that first"));
+        }
+        self.tour = Some(tour::Tour::new(self.app.page));
+        self.redraw();
+    }
+
+    fn tour_go(&mut self, g: tour::Go) {
+        if self.tour.as_mut().is_some_and(|t| !t.go(g)) {
+            self.tour_over();
+        }
+        self.redraw();
+    }
+
+    fn tour_over(&mut self) {
+        self.tour = None;
+        (self.app.hover, self.down) = (None, None);
+        self.redraw();
+        self.asked.set(false); // draw all of it: the pointer was over it
+    }
+
     fn paint(&mut self) -> Result<(), String> {
         let lost = !self.asked.replace(false);
         let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else { return Ok(()) };
         let size = window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return Ok(()) };
+        let app = self.tour.as_ref().map_or(&self.app, |t| &t.app);
+        let (page, tall) = (app.page, desk::tall(app));
         let stale = self.view.as_ref().is_none_or(|v| {
-            (v.frame.width(), v.frame.height()) != (w.get(), h.get()) || v.gate != self.app.project.is_none() || v.page != self.app.page
+            (v.frame.width(), v.frame.height()) != (w.get(), h.get()) || v.gate != self.app.project.is_none() || v.page != page || v.tall != tall
         });
         let other = self.surfaced != (w.get(), h.get());
         if other {
@@ -277,7 +359,8 @@ impl Shell {
         self.resized = None;
         if stale {
             let was = self.view.as_ref().map(|v| v.desk.scale);
-            self.view = View::new(&self.app, &self.fonts, w.get(), h.get(), self.view.take());
+            let app = self.tour.as_ref().map_or(&self.app, |t| &t.app);
+            self.view = View::new(app, &self.fonts, w.get(), h.get(), self.view.take());
             // Pages have scales of their own, and the mouse hasn't moved.
             if let (Some(a), Some(b)) = (was, self.view.as_ref().map(|v| v.desk.scale)) {
                 self.mouse = (self.mouse.0 * a / b, self.mouse.1 * a / b);
@@ -285,19 +368,29 @@ impl Shell {
             }
         }
         let Some(view) = &mut self.view else { return Ok(()) };
-        let changed = view.update(&self.app, &self.fonts, self.down.map(|d| d.0));
+        let changed = match &self.tour {
+            Some(t) => view.update(&t.app, &self.fonts, t.pushed()),
+            None => view.update(&self.app, &self.fonts, self.down.map(|d| d.0)),
+        };
+        // The pointer and its words are over all of it, so the desk itself stays whole beneath them.
+        let over = self.tour.as_mut().map(|t| {
+            t.find(&view.shown);
+            let mut p = Painter::new(view.frame.clone(), &self.fonts, view.desk.scale, (0.0, 0.0));
+            t.draw(&mut p, &view.desk, self.mouse);
+            p.pix
+        });
         let mut out = surface.buffer_mut().map_err(|e| e.to_string())?;
         let whole = vec![(0, 0, w.get(), h.get())];
         // Only trust what is already in the buffer when it is the frame before this one.
         let parts = match changed {
-            Some(c) if !stale && !other && !lost && out.age() == 1 => c,
+            Some(c) if over.is_none() && !stale && !other && !lost && out.age() == 1 => c,
             _ => whole,
         };
         if parts.is_empty() {
             return Ok(());
         }
         let wide = w.get() as usize;
-        let data = view.frame.data();
+        let data = over.as_ref().unwrap_or(&view.frame).data();
         for &(x, y, pw, ph) in &parts {
             for row in y as usize..(y + ph) as usize {
                 let (a, b) = (row * wide + x as usize, row * wide + (x + pw) as usize);
@@ -412,6 +505,15 @@ impl Shell {
             d.2 = false;
         }
         let was = std::mem::replace(&mut self.drag, Drag::None);
+        if let Drag::Like(_) = was {
+            self.app.like_stays();
+        }
+        if let Drag::Wild(_) = was {
+            self.app.settings_stay();
+        }
+        if let Drag::Booth(..) = was {
+            self.app.booth_let_go();
+        }
         if let (Drag::Follow, Some((at, _)), Some(run)) = (&was, self.square(), &self.app.talking.run) {
             run.mouse(0, at, false);
         }
@@ -442,7 +544,7 @@ impl Shell {
 
     fn press(&mut self) {
         // Two quick presses: the second is meant for the page the first one opened.
-        if self.view.as_ref().is_some_and(|v| v.page != self.app.page) {
+        if self.view.as_ref().is_some_and(|v| v.page != self.app.page || v.tall != desk::tall(&self.app)) {
             self.show();
         }
         let Some(w) = self.under() else {
@@ -562,8 +664,63 @@ impl Shell {
                     self.drag = Drag::Stage(w.at, self.mouse, true);
                 }
             }
+            Act::Record(records::Re::Song(_)) if twice => self.app.act(Act::Record(records::Re::Here)),
             Act::Apart(Apart::Row(_)) if twice && self.app.apart.searching() => self.app.act(Act::Apart(Apart::Take)),
             Act::Apart(Apart::Pick(_)) if twice => self.app.act(Act::Apart(Apart::Play)),
+            Act::Plug(plug::Plug::Dial(i)) => {
+                if twice {
+                    self.app.plain_plug(i);
+                } else {
+                    let at = plug_desk::track(w.at);
+                    self.drag = Drag::Plug(i, at);
+                    self.app.turn_plug(i, (self.mouse.0 - at.x) / at.w);
+                }
+            }
+            Act::Write(maker::Wr::Wild) => {
+                let at = plug_desk::track(w.at);
+                self.drag = Drag::Wild(at);
+                self.app.set_wild(if twice { 0.3 } else { (self.mouse.0 - at.x) / at.w });
+            }
+            Act::Levels(levels::Lv::Fader(i)) => {
+                let at = plug_desk::track(w.at);
+                self.drag = Drag::Fader(i, at);
+                self.app.set_fader(i, if twice { 1.0 / levels::Levels::most(i) } else { (self.mouse.0 - at.x) / at.w });
+            }
+            Act::Like(like::Li::Much) => {
+                let at = plug_desk::track(w.at);
+                self.drag = Drag::Like(at);
+                self.app.set_like(if twice { 0.8 } else { (self.mouse.0 - at.x) / at.w });
+            }
+            Act::Booth(booth::Bo::Level(i)) => {
+                if twice {
+                    self.app.booth_plain(i);
+                } else {
+                    let at = plug_desk::track(w.at);
+                    self.drag = Drag::Booth(i, at);
+                    self.app.booth_level(i, (self.mouse.0 - at.x) / at.w);
+                }
+            }
+            Act::Booth(booth::Bo::Lane(_)) => self.app.booth_seek((self.mouse.0 - w.at.x - 3.0) / (w.at.w - 6.0)),
+            Act::Note(notepad::Np::Copy) => {
+                let t = self.app.note_text();
+                self.copy(t);
+                self.app.press(w.act);
+            }
+            Act::Show => self.show_around(),
+            Act::Mixer(mixer::Mx::Whole) => {
+                let t = Desk::time_at(&self.app, w.at, self.mouse.0);
+                self.app.go_table(t);
+            }
+            Act::Mixer(mixer::Mx::Pan(i)) => {
+                let before = self.app.tracks.table.clone();
+                self.app.keep_undo(before);
+                if twice {
+                    self.app.set_pan(i, 0.5);
+                } else {
+                    self.drag = Drag::Pan(i, w.at);
+                    self.app.set_pan(i, (self.mouse.0 - w.at.x) / w.at.w);
+                }
+            }
             Act::Tracks(Tk::Level(i)) => {
                 if twice {
                     self.app.change_table(|t| t.tracks[i].level = 0.0);
@@ -630,16 +787,10 @@ impl Shell {
                     }
                 }
             }
-            Act::Song(_) if twice => self.app.act(Act::SongPlay),
+            Act::Song(_) if twice && self.app.listing.is_none() => self.app.act(Act::SongPlay),
             Act::Seek => {
                 let t = ((self.mouse.0 - w.at.x - 8.0) / (w.at.w - 16.0).max(1.0)).clamp(0.0, 1.0);
-                if let Some(track) = &mut self.app.track {
-                    let to = (f64::from(t) * track.clip.frames.len() as f64) as usize;
-                    track.at = to;
-                    if self.app.player.as_ref().is_some_and(|p| p.deck == 2) {
-                        self.app.play_track(to);
-                    }
-                }
+                self.app.jump(t);
             }
             Act::Talk(Talk::Screen) => {
                 let (Some((at, right)), Some(run)) = (self.square(), &self.app.talking.run) else { return };
@@ -721,7 +872,15 @@ impl Shell {
                         Some(_) => CursorIcon::Grab,
                         None => CursorIcon::Crosshair,
                     },
-                    Some(Act::Tracks(Tk::Level(_))) => CursorIcon::EwResize,
+                    Some(
+                        Act::Tracks(Tk::Level(_))
+                        | Act::Plug(plug::Plug::Dial(_))
+                        | Act::Booth(booth::Bo::Level(_))
+                        | Act::Mixer(mixer::Mx::Pan(_))
+                        | Act::Write(maker::Wr::Wild)
+                        | Act::Like(like::Li::Much)
+                        | Act::Levels(levels::Lv::Fader(_)),
+                    ) => CursorIcon::EwResize,
                     Some(Act::Tracks(Tk::Row(i))) => {
                         let at = self.under().map_or(Rect::default(), |w| w.at);
                         let edge = 12.0 / at.w.max(1.0) * self.app.tracks.shown().1;
@@ -813,6 +972,12 @@ impl Shell {
                 self.app.table_moved();
             }
             Drag::Sounds(..) => return,
+            Drag::Plug(i, at) => self.app.turn_plug(i, (self.mouse.0 - at.x) / at.w),
+            Drag::Booth(i, at) => self.app.booth_level(i, (self.mouse.0 - at.x) / at.w),
+            Drag::Wild(at) => self.app.set_wild((self.mouse.0 - at.x) / at.w),
+            Drag::Like(at) => self.app.set_like((self.mouse.0 - at.x) / at.w),
+            Drag::Fader(i, at) => self.app.set_fader(i, (self.mouse.0 - at.x) / at.w),
+            Drag::Pan(i, at) => self.app.set_pan(i, (self.mouse.0 - at.x) / at.w),
             Drag::Level(i, at) => self.app.set_level(i, (self.mouse.0 - at.x) / at.w),
             Drag::Round(at, x, from) => {
                 if (self.mouse.0 - x).abs() < 6.0 {
@@ -912,6 +1077,48 @@ impl Shell {
                     self.app.tracks.scroll = step(self.app.tracks.scroll, lines).min(most);
                 }
             }
+            Act::Booth(booth::Bo::Row(_)) => {
+                let b = &mut self.app.booth;
+                let most = if b.takes { b.now.takes.len() } else { b.beats.len() }.saturating_sub(1);
+                b.scroll = step(b.scroll, lines * 3.0).min(most);
+            }
+            Act::Chart(charts::Std::Row(_)) => {
+                let most = self.app.charts.rows().saturating_sub(1);
+                self.app.charts.scroll = step(self.app.charts.scroll, lines * 3.0).min(most);
+            }
+            Act::Chart(charts::Std::Bar(_)) => {
+                let most = self.app.charts.now.as_ref().map_or(0, |w| w.bars().div_ceil(charts::ROW).saturating_sub(1));
+                self.app.charts.down = step(self.app.charts.down, lines).min(most);
+            }
+            Act::Jam(jam::Ja::Quiet(_) | jam::Ja::Role(_) | jam::Ja::Level(..) | jam::Ja::Off(_)) => {
+                let b = &mut self.app.band;
+                b.down = step(b.down.min(b.jam.band.len()), lines).min(b.jam.band.len());
+            }
+            Act::Record(records::Re::Artist(_)) => {
+                let most = self.app.records.found(&self.app.apart.search.text).len().saturating_sub(1);
+                self.app.records.left = step(self.app.records.left, lines * 3.0).min(most);
+            }
+            Act::Record(records::Re::Song(_)) => {
+                let most = self.app.record_list().len().saturating_sub(1);
+                self.app.records.down = step(self.app.records.down, lines * 3.0).min(most);
+            }
+            Act::Like(like::Li::Row(_)) => {
+                let l = &mut self.app.like;
+                l.down = step(l.down, lines).min(l.all.len().saturating_sub(1));
+            }
+            Act::Rolo(rolo::Ro::Row(_) | rolo::Ro::Star(_)) => {
+                let r = &mut self.app.rolo;
+                r.down = step(r.down, lines * 3.0).min(r.shown.len().saturating_sub(rolo::ROWS));
+            }
+            Act::Plug(plug::Plug::Row(_)) => {
+                let most = self.app.plugs.shown().len().saturating_sub(1);
+                self.app.plugs.scroll = step(self.app.plugs.scroll, lines * 3.0).min(most);
+            }
+            Act::Plug(plug::Plug::Dial(i)) => self.app.nudge_plug(i, lines > 0.0),
+            Act::Guide(guide::Guide::Layer(_) | guide::Guide::Off(_)) => {
+                let most = self.app.tags.len();
+                self.app.walk.scroll = step(self.app.walk.scroll, lines * 3.0).min(most);
+            }
             Act::Song(_) => {
                 let most = self.app.songs().len().saturating_sub(1);
                 self.app.song_scroll = step(self.app.song_scroll, lines * 3.0).min(most);
@@ -949,9 +1156,71 @@ impl Shell {
         }
     }
 
+    /// The keys of the box of sounds. Whoever isn't searching turns to a letter by typing it.
+    fn card_key(&mut self, key: &Key) -> bool {
+        use rolo::Ro;
+        let free = self.app.focus.is_none() && !self.keys.control_key();
+        let a = match key {
+            Key::Named(NamedKey::ArrowDown) => Ro::Flip(true),
+            Key::Named(NamedKey::ArrowUp) => Ro::Flip(false),
+            Key::Named(NamedKey::Enter) => Ro::Play,
+            Key::Named(NamedKey::ArrowRight) if free => Ro::Flip(true),
+            Key::Named(NamedKey::ArrowLeft) if free => Ro::Flip(false),
+            Key::Named(NamedKey::Space) if free => Ro::Play,
+            Key::Character(c) if free && c == "*" => Ro::Fav,
+            Key::Character(c) if free => match c.to_ascii_uppercase().bytes().next() {
+                Some(l @ b'A'..=b'Z') => Ro::Letter(usize::from(l - b'A')),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        self.app.press(Act::Rolo(a));
+        true
+    }
+
+    /// The keys of the tabs. What is typed always goes into the note.
+    fn note_key(&mut self, key: &Key) -> bool {
+        self.app.focus.get_or_insert(Field::Note);
+        let shift = self.keys.shift_key();
+        let a = match key {
+            Key::Named(NamedKey::Enter) if self.app.focus == Some(Field::NoteName) => {
+                self.app.focus = Some(Field::Note);
+                return true;
+            }
+            _ if !self.keys.control_key() => return false,
+            Key::Named(NamedKey::Tab) => notepad::Np::Turn(!shift),
+            Key::Character(c) if c.eq_ignore_ascii_case("t") => notepad::Np::New,
+            Key::Character(c) if c.eq_ignore_ascii_case("w") => notepad::Np::Close,
+            _ => return false,
+        };
+        self.app.press(Act::Note(a));
+        true
+    }
+
     fn key(&mut self, key: &Key, typed: Option<&str>) {
         if let (Key::Named(NamedKey::F2), true) = (key, self.app.project.is_some()) {
             return self.app.flip();
+        }
+        if let Key::Named(NamedKey::F1) = key {
+            return self.show_around();
+        }
+        if let (Key::Named(NamedKey::F3), true) = (key, self.app.project.is_some()) {
+            return self.app.flip_notes();
+        }
+        if let (Key::Named(NamedKey::F4), true) = (key, self.app.project.is_some()) {
+            return self.app.flip_sounds();
+        }
+        if let (Key::Named(NamedKey::F5), true) = (key, self.app.project.is_some()) {
+            return self.app.flip_list();
+        }
+        if let (Key::Named(NamedKey::F6), true) = (key, self.app.project.is_some()) {
+            return self.app.flip_band();
+        }
+        if self.app.page == pages::Page::Sounds && self.card_key(key) {
+            return;
+        }
+        if self.app.page == pages::Page::Notepad && self.note_key(key) {
+            return;
         }
         if self.app.page == pages::Page::Claude {
             return self.talk_key(key, typed);
@@ -966,23 +1235,40 @@ impl Shell {
             if let Key::Named(NamedKey::Escape) = key {
                 return self.app.act(Act::Hush);
             }
+            // Space is PLAY, on every page the one at the bottom. While words are tapped in, it is the beat.
+            if *key == Key::Named(NamedKey::Space) && !self.app.booth.tapping.as_ref().is_some_and(|_| self.app.page == pages::Page::Booth) {
+                return self.app.press(Act::Go);
+            }
             if self.app.page == pages::Page::Pedals {
                 match key {
-                    Key::Named(NamedKey::Space) => self.app.press(Act::Stomp(Stomp::Play)),
                     _ if letter == "z" => self.app.press(Act::Stomp(Stomp::Undo)),
                     _ => {}
                 }
                 return;
             }
-            if self.app.page == pages::Page::Players {
-                if let Key::Named(NamedKey::Space) = key {
-                    self.app.press(Act::Cast(casting::Cast::Play));
+            if self.app.page == pages::Page::Booth {
+                match key {
+                    Key::Named(NamedKey::Space) => self.app.booth(booth::Bo::Hit),
+                    Key::Named(NamedKey::Home) => self.app.press(Act::Booth(booth::Bo::Start)),
+                    _ if letter.is_empty() && *key == Key::Character("r".into()) => self.app.press(Act::Booth(booth::Bo::Rec)),
+                    _ => {}
                 }
                 return;
             }
-            if self.app.page == pages::Page::Tracks {
+            if matches!(
+                self.app.page,
+                pages::Page::Songbook
+                    | pages::Page::Plugins
+                    | pages::Page::Players
+                    | pages::Page::Band
+                    | pages::Page::Like
+                    | pages::Page::Records
+                    | pages::Page::Levels
+            ) {
+                return;
+            }
+            if mixer::has_tracks(self.app.page) {
                 let a = match (key, letter.as_str()) {
-                    (Key::Named(NamedKey::Space), _) => Tk::Play,
                     (Key::Named(NamedKey::Home), _) => Tk::Start,
                     (Key::Named(NamedKey::ArrowLeft), _) => Tk::Back,
                     (Key::Named(NamedKey::ArrowRight), _) => Tk::On,
@@ -998,7 +1284,6 @@ impl Shell {
                 match key {
                     Key::Named(NamedKey::ArrowLeft) => self.app.press(Act::Apart(Apart::Back)),
                     Key::Named(NamedKey::ArrowRight) => self.app.press(Act::Apart(Apart::On)),
-                    Key::Named(NamedKey::Space) => self.app.press(Act::Apart(self.app.apart_space())),
                     _ if letter == "z" => self.app.press(Act::Apart(Apart::Undo)),
                     _ => {}
                 }
@@ -1016,7 +1301,6 @@ impl Shell {
             }
             if d == 2 {
                 match key {
-                    Key::Named(NamedKey::Space) => self.app.press(Act::SongPlay),
                     Key::Named(NamedKey::ArrowUp) => self.app.press(Act::SongStep(true)),
                     Key::Named(NamedKey::ArrowDown) => self.app.press(Act::SongStep(false)),
                     _ => {}
@@ -1026,7 +1310,6 @@ impl Shell {
             if d == bench::SONG {
                 use bench::Make;
                 let make = match (key, letter.as_str()) {
-                    (Key::Named(NamedKey::Space), _) => Make::Play,
                     (Key::Named(NamedKey::Enter), _) => Make::Add,
                     (Key::Named(NamedKey::Delete | NamedKey::Backspace), _) => Make::Remove,
                     (Key::Named(NamedKey::Home), _) => return self.app.go_to(0.0),
@@ -1055,7 +1338,6 @@ impl Shell {
             }
             let d = if self.app.page == pages::Page::Cut || self.app.page == pages::Page::Whole { d } else { 0 };
             match (key, letter.as_str()) {
-                (Key::Named(NamedKey::Space), _) => self.app.press(Act::Deck(d, Op::Play)),
                 (Key::Named(NamedKey::Delete), _) => self.app.press(Act::Deck(d, Op::Cut)),
                 (_, "z") => self.app.press(Act::Deck(d, Op::Undo)),
                 (Key::Named(n @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)), _) => {
@@ -1100,20 +1382,29 @@ impl Shell {
                     NamedKey::Escape => self.app.focus = None,
                     NamedKey::Backspace => e.erase(if ctrl { Go::WordLeft } else { Go::Left }),
                     NamedKey::Delete => e.erase(if ctrl { Go::WordRight } else { Go::Right }),
+                    NamedKey::Enter if f == Field::Idea => self.app.write(maker::Wr::Idea),
                     NamedKey::Enter if f == Field::Own => self.app.own_word(),
+                    NamedKey::Enter if f == Field::Thought => self.app.booth(booth::Bo::Think),
                     NamedKey::Enter if !e.single => e.insert("\n"),
                     NamedKey::Tab => {
                         let order = [
                             Field::Title,
                             Field::Script,
+                            Field::Idea,
                             Field::Style,
                             Field::Wish,
                             Field::Part,
                             Field::Own,
                             Field::Search,
+                            Field::Plugins,
+                            Field::Charts,
+                            Field::Sounds,
+                            Field::Thought,
                             Field::Music,
                             Field::Say,
                             Field::Patch,
+                            Field::Note,
+                            Field::NoteName,
                         ]
                         .map(|f| self.field_at(f).is_some().then_some(f));
                         let order: Vec<Field> = order.into_iter().flatten().collect();
@@ -1153,11 +1444,20 @@ impl Shell {
         if self.app.field(f).text != before {
             if f == Field::Music {
                 self.app.look_up();
+                self.app.records_sought();
+            } else if f == Field::Charts {
+                self.app.charts.sift();
+            } else if f == Field::Sounds {
+                self.app.rolo.sift();
+            } else if f == Field::Plugins {
+                self.app.plugs.scroll = 0;
             } else if f == Field::Search {
                 self.app.song_scroll = 0;
+            } else if matches!(f, Field::Note | Field::NoteName) {
+                self.app.notepad.touched();
             } else if f == Field::Part {
                 self.app.part_typed();
-            } else if !matches!(f, Field::Own | Field::Say) {
+            } else if !matches!(f, Field::Own | Field::Say | Field::Thought | Field::Idea) {
                 self.app.edited();
             }
         }
@@ -1239,6 +1539,32 @@ impl ApplicationHandler<Event> for Shell {
                 }
                 self.redraw();
             }
+            WindowEvent::CursorMoved { position, .. } if self.tour.is_some() => {
+                let s = self.view.as_ref().map_or(1.0, |v| v.desk.scale);
+                self.mouse = (position.x as f32 / s, position.y as f32 / s);
+                self.redraw();
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } if self.tour.is_some() => {
+                let g = self.tour.as_ref().zip(self.view.as_ref()).and_then(|(t, v)| t.under(&v.desk, self.mouse));
+                if let (ElementState::Pressed, Some(g)) = (state, g) {
+                    self.tour_go(g);
+                } else if state == ElementState::Released {
+                    self.drag = Drag::None;
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } if self.tour.is_some() => {
+                match event.logical_key {
+                    // Letting go of a key is no news, and nobody else hears of it.
+                    _ if event.state != ElementState::Pressed => {}
+                    Key::Named(NamedKey::Escape | NamedKey::F1) => self.tour_go(tour::Go::Stop),
+                    Key::Named(NamedKey::Space) => self.tour_go(tour::Go::Pause),
+                    Key::Named(NamedKey::ArrowRight | NamedKey::Enter) => self.tour_go(tour::Go::Next),
+                    Key::Named(NamedKey::ArrowLeft) => self.tour_go(tour::Go::Back),
+                    Key::Named(NamedKey::PageDown) => self.tour_go(tour::Go::Page),
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseWheel { .. } | WindowEvent::DroppedFile(_) | WindowEvent::Ime(_) if self.tour.is_some() => {}
             WindowEvent::ModifiersChanged(m) => self.keys = m.state(),
             WindowEvent::CursorMoved { position, .. } => {
                 let s = self.view.as_ref().map_or(1.0, |v| v.desk.scale);
@@ -1276,7 +1602,7 @@ impl ApplicationHandler<Event> for Shell {
                 };
                 if let (pages::Page::Claude, Some(run)) = (self.app.page, &self.app.talking.run) {
                     run.paste(&format!("'{}' ", p.display()));
-                } else if self.app.project.is_some() && self.app.page == pages::Page::Tracks {
+                } else if self.app.project.is_some() && mixer::has_tracks(self.app.page) {
                     let (at, on) = match self.under().map(|w| (w.act, w.at)) {
                         Some((Act::Tracks(Tk::Row(_) | Tk::Times), r)) => (Desk::time_at(&self.app, r, self.mouse.0), tracks::Onto::Own),
                         _ => (self.app.song_line().0, tracks::Onto::Own),
@@ -1288,7 +1614,7 @@ impl ApplicationHandler<Event> for Shell {
                 } else if self.app.project.is_some() && self.app.page == pages::Page::Build {
                     self.app.fill_pads(p, false);
                 } else if self.app.project.is_some() {
-                    self.app.load(d, p);
+                    self.app.open_on(d, p);
                 }
                 self.redraw();
             }
@@ -1297,6 +1623,9 @@ impl ApplicationHandler<Event> for Shell {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.tour.as_mut().is_some_and(|t| !t.tick()) {
+            self.tour_over();
+        }
         if let Some(t) = self.resized {
             if t.elapsed() >= SETTLE {
                 self.redraw();
@@ -1320,6 +1649,7 @@ impl ApplicationHandler<Event> for Shell {
         }
         if self.app.project.is_some() {
             let wait = self.app.tick();
+            let wait = self.tour.as_ref().map_or(wait, |t| wait.min(t.wait()));
             // Finding nothing changed costs next to nothing, and then nothing is drawn.
             let now = Instant::now();
             let due = self.next.is_none_or(|t| now >= t);
@@ -1379,6 +1709,9 @@ fn main() {
     let after =
         |flag: &str| args.iter().position(|a| a == flag).map(|i| args.get(i + 1).cloned().unwrap_or_else(|| fail(format!("{flag} needs a value"))));
     let version = env!("CARGO_PKG_VERSION");
+    // Only real sounds, unless somebody said otherwise.
+    let marks = decks_core::rolo::Marks::read(&decks_core::data_dir().join("favourites.json"));
+    decks_core::shelf::only_real(!marks.is_ok_and(|m| m.machines));
     match args.first().map(String::as_str) {
         Some("mcp") => return decks_link::claude::serve(version),
         Some("statusline") => return statusline(),
@@ -1404,6 +1737,17 @@ fn main() {
         Some(c @ ("script" | "check" | "regenerate")) => {
             return patterns::script(c, args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f));
         }
+        Some("beats") => {
+            let (Some(family), Some(out)) = (args.get(1), args.get(2)) else { fail(Fault::deck("beats \"HIP HOP\" FOLDER [HOW MANY OF EACH]")) };
+            let many = args.get(3).and_then(|n| n.parse().ok()).unwrap_or(3);
+            return match decks_core::beats::write(family, many, out.as_ref(), |s| println!("{s}")) {
+                Ok(n) => println!("{n} beats"),
+                Err(f) => fail(f),
+            };
+        }
+        Some("songbook") => return songbook::command(args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f)),
+        Some("rap") => return booth::command(args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f)),
+        Some("chart") => return charts::command(args.get(1..).unwrap_or_default()).unwrap_or_else(|f| fail(f)),
         Some("install") => return install::install().unwrap_or_else(|f| fail(f)),
         Some("--version" | "-V") => return println!("sue-no-decks {version}"),
         Some("--help" | "-h") => return print!("{HELP}"),
@@ -1437,7 +1781,16 @@ fn main() {
         }
     });
     let mut app = App::new(folder, post);
+    if let Err(f) = app.notepad.open(decks_core::data_dir().join("notepad.json")) {
+        app.fault(f);
+    }
     app.begin();
+    app.set_loud();
+    app.find_plugs();
+    // So that the first song doesn't wait for somebody to look through the whole library.
+    std::thread::spawn(|| {
+        decks_core::shelf::Shelf::read(&decks_core::shelf::folder(), decks_core::shelf::From::Free);
+    });
     let mut shell = Shell {
         app,
         fonts: Fonts::new(),
@@ -1456,6 +1809,7 @@ fn main() {
         next: None,
         asked: Cell::new(false),
         fatal: None,
+        tour: None,
     };
     if let Err(e) = el.run_app(&mut shell) {
         fail(e);

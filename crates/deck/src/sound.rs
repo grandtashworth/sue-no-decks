@@ -177,6 +177,10 @@ struct Head {
     joined: bool,
     /// Frames it played by itself since then. The same ones in the pipe are too late.
     owed: usize,
+    /// The pipe ran dry, the last that was heard, and how far that is from what comes next.
+    dry: bool,
+    end: Frame,
+    jump: Frame,
     i: usize,
     first: usize,
     from: usize,
@@ -213,7 +217,13 @@ impl Head {
     fn song(&mut self, out: &mut [f32]) {
         // If it is being changed this moment, the old one does once more.
         if let Ok(t) = self.tape.try_lock() {
-            if let (Sound::Mix(_), Sound::Mix(_), false) = (&self.now.0, &t.0, self.now.0.same(&t.0)) {
+            let twins = match (&self.now.0, &t.0) {
+                // What begins comes at once: the first stroke of a song must not be faded in.
+                (Sound::Clip(a), Sound::Clip(_)) => !a.is_empty(),
+                (Sound::Mix(_), Sound::Mix(_)) => true,
+                _ => false,
+            };
+            if twins && !self.now.0.same(&t.0) {
                 self.was = Some((self.now.0.clone(), FADE));
             }
             self.now.clone_from(&t);
@@ -260,12 +270,25 @@ impl Head {
         for o in out.chunks_mut(self.ch) {
             o.fill(0.0);
             let f = if self.joined {
-                // Nothing there: a short silence, and nothing is lost.
-                let Some((f, at)) = w.take() else { continue };
-                let was = mix.filter(|n| *n < FADE).map(|n| (bare(&mut self.i), n as f32 / FADE as f32));
-                self.i = at.saturating_sub(first) + 1;
-                mix = mix.map(|n| n + 1);
-                was.map_or(f, |(b, t)| std::array::from_fn(|k| b[k] * (1.0 - t) + f[k] * t))
+                // Nothing there, on a very busy computer: it fades for a moment, and nothing is lost.
+                match w.take() {
+                    None => {
+                        self.dry = true;
+                        self.end.map(|v| v * 0.99)
+                    }
+                    Some((f, at)) => {
+                        let was = mix.filter(|n| *n < FADE).map(|n| (bare(&mut self.i), n as f32 / FADE as f32));
+                        self.i = at.saturating_sub(first) + 1;
+                        mix = mix.map(|n| n + 1);
+                        let f = was.map_or(f, |(b, t)| std::array::from_fn(|k| b[k] * (1.0 - t) + f[k] * t));
+                        if std::mem::take(&mut self.dry) {
+                            self.jump = std::array::from_fn(|k| self.end[k] - f[k]);
+                        }
+                        let j = self.jump;
+                        self.jump = j.map(|v| if v.abs() < 1e-5 { 0.0 } else { v * 0.99 });
+                        [f[0] + j[0], f[1] + j[1]]
+                    }
+                }
             } else if held {
                 continue;
             } else {
@@ -276,6 +299,7 @@ impl Head {
                 }
                 bare(&mut self.i)
             };
+            self.end = f;
             if self.ch == 1 {
                 o[0] = (f[0] + f[1]) / 2.0;
             } else {
@@ -374,9 +398,30 @@ fn pump(pipe: &Arc<Pipe>, tape: &Tape, round: &AtomicBool, first: usize) {
     }
 }
 
+/// How loud everything is that is heard here, 0 to 1. What is saved or recorded isn't changed by it.
+static LOUD: AtomicU32 = AtomicU32::new(1f32.to_bits());
+
+pub fn set_loud(to: f32) {
+    LOUD.store(to.clamp(0.0, 1.0).to_bits(), Relaxed);
+}
+
+/// How loud the left and the right side are, 0 to 1. Not in what is saved either.
+static SIDES: [AtomicU32; 2] = [AtomicU32::new(1f32.to_bits()), AtomicU32::new(1f32.to_bits())];
+
+pub fn set_sides(to: [f32; 2]) {
+    SIDES.iter().zip(to).for_each(|(s, v)| s.store(v.clamp(0.0, 1.0).to_bits(), Relaxed));
+}
+
+fn all_loud() -> [f32; 2] {
+    let all = f32::from_bits(LOUD.load(Relaxed));
+    std::array::from_fn(|i| all * f32::from_bits(SIDES[i].load(Relaxed)))
+}
+
 pub struct Player {
     pub deck: usize,
     pub end: usize,
+    /// How long the whole sound is.
+    all: usize,
     late: Arc<AtomicU32>,
     pos: Arc<AtomicUsize>,
     lost: Arc<AtomicBool>,
@@ -405,20 +450,20 @@ pub struct Player {
 
 impl Player {
     pub fn start(deck: usize, clip: &Arc<Clip>, from: usize, end: usize) -> Result<Player, Fault> {
-        Player::begin(deck, &Sound::Clip(clip.clone()), from, end, None)
+        Player::begin(deck, &Sound::Clip(clip.clone()), from, 0, end, None)
     }
 
     /// The same after something that is counted first. Where it is stays at `from` until then.
     pub fn after(deck: usize, clip: &Arc<Clip>, from: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
-        Player::begin(deck, &Sound::Clip(clip.clone()), from, end, lead)
+        Player::begin(deck, &Sound::Clip(clip.clone()), from, 0, end, lead)
     }
 
-    /// The same for tracks.
-    pub fn mix(deck: usize, mix: &Arc<Mix>, from: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
-        Player::begin(deck, &Sound::Mix(mix.clone()), from, end, lead)
+    /// The same for tracks. It begins `into` frames after `from`, and `around` goes back to `from`.
+    pub fn mix(deck: usize, mix: &Arc<Mix>, from: usize, into: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
+        Player::begin(deck, &Sound::Mix(mix.clone()), from, into, end, lead)
     }
 
-    fn begin(deck: usize, clip: &Sound, from: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
+    fn begin(deck: usize, clip: &Sound, from: usize, into: usize, end: usize, lead: Option<Clip>) -> Result<Player, Fault> {
         let device = cpal::default_host().default_output_device().ok_or_else(|| Fault::deck("No speakers or headphones found"))?;
         let bad = |e: &dyn std::fmt::Display| Fault::deck(format!("Can't play: {e}"));
         let config = device.default_output_config().map_err(|e| bad(&e))?;
@@ -441,7 +486,7 @@ impl Player {
             let n = frames.len();
             (Sound::Clip(Arc::new(Clip { frames })), 0, n)
         };
-        let (pos, lost) = (Arc::new(AtomicUsize::new(from)), Arc::new(AtomicBool::new(false)));
+        let (pos, lost) = (Arc::new(AtomicUsize::new(from + into)), Arc::new(AtomicBool::new(false)));
         let late = Arc::new(AtomicU32::new(0));
         let round = Arc::new(AtomicBool::new(false));
         let tape = Arc::new(Mutex::new((part, last)));
@@ -463,7 +508,10 @@ impl Player {
                 until: usize::MAX,
                 joined: false,
                 owed: 0,
-                i: 0,
+                dry: false,
+                end: [0.0; 2],
+                jump: [0.0; 2],
+                i: (into as u64 * u64::from(rate) / u64::from(RATE)) as usize,
                 first,
                 from,
                 slow: (u64::from(RATE), u64::from(rate)),
@@ -472,6 +520,7 @@ impl Player {
                 left: left.clone(),
             };
             let (l, d) = (lost.clone(), late.clone());
+            let mut loud = all_loud();
             // A tenth of a second is kept ready, and that is most of how late a pedal is heard. With half
             // of it the sound had holes in it now and then, on a computer that was busy.
             let wanted = cpal::StreamConfig { channels: ch as u16, sample_rate: cpal::SampleRate(rate), buffer_size: cpal::BufferSize::Default };
@@ -482,6 +531,15 @@ impl Player {
                     let wait = t.playback.duration_since(&t.callback).unwrap_or_default().as_secs_f32();
                     d.store((wait + (out.len() / ch) as f32 / rate as f32).to_bits(), Relaxed);
                     head.fill(out);
+                    let to = all_loud();
+                    let step: [f32; 2] = std::array::from_fn(|i| (to[i] - loud[i]) / (out.len() / ch).max(1) as f32);
+                    if to != [1.0; 2] || step != [0.0; 2] {
+                        for f in out.chunks_mut(ch) {
+                            loud = [loud[0] + step[0], loud[1] + step[1]];
+                            f.iter_mut().enumerate().for_each(|(i, s)| *s *= loud[i % 2]);
+                        }
+                    }
+                    loud = to;
                 },
                 move |_| l.store(true, Relaxed),
                 None,
@@ -492,6 +550,7 @@ impl Player {
         Ok(Player {
             deck,
             end,
+            all: clip.len(),
             pos,
             late,
             lost,
@@ -499,8 +558,8 @@ impl Player {
             round,
             direct: rate == RATE,
             old: None,
-            seen: (from, Instant::now()),
-            born: (from, Instant::now()),
+            seen: (from + into, Instant::now()),
+            born: (from + into, Instant::now()),
             pipe,
             piped: false,
             first,
@@ -541,6 +600,11 @@ impl Player {
     }
 
     /// The same, but over and over from where it began.
+    /// Round and round, beginning at `at`.
+    pub fn over(deck: usize, clip: &Arc<Clip>, at: usize) -> Result<Player, Fault> {
+        Player::begin(deck, &Sound::Clip(clip.clone()), 0, at, clip.frames.len(), None).map(Player::around)
+    }
+
     pub fn around(self) -> Player {
         self.round.store(true, Relaxed);
         self
@@ -559,6 +623,7 @@ impl Player {
     fn change(&mut self, to: Sound, end: usize) -> bool {
         let Ok(mut t) = self.tape.lock() else { return false };
         if self.direct {
+            self.all = to.len();
             self.end = end;
             let was = std::mem::replace(&mut *t, (to, end));
             drop(t);
@@ -584,9 +649,32 @@ impl Player {
     pub fn again(&self) -> Result<Player, Fault> {
         let clip = if self.direct { self.tape.lock().map(|t| t.0.clone()).ok() } else { None };
         let round = self.round.load(Relaxed);
-        let from = if round { self.first } else { self.at() };
-        let p = Player::begin(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, self.end, None)?;
+        // What goes round goes on from here, and still goes back to its own beginning.
+        let (from, into) = if round { (self.first, self.at().saturating_sub(self.first)) } else { (self.at(), 0) };
+        let p = Player::begin(self.deck, &clip.ok_or_else(|| Fault::deck("The sound card stopped. Press PLAY again"))?, from, into, self.end, None)?;
         let mut p = if round { p.around() } else { p };
+        if let Some(t) = self.board() {
+            p.through(t);
+        }
+        Ok(p)
+    }
+
+    /// How long the whole sound is, in frames.
+    pub fn all(&self) -> usize {
+        self.all.max(1)
+    }
+
+    /// The same sound from another place: 0 is its beginning and 1 its end.
+    pub fn jump(&self, to: f32) -> Result<Player, Fault> {
+        let to = ((f64::from(to.clamp(0.0, 1.0)) * self.all as f64) as usize).min(self.all.saturating_sub(1));
+        let clip = if self.direct { self.tape.lock().map(|t| t.0.clone()).ok() } else { None };
+        let clip = clip.ok_or_else(|| Fault::deck("Stop this one first, to begin somewhere else"))?;
+        let round = self.round.load(Relaxed);
+        let mut p = if round && to >= self.first && to < self.end {
+            Player::begin(self.deck, &clip, self.first, to - self.first, self.end, None)?.around()
+        } else {
+            Player::begin(self.deck, &clip, to, 0, if to < self.end { self.end } else { self.all }, None)?
+        };
         if let Some(t) = self.board() {
             p.through(t);
         }
@@ -794,6 +882,9 @@ mod tests {
                 until: usize::MAX,
                 joined: false,
                 owed: 0,
+                dry: false,
+                end: [0.0; 2],
+                jump: [0.0; 2],
                 i: 0,
                 first: 0,
                 from: 0,

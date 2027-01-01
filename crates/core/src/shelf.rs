@@ -43,8 +43,33 @@ pub enum From {
 #[derive(Clone, Debug, Default)]
 pub struct Shelf(pub Vec<Sound>, HashMap<String, HashSet<String>>, bool);
 
+/// A shelf as it was found, and when each of its folders had last changed.
+struct Seen {
+    root: PathBuf,
+    from: From,
+    real: bool,
+    folders: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    shelf: Shelf,
+}
+
+static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
+
+/// Where the sounds of the world are: people, animals, weather, streets, things.
+pub const WORLD: &str = "world";
+
+/// Whether only what somebody recorded is used, and nothing a machine made.
+static REAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn real_only() -> bool {
+    REAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn only_real(on: bool) {
+    REAL.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn folder() -> PathBuf {
-    crate::data_dir().join("sounds")
+    crate::shared("sounds")
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -159,7 +184,28 @@ pub fn credit(sound: &Path) -> Option<String> {
 }
 
 impl Shelf {
+    /// What is there. Tens of thousands of files take seconds to look through, so it is remembered
+    /// until a folder changes: that is one question for every folder, and none for the files.
     pub fn read(root: &Path, from: From) -> Shelf {
+        let real = real_only();
+        let same = |s: &Seen| s.root == root && s.from == from && s.real == real;
+        let now = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = seen.iter().find(|s| same(s))
+            && s.folders.iter().all(|(p, t)| now(p) == *t)
+        {
+            return s.shelf.clone();
+        }
+        let mut folders = vec![(root.join("MOODS.json"), now(&root.join("MOODS.json")))];
+        let shelf = Shelf::look(root, from, real, &mut folders);
+        seen.retain(|s| !same(s));
+        seen.push(Seen { root: root.into(), from, real, folders, shelf: shelf.clone() });
+        let many = seen.len().saturating_sub(4);
+        seen.drain(..many);
+        shelf
+    }
+
+    fn look(root: &Path, from: From, real: bool, folders: &mut Vec<(PathBuf, Option<std::time::SystemTime>)>) -> Shelf {
         let mut out = Vec::new();
         let mut todo = match from {
             From::Free => vec![(root.join("free"), 0)],
@@ -168,7 +214,11 @@ impl Shelf {
         };
         // Songs by others are for practising with. They never get into a new song by themselves.
         let never = root.join("others");
+        // Thunder and dogs aren't drums, whatever they are called.
+        let world = root.join(WORLD);
         while let Some((dir, deep)) = todo.pop() {
+            // Before it is read, so that what comes meanwhile is found the next time.
+            folders.push((dir.clone(), std::fs::metadata(&dir).and_then(|m| m.modified()).ok()));
             let Ok(list) = std::fs::read_dir(&dir) else { continue };
             for e in list.flatten() {
                 let path = e.path();
@@ -176,7 +226,7 @@ impl Shelf {
                 let Ok(meta) = std::fs::metadata(&path) else { continue };
                 if meta.is_dir() {
                     // One that starts with a dot is still being made.
-                    if deep < 7 && path != never && !e.file_name().to_string_lossy().starts_with('.') {
+                    if deep < 7 && path != never && path != world && !e.file_name().to_string_lossy().starts_with('.') {
                         todo.push((path, deep + 1));
                     }
                     continue;
@@ -186,7 +236,7 @@ impl Shelf {
                     continue;
                 }
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
-                if let Some(kind) = sort(&rel) {
+                if let Some(kind) = sort(&rel).filter(|_| !real || !crate::replay::electronic(&rel)) {
                     out.push(Sound { path, kind, tags: rel.to_lowercase() });
                 }
             }
@@ -207,8 +257,8 @@ impl Shelf {
 
     /// An instrument to play on: notes a few steps apart, all from one. `like` says which, by the
     /// folder it is in, and with `any` another bass will do if there is none of those.
-    pub fn instrument(&self, like: &str, any: bool, reach: std::ops::RangeInclusive<i32>, luck: usize) -> Vec<(i32, &Sound, Clip)> {
-        let mut sets: std::collections::BTreeMap<&str, Vec<(i32, &Sound)>> = Default::default();
+    pub fn instrument<'a>(&'a self, like: &str, any: bool, reach: std::ops::RangeInclusive<i32>, luck: usize) -> Vec<(i32, &'a Sound, Clip)> {
+        let mut sets: std::collections::BTreeMap<&str, Vec<(i32, &'a Sound)>> = Default::default();
         for s in &self.0 {
             if let Kind::Note(n) = s.kind {
                 sets.entry(s.tags.rsplit_once('/').map_or("", |t| t.0)).or_default().push((n.into(), s));
@@ -227,19 +277,22 @@ impl Shelf {
         }
         let from = if suits.is_empty() && any { sets.keys().copied().filter(|k| k.contains("/bass")).collect() } else { suits };
         let Some(set) = from.get(luck % from.len().max(1)).and_then(|k| sets.get(k)) else { return vec![] };
-        let mut out: Vec<(i32, &Sound, Clip)> = Vec::new();
-        for want in reach.step_by(3) {
-            let Some(near) = set.iter().map(|n| n.0).min_by_key(|n| (n - want).abs()) else { continue };
-            if out.iter().any(|o| o.0 == near) {
-                continue;
-            }
-            let same: Vec<_> = set.iter().filter(|n| n.0 == near).collect();
-            let s = same[luck / 7 % same.len()].1;
-            if let Some(c) = Clip::load(&s.path).ok().and_then(|c| tidy(c, true)) {
-                out.push((near, s, c));
+        let mut want: Vec<(i32, &'a Sound)> = Vec::new();
+        for k in reach.step_by(3) {
+            let Some(near) = set.iter().map(|n| n.0).min_by_key(|n| (n - k).abs()) else { continue };
+            if !want.iter().any(|o| o.0 == near) {
+                let same: Vec<_> = set.iter().filter(|n| n.0 == near).collect();
+                want.push((near, same[luck / 7 % same.len()].1));
             }
         }
-        out
+        // Somebody is waiting for these, so a few are read at once.
+        fn load<'a>(l: &[(i32, &'a Sound)]) -> Vec<(i32, &'a Sound, Clip)> {
+            l.iter().filter_map(|(k, s)| Some((*k, *s, Clip::load(&s.path).ok().and_then(|c| tidy(c, true))?))).collect()
+        }
+        std::thread::scope(|t| {
+            let all: Vec<_> = want.chunks(want.len().div_ceil(4).max(1)).map(|l| t.spawn(move || load(l))).collect();
+            all.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
+        })
     }
 
     /// Whether there is an instrument in this folder.
@@ -308,11 +361,13 @@ fn tidy(mut c: Clip, long: bool) -> Option<Clip> {
     let start = c.frames.iter().position(|f| f[0].abs().max(f[1].abs()) > top * 0.03)?;
     c.frames.drain(..start);
     let most = RATE as usize * if long { 4 } else { 1 };
+    // A note that is still ringing where it is cut off fades, and doesn't stop.
+    let cut = long && c.frames.len() > most;
     c.frames.truncate(most);
     if c.frames.len() < RATE as usize / 100 {
         return None;
     }
-    let (n, end) = (c.frames.len(), (c.frames.len() / 5).min(RATE as usize / 5));
+    let (n, end) = (c.frames.len(), (c.frames.len() / 5).min(RATE as usize / if cut { 1 } else { 5 }));
     for (i, f) in c.frames.iter_mut().enumerate() {
         let g = ((n - i) as f32 / end as f32).min(1.0) / top;
         *f = [f[0] * g, f[1] * g];
@@ -323,6 +378,26 @@ fn tidy(mut c: Clip, long: bool) -> Option<Clip> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How long a song waits for its sounds.
+    #[test]
+    #[ignore = "measures the person's own library"]
+    fn how_long() {
+        let root = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/sue-no-decks/sounds");
+        super::only_real(true);
+        for from in [super::From::Free, super::From::All] {
+            for _ in 0..2 {
+                let t = std::time::Instant::now();
+                let s = super::Shelf::read(&root, from);
+                let read = t.elapsed();
+                let t = std::time::Instant::now();
+                for n in [32, 131, 0, 25] {
+                    let _ = s.instrument(&crate::gm::wanted(n), false, 30..=80, 3);
+                }
+                println!("{} sounds: read {read:?}, four instruments {:?}", s.0.len(), t.elapsed());
+            }
+        }
+    }
 
     #[test]
     fn a_name_says_what_a_sound_is() {
@@ -379,6 +454,10 @@ mod tests {
         assert_eq!(got(From::Free), ["free/a/kick/1.wav"]);
         assert_eq!(got(From::Own), ["mine/my song/kick/1.wav"], "one's own kick instead of the others");
         assert_eq!(got(From::All), ["free/a/kick/1.wav", "mine/my song/kick/1.wav", "private/b/kick/1.wav"], "never somebody else's song");
+        // What is remembered is looked at again when something was added.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(root.join("free/A/kick/2.wav"), b"x").unwrap();
+        assert_eq!(got(From::Free), ["free/a/kick/1.wav", "free/a/kick/2.wav"]);
         assert_eq!(credit(&root.join("free/A/kick/1.wav")).unwrap(), "A, by Ann. CC0 1.0. x");
         assert!(credit(&root.join("private/B/kick/1.wav")).unwrap().contains("Don't publish"));
         std::fs::remove_dir_all(root).unwrap();
